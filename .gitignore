@@ -1,5 +1,37 @@
+# Legacy / local helper files
 branch_structure.json
 temp_auto_push.bat
 temp_interactive_push.bat
 config.bat
-node_modules
+
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+.vite/
+
+# Environment & local secrets
+.env.*.local
+!.env.example
+
+# Local screenshots, logs, editor & OS noise
+Screenshot*.png
+Screenshot *.png
+frontend/public/Screenshot*.png
+*.log
+*.tmp
+build_output.txt
+dev_output.txt
+backend/test.md
+.DS_Store
+Thumbs.db
+.idea/
+
+# Runtime uploads (keep folder out of git)
+backend/uploads/
+uploads/
+
+# Block suspicious init scripts from being tracked
+/init
+backend/init
+frontend/init
