@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { FiTag } from "react-icons/fi";
 import LazyImage from "../../../../shared/components/LazyImage";
 import { getNewArrivals } from "../../data/catalogData";
+import { getPlaceholderImage } from "../../../../shared/utils/helpers";
 
 const NewArrivalsSection = ({ products = null }) => {
   const fallback = getNewArrivals(6);
@@ -20,7 +21,7 @@ const NewArrivalsSection = ({ products = null }) => {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
       whileHover={{ scale: 1.01 }}
-      className="relative mx-4 my-4 rounded-2xl overflow-hidden shadow-xl border-2 border-cyan-200 bg-gradient-to-br from-cyan-500 via-blue-500 to-indigo-500">
+      className="relative mx-4 my-4 rounded-2xl overflow-hidden shadow-xl border-2 border-cyan-200 bg-cyan-500">
       {/* Animated Gradient Overlay */}
       <motion.div
         className="absolute inset-0 opacity-20"
@@ -109,8 +110,8 @@ const NewArrivalsSection = ({ products = null }) => {
                     <LazyImage
                       src={product.image}
                       alt={product.name}
-                      className="w-full h-full object-cover hover:scale-110 transition-transform duration-300"
-                      onError={(e) => { e.target.src = "https://via.placeholder.com/80x80?text=Product"; }}
+                      className="w-full h-full object-cover transition-transform duration-300"
+                      onError={(e) => { e.target.src = getPlaceholderImage(80, 80, "Product"); }}
                     />
                   </div>
                 </Link>

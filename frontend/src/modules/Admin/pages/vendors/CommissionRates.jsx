@@ -41,12 +41,12 @@ const CommissionRates = () => {
   }, [initialize]);
 
   const handleCommissionUpdate = async () => {
-    const rate = parseFloat(newRate) / 100;
-    if (isNaN(rate) || rate < 0 || rate > 1) {
-      toast.error("Please enter a valid commission rate (0-100%)");
+    const percent = parseFloat(newRate);
+    if (isNaN(percent) || percent < 0 || percent > 100) {
+      toast.error("Enter a commission between 0 and 100%");
       return;
     }
-    const success = await updateCommissionRate(commissionModal.vendorId, rate);
+    const success = await updateCommissionRate(commissionModal.vendorId, percent);
     if (success) {
       setCommissionModal({
         isOpen: false,
@@ -55,9 +55,7 @@ const CommissionRates = () => {
         currentRate: "",
       });
       setNewRate("");
-      toast.success("Commission rate updated successfully");
-    } else {
-      toast.error("Failed to update commission rate");
+      toast.success(typeof success === "string" ? success : "Commission updated for new orders");
     }
   };
 
@@ -130,7 +128,7 @@ const CommissionRates = () => {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
             Commission Rates
@@ -156,7 +154,7 @@ const CommissionRates = () => {
               />
             </div>
 
-            <div className="w-full sm:w-auto">
+            <div className="w-full sm:w-auto sm:ml-auto">
               <ExportButton
                 data={filteredVendors}
                 headers={[
@@ -202,7 +200,7 @@ const CommissionRates = () => {
         }}
         onConfirm={handleCommissionUpdate}
         title="Update Commission Rate"
-        message={`Update commission rate for "${commissionModal.vendorName}"`}
+        message={`New rate for "${commissionModal.vendorName}". It applies to new orders only; orders already placed keep the rate they were placed at.`}
         confirmText="Update"
         cancelText="Cancel"
         type="info"

@@ -5,6 +5,26 @@ import Coupon from '../../../models/Coupon.model.js';
 import Banner from '../../../models/Banner.model.js';
 import Campaign from '../../../models/Campaign.model.js';
 import { slugify } from '../../../utils/slugify.js';
+import { clearResponseCache } from '../../../middlewares/responseCache.js';
+import { clearCampaignPricingCache } from '../../../services/campaignPricing.service.js';
+import { deleteStoredAsset } from '../../../services/upload.service.js';
+import { getSettings } from '../../../services/settings.service.js';
+
+const cleanupUnreferencedBannerImage = async (imageUrl, { excludeBannerId } = {}) => {
+    const url = String(imageUrl || '').trim();
+    if (!url) return false;
+    const filter = excludeBannerId ? { image: url, _id: { $ne: excludeBannerId } } : { image: url };
+    if (await Banner.exists(filter)) return false;
+    const settings = await getSettings();
+    if (settings?.homepage?.heroImage === url) return false;
+    return deleteStoredAsset({ url });
+};
+
+// Shop pages and live campaign prices both refresh after any marketing change.
+const clearCaches = () => {
+    clearResponseCache();
+    clearCampaignPricingCache();
+};
 
 const COUPON_TYPES = new Set(['percentage', 'fixed', 'freeship']);
 const EXCLUSIVE_SALE_CAMPAIGN_TYPES = ['flash_sale', 'daily_deal', 'special_offer', 'festival'];
@@ -61,10 +81,60 @@ const normalizeBannerLink = (value) => {
     return '';
 };
 
-const normalizeBannerPayload = (payload = {}) => ({
-    ...payload,
-    link: normalizeBannerLink(payload?.link),
-});
+// Banner types the admin can create. side_banner is shown as a promo card below the slider.
+const BANNER_TYPES = ['home_slider', 'side_banner', 'promotional'];
+const IMAGE_REF = /^(https?:\/\/\S+|\/api\/media\/[\w-]+)$/i;
+
+/**
+ * Only known fields, each checked. A link the shop can't open is refused with a
+ * clear message instead of being silently dropped. partial = an update.
+ */
+const normalizeBannerPayload = (payload = {}, { partial = false } = {}) => {
+    const out = {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(payload, k);
+
+    for (const k of ['title', 'subtitle', 'description']) {
+        if (has(k)) out[k] = String(payload[k] ?? '').trim().slice(0, k === 'description' ? 300 : 120);
+    }
+    if (!partial || has('title')) {
+        if (!out.title) throw new ApiError(400, 'Give the banner a title (used as its description for screen readers too).');
+    }
+    if (!partial || has('image')) {
+        const image = String(payload.image || '').trim();
+        if (!IMAGE_REF.test(image)) throw new ApiError(400, 'Upload an image for the banner.');
+        out.image = image;
+    }
+    if (has('link')) {
+        const raw = String(payload.link || '').trim();
+        const link = normalizeBannerLink(raw);
+        if (raw && !link) {
+            throw new ApiError(400, `"${raw}" isn't a page in the shop. Use a full address (https://…) or a shop page like /offers, /category/<id> or /sale/<name>.`);
+        }
+        out.link = link;
+    }
+    if (!partial || has('type')) {
+        const type = String(payload.type || 'home_slider');
+        if (!BANNER_TYPES.includes(type)) throw new ApiError(400, 'Unknown banner type.');
+        out.type = type;
+    }
+    if (has('order')) {
+        const order = Number(payload.order);
+        if (!Number.isInteger(order) || order < 0 || order > 1000) throw new ApiError(400, 'Position must be a whole number.');
+        out.order = order;
+    }
+    if (has('isActive')) out.isActive = Boolean(payload.isActive);
+    for (const k of ['startDate', 'endDate']) {
+        if (!has(k)) continue;
+        if (payload[k] === null || payload[k] === '') { out[k] = null; continue; }
+        const d = new Date(payload[k]);
+        if (Number.isNaN(d.getTime())) throw new ApiError(400, 'Enter a valid date.');
+        out[k] = d;
+    }
+    if (out.startDate && out.endDate && out.endDate <= out.startDate) {
+        throw new ApiError(400, 'The end date must be after the start date.');
+    }
+    return out;
+};
 
 const normalizeObjectIdList = (values) => {
     if (!Array.isArray(values)) return [];
@@ -395,6 +465,7 @@ export const createCoupon = asyncHandler(async (req, res) => {
     if (existingCoupon) throw new ApiError(409, 'Coupon code already exists');
 
     const coupon = await Coupon.create(payload);
+    clearCaches();
     return res.status(201).json(new ApiResponse(201, formatCoupon(coupon), 'Coupon created successfully'));
 });
 
@@ -426,6 +497,7 @@ export const updateCoupon = asyncHandler(async (req, res) => {
 
     Object.assign(coupon, payload);
     await coupon.save();
+    clearCaches();
 
     return res.status(200).json(new ApiResponse(200, formatCoupon(coupon), 'Coupon updated successfully'));
 });
@@ -433,6 +505,7 @@ export const updateCoupon = asyncHandler(async (req, res) => {
 export const deleteCoupon = asyncHandler(async (req, res) => {
     const coupon = await Coupon.findByIdAndDelete(req.params.id);
     if (!coupon) throw new ApiError(404, 'Coupon not found');
+    clearCaches();
     return res.status(200).json(new ApiResponse(200, null, 'Coupon deleted successfully'));
 });
 
@@ -443,17 +516,32 @@ export const getAllBanners = asyncHandler(async (req, res) => {
 });
 
 export const createBanner = asyncHandler(async (req, res) => {
-    const banner = await Banner.create(normalizeBannerPayload(req.body));
+    const payload = normalizeBannerPayload(req.body);
+    // New banners go to the end of their row unless a position is given.
+    if (payload.order === undefined) {
+        const last = await Banner.findOne({ type: payload.type }).sort({ order: -1 }).select('order').lean();
+        payload.order = (Number(last?.order) || 0) + 1;
+    }
+    const banner = await Banner.create(payload);
+    clearCaches();
     return res.status(201).json(new ApiResponse(201, banner, 'Banner created successfully'));
 });
 
 export const updateBanner = asyncHandler(async (req, res) => {
-    const banner = await Banner.findByIdAndUpdate(
-        req.params.id,
-        normalizeBannerPayload(req.body),
-        { new: true }
-    );
+    const payload = normalizeBannerPayload(req.body, { partial: true });
+    const current = await Banner.findById(req.params.id).select('image startDate endDate').lean();
+    if (!current) throw new ApiError(404, 'Banner not found');
+    if (payload.startDate !== undefined || payload.endDate !== undefined) {
+        const start = payload.startDate !== undefined ? payload.startDate : current?.startDate;
+        const end = payload.endDate !== undefined ? payload.endDate : current?.endDate;
+        if (start && end && new Date(end) <= new Date(start)) throw new ApiError(400, 'The end date must be after the start date.');
+    }
+    const banner = await Banner.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
     if (!banner) throw new ApiError(404, 'Banner not found');
+    if (payload.image && current.image && current.image !== payload.image) {
+        await cleanupUnreferencedBannerImage(current.image, { excludeBannerId: banner._id });
+    }
+    clearCaches();
     return res.status(200).json(new ApiResponse(200, banner, 'Banner updated successfully'));
 });
 
@@ -477,12 +565,15 @@ export const reorderBanners = asyncHandler(async (req, res) => {
     }
 
     await Banner.bulkWrite(ops, { ordered: true });
+    clearCaches();
     return res.status(200).json(new ApiResponse(200, null, 'Banners reordered successfully'));
 });
 
 export const deleteBanner = asyncHandler(async (req, res) => {
     const banner = await Banner.findByIdAndDelete(req.params.id);
     if (!banner) throw new ApiError(404, 'Banner not found');
+    await cleanupUnreferencedBannerImage(banner.image);
+    clearCaches();
     return res.status(200).json(new ApiResponse(200, null, 'Banner deleted successfully'));
 });
 
@@ -515,6 +606,7 @@ export const createCampaign = asyncHandler(async (req, res) => {
         movedCount: exclusivityResult.movedProducts.length,
         movedProducts: exclusivityResult.movedProducts,
     };
+    clearCaches();
     return res.status(201).json(new ApiResponse(201, campaignResponse, 'Campaign created successfully'));
 });
 
@@ -540,7 +632,7 @@ export const updateCampaign = asyncHandler(async (req, res) => {
         payload.productIds = exclusivityResult.normalizedProductIds;
     }
 
-    const campaign = await Campaign.findByIdAndUpdate(req.params.id, payload, { new: true });
+    const campaign = await Campaign.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
     if (!campaign) throw new ApiError(404, 'Campaign not found');
 
     if (campaign.autoCreateBanner) {
@@ -554,7 +646,7 @@ export const updateCampaign = asyncHandler(async (req, res) => {
         movedCount: exclusivityResult.movedProducts.length,
         movedProducts: exclusivityResult.movedProducts,
     };
-
+    clearCaches();
     return res.status(200).json(new ApiResponse(200, campaignResponse, 'Campaign updated successfully'));
 });
 
@@ -562,5 +654,6 @@ export const deleteCampaign = asyncHandler(async (req, res) => {
     const campaign = await Campaign.findByIdAndDelete(req.params.id);
     if (!campaign) throw new ApiError(404, 'Campaign not found');
     await deactivateCampaignBannersByRoutes([campaign.route]);
+    clearCaches();
     return res.status(200).json(new ApiResponse(200, null, 'Campaign deleted successfully'));
 });

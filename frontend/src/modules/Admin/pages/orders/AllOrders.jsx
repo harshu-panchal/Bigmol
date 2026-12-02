@@ -579,14 +579,22 @@ const AllOrders = () => {
 
   const handleBulkStatusUpdate = async (status) => {
     if (!status) return;
+    let reason;
+    if (['cancelled', 'delivered', 'returned'].includes(status)) {
+      reason = (window.prompt(`Reason for marking ${selectedOrderIds.length} order(s) ${status} (saved in each order's history):`) || '').trim();
+      if (!reason) {
+        toast.error('A reason is required for this change');
+        return;
+      }
+    }
     setBulkStatusLoading(true);
     try {
-      const response = await bulkUpdateOrderStatus(selectedOrderIds, status);
+      const response = await bulkUpdateOrderStatus(selectedOrderIds, status, reason);
       const { success, failed } = response.data;
-      
-      toast.success(`Updated ${success.length} orders successfully`);
+
+      if (success.length > 0) toast.success(`Updated ${success.length} orders successfully`);
       if (failed.length > 0) {
-        toast.error(`${failed.length} orders failed to update. Check transitions.`);
+        toast.error(`${failed.length} not updated. ${failed[0].id}: ${failed[0].reason}`);
       }
       
       fetchOrders();
@@ -664,6 +672,26 @@ const AllOrders = () => {
       ),
     },
     {
+      key: "status",
+      label: "Status",
+      sortable: true,
+      render: (value, row) => {
+        const methods = Array.from(
+          new Set((row?.vendorItems || []).map((g) => g?.deliveryMethod).filter(Boolean))
+        );
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <Badge variant={value || "pending"}>{String(value || "pending").toUpperCase()}</Badge>
+            {methods.length > 0 && (
+              <span className="text-[11px] font-medium text-gray-500">
+                {methods.map((m) => (m === "manual" ? "Manual" : "Shiprocket")).join(" / ")}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
       key: "date",
       label: "Order Date",
       sortable: true,
@@ -694,57 +722,57 @@ const AllOrders = () => {
       title: "Awaiting",
       value: orderStats.awaiting,
       icon: FiClock,
-      bgColor: "bg-gradient-to-br from-yellow-500 to-amber-600",
-      cardBg: "bg-gradient-to-br from-yellow-50 to-amber-50",
+      bgColor: "bg-yellow-500",
+      cardBg: "bg-yellow-50",
     },
     {
       title: "Received",
       value: orderStats.received,
       icon: FiCheckCircle,
-      bgColor: "bg-gradient-to-br from-blue-500 to-cyan-600",
-      cardBg: "bg-gradient-to-br from-blue-50 to-cyan-50",
+      bgColor: "bg-blue-500",
+      cardBg: "bg-blue-50",
     },
     {
       title: "Processed",
       value: orderStats.processed,
       icon: FiPackage,
-      bgColor: "bg-gradient-to-br from-indigo-500 to-purple-600",
-      cardBg: "bg-gradient-to-br from-indigo-50 to-purple-50",
+      bgColor: "bg-indigo-500",
+      cardBg: "bg-indigo-50",
     },
     {
       title: "Shipped",
       value: orderStats.shipped,
       icon: FiTruck,
-      bgColor: "bg-gradient-to-br from-blue-500 to-indigo-600",
-      cardBg: "bg-gradient-to-br from-blue-50 to-indigo-50",
+      bgColor: "bg-blue-500",
+      cardBg: "bg-blue-50",
     },
     {
       title: "Delivered",
       value: orderStats.delivered,
       icon: FiCheckCircle,
-      bgColor: "bg-gradient-to-br from-green-500 to-emerald-600",
-      cardBg: "bg-gradient-to-br from-green-50 to-emerald-50",
+      bgColor: "bg-green-500",
+      cardBg: "bg-green-50",
     },
     {
       title: "Cancelled",
       value: orderStats.cancelled,
       icon: FiXCircle,
-      bgColor: "bg-gradient-to-br from-red-500 to-rose-600",
-      cardBg: "bg-gradient-to-br from-red-50 to-rose-50",
+      bgColor: "bg-red-500",
+      cardBg: "bg-red-50",
     },
     {
       title: "Returned",
       value: orderStats.returned,
       icon: FiRotateCw,
-      bgColor: "bg-gradient-to-br from-orange-500 to-amber-600",
-      cardBg: "bg-gradient-to-br from-orange-50 to-amber-50",
+      bgColor: "bg-orange-500",
+      cardBg: "bg-orange-50",
     },
     {
       title: "Total Orders",
       value: orderStats.total,
       icon: FiShoppingBag,
-      bgColor: "bg-gradient-to-br from-gray-600 to-gray-800",
-      cardBg: "bg-gradient-to-br from-gray-50 to-gray-100",
+      bgColor: "bg-gray-600",
+      cardBg: "bg-gray-50",
     },
   ];
 
@@ -753,7 +781,7 @@ const AllOrders = () => {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
             All Orders
@@ -866,7 +894,7 @@ const AllOrders = () => {
             </div>
           </div>
 
-          <div className="w-full sm:w-auto">
+          <div className="w-full sm:w-auto sm:ml-auto">
             <ExportButton
               data={selectedOrderIds.length > 0 
                 ? filteredOrders.filter(o => selectedOrderIds.includes(o.id))
@@ -887,11 +915,11 @@ const AllOrders = () => {
                   },
                 },
                 {
-                  label: "Total ($)",
+                  label: "Total (INR)",
                   accessor: (row) => formatCurrency(row.total || 0),
                 },
                 {
-                  label: "Final Total ($)",
+                  label: "Final Total (INR)",
                   accessor: (row) => formatCurrency(calculateFinalTotal(row)),
                 },
                 {

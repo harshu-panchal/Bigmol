@@ -22,13 +22,24 @@ export const validateCoupon = async (code, cartTotal) => {
     } else if (coupon.type === 'fixed') {
         discount = coupon.value;
     }
+    discount = Math.max(0, Math.min(discount, cartTotal));
 
     return { coupon, discount: parseFloat(discount.toFixed(2)) };
 };
 
 /**
- * Increment coupon usage count
+ * Increment coupon usage count safely respecting usageLimit
  */
 export const incrementCouponUsage = async (couponId) => {
-    await Coupon.findByIdAndUpdate(couponId, { $inc: { usedCount: 1 } });
+    const coupon = await Coupon.findById(couponId).select('usageLimit').lean();
+    if (!coupon) return;
+    if (coupon.usageLimit) {
+        const res = await Coupon.updateOne(
+            { _id: couponId, usedCount: { $lt: coupon.usageLimit } },
+            { $inc: { usedCount: 1 } }
+        );
+        if (!res.modifiedCount) throw new ApiError(409, 'Coupon usage limit reached.');
+    } else {
+        await Coupon.updateOne({ _id: couponId }, { $inc: { usedCount: 1 } });
+    }
 };

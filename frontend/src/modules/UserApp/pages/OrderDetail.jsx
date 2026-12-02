@@ -191,8 +191,8 @@ const MobileOrderDetail = () => {
 
           <div className="px-4 py-4 space-y-4">
             {/* Delivery Verification Code */}
-            {order.status === 'shipped' && order.userId?.deliveryOtp && (
-              <div className="glass-card rounded-2xl p-4 bg-gradient-to-br from-primary-50 to-white border border-primary-100 overflow-hidden relative">
+            {order.status === 'shipped' && (order.deliveryCode || order.userId?.deliveryOtp) && (
+              <div className="glass-card rounded-2xl p-4 bg-primary-50 border border-primary-100 overflow-hidden relative">
                 <div className="absolute -right-4 -top-4 w-20 h-20 bg-primary-500/5 rounded-full blur-2xl" />
                 <h2 className="text-base font-bold text-gray-800 mb-2 flex items-center gap-2">
                   <FiShield className="text-primary-600" />
@@ -204,7 +204,7 @@ const MobileOrderDetail = () => {
                 <div className="flex justify-center">
                   <div className="bg-white border-2 border-dashed border-primary-200 rounded-xl px-8 py-3 shadow-sm">
                     <span className="text-3xl font-black tracking-[0.3em] text-primary-600 font-mono">
-                      {order.userId.deliveryOtp}
+                      {order.deliveryCode || order.userId?.deliveryOtp}
                     </span>
                   </div>
                 </div>
@@ -219,8 +219,8 @@ const MobileOrderDetail = () => {
                   {order.vendorItems.map((vendorGroup) => (
                     <div key={vendorGroup.vendorId} className="space-y-2">
                       {/* Vendor Header */}
-                      <div className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-primary-50 to-primary-100 rounded-lg border border-primary-200/50">
-                        <div className="w-5 h-5 rounded-full bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center flex-shrink-0">
+                      <div className="flex items-center gap-2 px-3 py-2 bg-primary-50 rounded-lg border border-primary-200/50">
+                        <div className="w-5 h-5 rounded-full bg-primary-400 flex items-center justify-center flex-shrink-0">
                           <FiShoppingBag className="text-white text-[10px]" />
                         </div>
                         <span className="text-sm font-bold text-primary-700 flex-1">

@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
-import { FiMail, FiLock, FiEye, FiEyeOff, FiTruck } from 'react-icons/fi';
+import { FiArrowLeft, FiEye, FiEyeOff, FiLock, FiMail, FiTruck } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import { useDeliveryAuthStore } from '../store/deliveryStore';
+import { appLogo } from '../../../data/logos';
 import toast from 'react-hot-toast';
 import PageTransition from '../../../shared/components/PageTransition';
 
@@ -10,7 +11,7 @@ const DeliveryLogin = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { login, isAuthenticated, isLoading } = useDeliveryAuthStore();
-  
+
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -18,155 +19,187 @@ const DeliveryLogin = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
 
-  // Redirect if already authenticated
   useEffect(() => {
     const hasDeliveryToken = Boolean(localStorage.getItem('delivery-token'));
     if (isAuthenticated && hasDeliveryToken) {
-      const from = location.state?.from?.pathname || '/delivery/dashboard';
+      const requestedFrom = location.state?.from?.pathname;
+      const from = requestedFrom && requestedFrom !== '/delivery/login' ? requestedFrom : '/delivery/dashboard';
       navigate(from, { replace: true });
     }
   }, [isAuthenticated, navigate, location]);
 
   const handleChange = (e) => {
+    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  };
+
+  const handleFillDemo = () => {
     setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
+      email: 'delivery@delivery.com',
+      password: 'delivery123',
     });
+    toast.success('Demo partner credentials filled');
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
     if (!formData.email || !formData.password) {
       toast.error('Please fill in all fields');
       return;
     }
 
     try {
-      await login(formData.email, formData.password, rememberMe);
+      await login(formData.email.trim(), formData.password, rememberMe);
       toast.success('Login successful!');
-      // Redirect is handled by auth effect above to avoid duplicate navigation.
     } catch (error) {
-      toast.error(error.message || 'Invalid credentials');
+      if (!error?.response) {
+        toast.error(error.message || 'Invalid credentials');
+      }
     }
   };
 
   return (
     <PageTransition>
-      <div className="min-h-screen bg-gradient-to-br from-primary-900 via-primary-800 to-primary-900 flex items-center justify-center px-4 py-8">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="w-full max-w-md"
-        >
-          <div className="glass-card rounded-2xl p-6 shadow-xl">
-            {/* Header */}
-            <div className="text-center mb-8">
-              <div className="w-16 h-16 gradient-green rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-glow-green">
-                <FiTruck className="text-white text-2xl" />
-              </div>
-              <h1 className="text-2xl font-bold text-gray-800 mb-2">Delivery Login</h1>
-              <p className="text-gray-600 text-sm">Sign in to manage your deliveries</p>
-            </div>
+      <div className="min-h-screen bg-[#F7F6F3] flex flex-col justify-between px-4 py-6 sm:py-10">
+        <div className="max-w-md w-full mx-auto flex items-center justify-between">
+          <Link
+            to="/home"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 transition-colors"
+          >
+            <FiArrowLeft className="w-4 h-4" />
+            <span>Back to Store</span>
+          </Link>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-semibold text-gray-700">
+            <FiTruck className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Delivery Fleet</span>
+          </span>
+        </div>
 
-            {/* Login Form */}
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {/* Email Field */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full max-w-md mx-auto my-6"
+        >
+          {/* Brand Title */}
+          <div className="text-center mb-6">
+            <Link to="/home" className="inline-flex items-center justify-center gap-2 mb-3">
+              {appLogo?.src ? (
+                <img src={appLogo.src} alt={appLogo.alt || 'BigMol'} className="h-8 w-auto object-contain" />
+              ) : (
+                <span className="text-2xl font-bold tracking-tight text-gray-900">BigMol</span>
+              )}
+            </Link>
+            <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Delivery Partner Sign In</h1>
+            <p className="text-sm text-gray-500 mt-1">Sign in to check assignments, pickups &amp; earnings</p>
+          </div>
+
+          {/* Card */}
+          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-7">
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
                   Email Address
                 </label>
                 <div className="relative">
-                  <FiMail className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
+                  <FiMail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type="email"
                     name="email"
                     value={formData.email}
                     onChange={handleChange}
+                    autoComplete="email"
                     placeholder="delivery@delivery.com"
-                    className="w-full pl-12 pr-4 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none transition-colors text-base"
+                    className="w-full h-11 pl-10 pr-3.5 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-gray-900 transition-colors"
                     required
                   />
                 </div>
               </div>
 
-              {/* Password Field */}
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Password
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-700">
+                    Password
+                  </label>
+                  <Link
+                    to="/delivery/forgot-password"
+                    className="text-xs font-semibold text-gray-700 hover:text-gray-900 hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
                 <div className="relative">
-                  <FiLock className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
+                  <FiLock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     name="password"
                     value={formData.password}
                     onChange={handleChange}
+                    autoComplete="current-password"
                     placeholder="Enter your password"
-                    className="w-full pl-12 pr-12 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none transition-colors text-base"
+                    className="w-full h-11 pl-10 pr-10 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-gray-900 transition-colors"
                     required
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
                   >
-                    {showPassword ? <FiEyeOff /> : <FiEye />}
+                    {showPassword ? <FiEyeOff className="w-4 h-4" /> : <FiEye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              {/* Remember Me */}
-              <div className="flex items-center justify-between">
-                <label className="flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
-                  />
-                  <span className="ml-2 text-sm text-gray-700">Remember me</span>
-                </label>
-                <Link
-                  to="/delivery/forgot-password"
-                  className="text-sm text-primary-600 hover:text-primary-700 font-medium"
-                >
-                  Forgot password?
-                </Link>
-              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="w-4 h-4 text-gray-900 border-gray-300 rounded focus:ring-gray-900"
+                />
+                <span className="text-xs sm:text-sm text-gray-700">Keep me signed in</span>
+              </label>
 
-              {/* Submit Button */}
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full gradient-green text-white py-4 rounded-xl font-semibold text-base hover:shadow-glow-green transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full h-11 rounded-xl bg-gray-900 hover:bg-gray-800 text-white font-semibold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {isLoading ? 'Logging in...' : 'Sign In'}
+                {isLoading ? 'Signing in...' : 'Sign In'}
               </button>
             </form>
 
             {/* Demo Credentials */}
-            <div className="mt-6 p-4 bg-primary-50 rounded-xl">
-              <p className="text-sm text-gray-700 font-semibold mb-2">Demo Credentials:</p>
-              <p className="text-xs text-gray-600">Email: delivery@delivery.com</p>
-              <p className="text-xs text-gray-600">Password: delivery123</p>
+            <div className="mt-5 p-3.5 rounded-xl bg-[#F7F6F3] border border-gray-200/80 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-gray-800">Demo Partner Account</p>
+                <p className="text-[11px] text-gray-500 truncate mt-0.5">delivery@delivery.com · delivery123</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleFillDemo}
+                className="h-8 px-3 rounded-lg bg-white border border-gray-300 text-xs font-semibold text-gray-800 hover:bg-gray-50 flex-shrink-0"
+              >
+                Fill
+              </button>
             </div>
 
-            <div className="text-center pt-4">
-              <p className="text-sm text-gray-600">
+            <div className="text-center pt-5 mt-5 border-t border-gray-100">
+              <p className="text-xs sm:text-sm text-gray-600">
                 New delivery partner?{' '}
-                <Link to="/delivery/register" className="text-primary-600 hover:text-primary-700 font-semibold">
-                  Register here
+                <Link to="/delivery/register" className="text-gray-900 font-semibold hover:underline">
+                  Apply to join
                 </Link>
               </p>
             </div>
           </div>
         </motion.div>
+
+        <p className="text-center text-[11px] text-gray-400">
+          BigMol Delivery Partner Portal
+        </p>
       </div>
     </PageTransition>
   );
 };
 
 export default DeliveryLogin;
-

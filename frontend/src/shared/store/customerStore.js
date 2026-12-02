@@ -1,10 +1,13 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
 import * as adminService from '../../modules/Admin/services/adminService';
 import toast from 'react-hot-toast';
 
+// Not saved in the browser: customer names, phones and addresses must not
+// stay on the admin's computer after they log out.
+// Earlier versions saved the customer list here; remove that copy.
+try { if (typeof localStorage !== 'undefined') localStorage.removeItem('admin-customer-storage'); } catch { /* storage unavailable */ }
+
 export const useCustomerStore = create(
-  persist(
     (set, get) => ({
       customers: [],
       selectedCustomer: null,
@@ -90,21 +93,14 @@ export const useCustomerStore = create(
         }
       },
 
-      // Placeholder for activity history (frontend depends on it)
-      addActivity: (customerId, activity) => {
-        console.log(`Activity for ${customerId}:`, activity);
-      },
-
       // Update customer status via API
-      toggleCustomerStatus: async (id) => {
-        const customer = get().customers.find(c => String(c.id) === String(id));
-        if (!customer) return;
-
-        const newIsActive = !(customer.status === 'active');
+      // Sets the status explicitly (never "flip"), so a second click can't undo the first.
+      setCustomerStatus: async (id, isActive, reason = '') => {
+        const newIsActive = Boolean(isActive);
 
         set({ isLoading: true });
         try {
-          const response = await adminService.updateCustomerStatus(id, newIsActive);
+          const response = await adminService.updateCustomerStatus(id, newIsActive, reason);
           const updatedCustomer = response.data;
 
           // Update local state
@@ -117,7 +113,7 @@ export const useCustomerStore = create(
             isLoading: false
           }));
 
-          toast.success(`Customer ${updatedCustomer.isActive ? 'activated' : 'blocked'} successfully`);
+          toast.success(response?.message || (updatedCustomer.isActive ? 'Customer unblocked' : 'Customer blocked'));
           return {
             ...updatedCustomer,
             id: updatedCustomer._id,
@@ -133,11 +129,6 @@ export const useCustomerStore = create(
       setSelectedCustomer: (customer) => {
         set({ selectedCustomer: customer });
       },
-    }),
-    {
-      name: 'admin-customer-storage',
-      storage: createJSONStorage(() => localStorage),
-    }
-  )
+    })
 );
 

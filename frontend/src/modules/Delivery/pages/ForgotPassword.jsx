@@ -5,6 +5,7 @@ import { FiArrowLeft, FiCheck, FiMail, FiRefreshCw, FiTruck } from 'react-icons/
 import toast from 'react-hot-toast';
 import PageTransition from '../../../shared/components/PageTransition';
 import { useDeliveryAuthStore } from '../store/deliveryStore';
+import { appLogo } from '../../../data/logos';
 
 const OTP_LENGTH = 6;
 
@@ -79,37 +80,51 @@ const DeliveryForgotPassword = () => {
 
   return (
     <PageTransition>
-      <div className="min-h-screen bg-gradient-to-br from-primary-900 via-primary-800 to-primary-900 flex items-center justify-center px-4 py-8">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md"
-        >
-          <div className="glass-card rounded-2xl p-6 shadow-xl">
-            <div className="text-center mb-8">
-              <div className="w-16 h-16 gradient-green rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-glow-green">
-                <FiTruck className="text-white text-2xl" />
-              </div>
-              <h1 className="text-2xl font-bold text-gray-800 mb-2">Forgot Password</h1>
-              <p className="text-gray-600 text-sm">
-                {step === 'request'
-                  ? 'Enter your delivery account email to receive OTP.'
-                  : `Enter the OTP sent to ${email}`}
-              </p>
-            </div>
+      <div className="min-h-screen bg-[#F7F6F3] flex flex-col justify-between px-4 py-6 sm:py-10">
+        <div className="max-w-md w-full mx-auto flex items-center justify-between">
+          <Link
+            to="/delivery/login"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 transition-colors"
+          >
+            <FiArrowLeft className="w-4 h-4" />
+            <span>Back to Sign In</span>
+          </Link>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-semibold text-gray-700">
+            <FiTruck className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Account Recovery</span>
+          </span>
+        </div>
 
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full max-w-md mx-auto my-6"
+        >
+          <div className="text-center mb-6">
+            {appLogo?.src && (
+              <img src={appLogo.src} alt={appLogo.alt || 'BigMol'} className="h-8 w-auto object-contain mx-auto mb-3" />
+            )}
+            <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Forgot Password</h1>
+            <p className="text-sm text-gray-500 mt-1">
+              {step === 'request'
+                ? 'Enter your delivery partner email to receive a 6-digit OTP.'
+                : `Enter the 6-digit OTP sent to ${email}`}
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-7">
             {step === 'request' ? (
-              <form onSubmit={handleRequestOtp} className="space-y-5">
+              <form onSubmit={handleRequestOtp} className="space-y-4">
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">Email Address</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">Email Address</label>
                   <div className="relative">
-                    <FiMail className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
+                    <FiMail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
                     <input
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="delivery@delivery.com"
-                      className="w-full pl-12 pr-4 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none transition-colors text-base"
+                      className="w-full h-11 pl-10 pr-3.5 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:border-gray-900"
                       required
                     />
                   </div>
@@ -118,14 +133,14 @@ const DeliveryForgotPassword = () => {
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className="w-full gradient-green text-white py-4 rounded-xl font-semibold text-base hover:shadow-glow-green transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full h-11 rounded-xl bg-gray-900 hover:bg-gray-800 text-white font-semibold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {isLoading ? 'Sending OTP...' : 'Send OTP'}
+                  {isLoading ? 'Sending OTP...' : 'Send Reset OTP'}
                 </button>
               </form>
             ) : (
               <form onSubmit={handleVerifyOtp} className="space-y-5">
-                <div className="flex justify-center gap-2">
+                <div className="grid grid-cols-6 gap-2">
                   {codes.map((code, index) => (
                     <input
                       key={index}
@@ -133,29 +148,30 @@ const DeliveryForgotPassword = () => {
                       type="text"
                       inputMode="numeric"
                       maxLength={1}
+                      aria-label={`Digit ${index + 1}`}
                       value={code}
                       onChange={(e) => handleCodeChange(index, e.target.value)}
                       onKeyDown={(e) => handleKeyDown(index, e)}
                       onPaste={index === 0 ? handlePaste : undefined}
-                      className="w-11 h-11 text-center text-lg font-bold bg-white border-2 border-gray-200 rounded-xl focus:outline-none focus:border-primary-500 text-gray-800"
+                      className="w-full h-12 text-center text-lg font-bold bg-white border border-gray-300 rounded-xl focus:outline-none focus:border-gray-900 text-gray-900 tabular-nums"
                     />
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between text-xs">
                   <button
                     type="button"
                     onClick={handleRequestOtp}
                     disabled={isLoading}
-                    className="text-sm text-primary-600 hover:text-primary-700 font-medium disabled:text-gray-400 inline-flex items-center gap-2"
+                    className="text-gray-800 hover:underline font-semibold disabled:text-gray-400 inline-flex items-center gap-1.5"
                   >
-                    <FiRefreshCw />
+                    <FiRefreshCw className="w-3.5 h-3.5" />
                     Resend OTP
                   </button>
                   <button
                     type="button"
                     onClick={() => setStep('request')}
-                    className="text-sm text-gray-600 hover:text-gray-800 font-medium"
+                    className="text-gray-500 hover:text-gray-900 font-medium"
                   >
                     Change Email
                   </button>
@@ -164,21 +180,16 @@ const DeliveryForgotPassword = () => {
                 <button
                   type="submit"
                   disabled={isLoading || codes.some((c) => !c)}
-                  className="w-full gradient-green text-white py-4 rounded-xl font-semibold text-base hover:shadow-glow-green transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  className="w-full h-11 rounded-xl bg-gray-900 hover:bg-gray-800 text-white font-semibold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
                 >
                   {isLoading ? 'Verifying...' : <><FiCheck /> Verify OTP</>}
                 </button>
               </form>
             )}
-
-            <div className="text-center pt-4">
-              <Link to="/delivery/login" className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-gray-800 font-medium">
-                <FiArrowLeft />
-                Back to Login
-              </Link>
-            </div>
           </div>
         </motion.div>
+
+        <p className="text-center text-[11px] text-gray-400">BigMol Delivery Partner Portal</p>
       </div>
     </PageTransition>
   );

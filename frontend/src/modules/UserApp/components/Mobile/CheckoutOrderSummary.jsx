@@ -11,7 +11,7 @@ const OrderSummary = ({ itemsByVendor, total, discount, shipping, tax, finalTota
         {itemsByVendor.map((vendorGroup) => (
           <div key={vendorGroup.vendorId} className="space-y-3">
             <div className="flex items-center gap-2 px-3 py-1.5 bg-gray-50 rounded-xl border border-gray-100">
-               <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Sold by</span>
+               <span className="text-[10px] font-bold text-gray-400 ">Sold by</span>
                <span className="text-xs font-bold text-primary-600 truncate">{vendorGroup.vendorName}</span>
             </div>
             

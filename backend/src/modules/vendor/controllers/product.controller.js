@@ -1,8 +1,10 @@
+import { getSettings } from '../../../services/settings.service.js';
 import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import Product from '../../../models/Product.model.js';
 import { slugify } from '../../../utils/slugify.js';
+import { clearResponseCache } from '../../../middlewares/responseCache.js';
 
 const deriveStockStatus = (stockQuantity = 0, lowStockThreshold = 10) => {
     if (stockQuantity <= 0) return 'out_of_stock';
@@ -91,9 +93,9 @@ const buildCombinationsFromAttributes = (attributes = []) => {
     return combos;
 };
 
-const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWholesalePrice) => {
+const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice) => {
     if (!rawVariants || typeof rawVariants !== 'object') {
-        const resetData = { sizes: [], colors: [], attributes: [], prices: {}, wholesalePrices: {}, stockMap: {}, imageMap: {}, defaultVariant: {}, defaultSelection: {} };
+        const resetData = { sizes: [], colors: [], attributes: [], prices: {}, stockMap: {}, imageMap: {}, defaultVariant: {}, defaultSelection: {} };
         return resetData;
     }
 
@@ -106,12 +108,19 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
     const hasAnyAxis = hasDynamicAxes || hasSizeAxis || hasColorAxis;
 
     if (!hasAnyAxis) {
-        return { sizes: [], colors: [], attributes: [], prices: {}, wholesalePrices: {}, stockMap: {}, imageMap: {}, defaultVariant: {}, defaultSelection: {} };
+        return { sizes: [], colors: [], attributes: [], prices: {}, stockMap: {}, imageMap: {}, defaultVariant: {}, defaultSelection: {} };
+    }
+
+    // Sizes/colours stay real axes when custom attributes are added too.
+    const comboAxes = [...attributes];
+    if (hasDynamicAxes) {
+        if (hasColorAxis && !comboAxes.some((a) => a.axisKey === 'color')) comboAxes.unshift({ name: 'Color', axisKey: 'color', values: colors });
+        if (hasSizeAxis && !comboAxes.some((a) => a.axisKey === 'size')) comboAxes.unshift({ name: 'Size', axisKey: 'size', values: sizes });
     }
 
     const combinations = [];
     if (hasDynamicAxes) {
-        buildCombinationsFromAttributes(attributes).forEach((selection) => combinations.push({ selection }));
+        buildCombinationsFromAttributes(comboAxes).forEach((selection) => combinations.push({ selection }));
     } else if (hasSizeAxis && hasColorAxis) {
         sizes.forEach((size) => colors.forEach((color) => combinations.push({ selection: { size, color } })));
     } else if (hasSizeAxis) {
@@ -121,11 +130,9 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
     }
 
     const pricesSource = Object.fromEntries(toObjectEntries(rawVariants.prices));
-    const wholesalePricesSource = Object.fromEntries(toObjectEntries(rawVariants.wholesalePrices));
     const stockSource = Object.fromEntries(toObjectEntries(rawVariants.stockMap));
     const imageSource = Object.fromEntries(toObjectEntries(rawVariants.imageMap));
     const prices = {};
-    const wholesalePrices = {};
     const stockMap = {};
     const imageMap = {};
 
@@ -143,22 +150,6 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
             const fallback = Number(fallbackPrice);
             if (Number.isFinite(fallback) && fallback >= 0) {
                 prices[key] = fallback;
-            }
-        }
-
-        const rawWholesalePrice = wholesalePricesSource[key];
-        const parsedWholesalePrice = Number(rawWholesalePrice);
-        if (Number.isFinite(parsedWholesalePrice) && parsedWholesalePrice >= 0) {
-            wholesalePrices[key] = parsedWholesalePrice;
-        } else {
-            const fallbackW = Number(fallbackWholesalePrice);
-            if (Number.isFinite(fallbackW) && fallbackW >= 0) {
-                wholesalePrices[key] = fallbackW;
-            } else {
-                // if no wholesale price at all, we might want to default to retail or 0
-                // but let's stick to explicitly provided wholesale price or 0
-                const fallbackR = Number(fallbackPrice);
-                wholesalePrices[key] = Number.isFinite(fallbackR) ? fallbackR : 0;
             }
         }
 
@@ -204,7 +195,6 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
         colors,
         attributes: attributes.map((attr) => ({ name: attr.name, values: attr.values })),
         prices,
-        wholesalePrices,
         stockMap,
         imageMap,
         defaultVariant: {
@@ -258,13 +248,36 @@ export const getVendorProductById = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, product, 'Product fetched.'));
 });
 
+const ALLOWED_PRODUCT_FIELDS = [
+    'name', 'description', 'price', 'originalPrice', 'unit', 'categoryId',
+    'subcategoryId', 'brandId', 'stockQuantity', 'lowStockThreshold', 'stock',
+    'totalAllowedQuantity', 'minimumOrderQuantity', 'warrantyPeriod', 'guaranteePeriod',
+    'hsnCode', 'taxRate', 'flashSale', 'isNewArrival', 'isFeatured', 'isVisible',
+    'codAllowed', 'returnable', 'cancelable', 'taxIncluded', 'image', 'images',
+    'tags', 'seoTitle', 'seoDescription', 'relatedProducts', 'weightGrams',
+    'dimensions', 'shippingRules', 'faqs', 'variants',
+];
+
+const pickAllowedProductFields = (body = {}) => {
+    const out = {};
+    for (const key of ALLOWED_PRODUCT_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) {
+            out[key] = body[key];
+        }
+    }
+    return out;
+};
+
 // POST /api/vendor/products
 export const createProduct = asyncHandler(async (req, res) => {
-    const { name, ...rest } = req.body;
+    const safeInput = pickAllowedProductFields(req.body);
+    const { name, ...rest } = safeInput;
     if (!name) throw new ApiError(400, 'Product name is required.');
     const slug = slugify(name) + '-' + Date.now();
     const stockQuantity = Number(rest.stockQuantity ?? 0);
-    const lowStockThreshold = Number(rest.lowStockThreshold ?? 10);
+    const storeSettings = await getSettings();
+    const lowStockThreshold = Number(rest.lowStockThreshold ?? storeSettings.products.lowStockThreshold);
+    if (rest.taxRate === undefined) rest.taxRate = storeSettings.tax.defaultTaxRate;
     if (!Number.isFinite(stockQuantity) || stockQuantity < 0) {
         throw new ApiError(400, 'Invalid stock quantity.');
     }
@@ -272,11 +285,10 @@ export const createProduct = asyncHandler(async (req, res) => {
         throw new ApiError(400, 'Invalid low stock threshold.');
     }
     const price = Number(rest.price);
-    const wholesalePrice = Number(rest.wholesalePrice || price);
     if (!Number.isFinite(price) || price < 0) {
         throw new ApiError(400, 'Invalid product price.');
     }
-    const normalizedVariants = normalizeVariantsPayload(rest.variants, price, wholesalePrice);
+    const normalizedVariants = normalizeVariantsPayload(rest.variants, price);
     const variantAggregateStock = calculateVariantAggregateStock(normalizedVariants);
     const finalStockQuantity = Number.isFinite(variantAggregateStock)
         ? variantAggregateStock
@@ -284,10 +296,10 @@ export const createProduct = asyncHandler(async (req, res) => {
     const stock = deriveStockStatus(finalStockQuantity, lowStockThreshold);
 
     const product = await Product.create({
+        ...rest,
         name,
         slug,
         vendorId: req.user.id,
-        ...rest,
         price,
         variants: normalizedVariants,
         faqs: sanitizeFaqs(rest.faqs),
@@ -295,6 +307,7 @@ export const createProduct = asyncHandler(async (req, res) => {
         lowStockThreshold,
         stock,
     });
+    clearResponseCache();
     res.status(201).json(new ApiResponse(201, product, 'Product created.'));
 });
 
@@ -302,11 +315,12 @@ export const createProduct = asyncHandler(async (req, res) => {
 export const updateProduct = asyncHandler(async (req, res) => {
     const product = await Product.findOne({ _id: req.params.id, vendorId: req.user.id });
     if (!product) throw new ApiError(404, 'Product not found or access denied.');
-    Object.assign(product, req.body);
-    if (Object.prototype.hasOwnProperty.call(req.body, 'faqs')) {
-        product.faqs = sanitizeFaqs(req.body.faqs);
+    const safeUpdates = pickAllowedProductFields(req.body);
+    Object.assign(product, safeUpdates);
+    if (Object.prototype.hasOwnProperty.call(safeUpdates, 'faqs')) {
+        product.faqs = sanitizeFaqs(safeUpdates.faqs);
     }
-    if (typeof req.body.stockQuantity !== 'undefined' || typeof req.body.lowStockThreshold !== 'undefined') {
+    if (typeof safeUpdates.stockQuantity !== 'undefined' || typeof safeUpdates.lowStockThreshold !== 'undefined') {
         const stockQuantity = Number(product.stockQuantity ?? 0);
         const lowStockThreshold = Number(product.lowStockThreshold ?? 10);
         if (!Number.isFinite(stockQuantity) || stockQuantity < 0) {
@@ -319,17 +333,16 @@ export const updateProduct = asyncHandler(async (req, res) => {
         product.lowStockThreshold = lowStockThreshold;
         product.stock = deriveStockStatus(stockQuantity, lowStockThreshold);
     }
-    if (typeof req.body.price !== 'undefined') {
-        const price = Number(req.body.price);
+    if (typeof safeUpdates.price !== 'undefined') {
+        const price = Number(safeUpdates.price);
         if (!Number.isFinite(price) || price < 0) {
             throw new ApiError(400, 'Invalid product price.');
         }
         product.price = price;
     }
-    if (Object.prototype.hasOwnProperty.call(req.body, 'variants')) {
+    if (Object.prototype.hasOwnProperty.call(safeUpdates, 'variants')) {
         const retailPrice = Number(product.price);
-        const wholesalePrice = Number(product.wholesalePrice || retailPrice);
-        product.variants = normalizeVariantsPayload(req.body.variants, retailPrice, wholesalePrice);
+        product.variants = normalizeVariantsPayload(safeUpdates.variants, retailPrice);
         const variantAggregateStock = calculateVariantAggregateStock(product.variants);
         if (Number.isFinite(variantAggregateStock)) {
             product.stockQuantity = variantAggregateStock;
@@ -341,34 +354,55 @@ export const updateProduct = asyncHandler(async (req, res) => {
         Number(product.lowStockThreshold ?? 10)
     );
     await product.save();
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, product, 'Product updated.'));
+});
+
+// PATCH /api/vendor/products/:id/stock or /api/vendor/stock/:id
+export const updateProductStock = asyncHandler(async (req, res) => {
+    const product = await Product.findOne({ _id: req.params.id, vendorId: req.user.id });
+    if (!product) throw new ApiError(404, 'Product not found or access denied.');
+
+    const { stockQuantity, lowStockThreshold, variants } = req.body;
+
+    if (lowStockThreshold !== undefined) {
+        const threshold = Number(lowStockThreshold);
+        if (!Number.isFinite(threshold) || threshold < 0) {
+            throw new ApiError(400, 'Invalid low stock threshold.');
+        }
+        product.lowStockThreshold = threshold;
+    }
+
+    if (variants && typeof variants === 'object') {
+        const retailPrice = Number(product.price);
+        product.variants = normalizeVariantsPayload(variants, retailPrice);
+        const variantAggregateStock = calculateVariantAggregateStock(product.variants);
+        if (Number.isFinite(variantAggregateStock)) {
+            product.stockQuantity = variantAggregateStock;
+        }
+    }
+
+    if (stockQuantity !== undefined) {
+        const qty = Number(stockQuantity);
+        if (!Number.isFinite(qty) || qty < 0) {
+            throw new ApiError(400, 'Invalid stock quantity.');
+        }
+        product.stockQuantity = qty;
+    }
+
+    const currentThreshold = Number(product.lowStockThreshold ?? 10);
+    const currentQty = Number(product.stockQuantity ?? 0);
+    product.stock = deriveStockStatus(currentQty, currentThreshold);
+
+    await product.save();
+    clearResponseCache();
+    res.status(200).json(new ApiResponse(200, product, 'Product stock updated.'));
 });
 
 // DELETE /api/vendor/products/:id
 export const deleteProduct = asyncHandler(async (req, res) => {
     const product = await Product.findOneAndDelete({ _id: req.params.id, vendorId: req.user.id });
     if (!product) throw new ApiError(404, 'Product not found or access denied.');
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, null, 'Product deleted.'));
-});
-
-// PATCH /api/vendor/stock/:productId
-export const updateStock = asyncHandler(async (req, res) => {
-    const { stockQuantity } = req.body;
-    const product = await Product.findOne({ _id: req.params.productId, vendorId: req.user.id });
-    if (!product) throw new ApiError(404, 'Product not found.');
-
-    const numericStockQuantity = Number(stockQuantity);
-    if (
-        !Number.isFinite(numericStockQuantity) ||
-        numericStockQuantity < 0 ||
-        !Number.isInteger(numericStockQuantity)
-    ) {
-        throw new ApiError(400, 'Invalid stock quantity.');
-    }
-
-    product.stockQuantity = numericStockQuantity;
-    product.stock = deriveStockStatus(numericStockQuantity, product.lowStockThreshold);
-    await product.save();
-
-    res.status(200).json(new ApiResponse(200, product, 'Stock updated.'));
 });

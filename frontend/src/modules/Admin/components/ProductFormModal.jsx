@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { FiSave, FiX, FiUpload } from "react-icons/fi";
 import { motion, AnimatePresence } from "framer-motion";
@@ -14,7 +14,63 @@ import {
 import CategorySelector from "./CategorySelector";
 import AnimatedSelect from "./AnimatedSelect";
 import toast from "react-hot-toast";
+import ProductShippingFields, {
+  emptyProductShipping,
+  productShippingFromProduct,
+  productShippingPayload,
+} from "../../../shared/components/Product/ProductShippingFields";
 import Button from "./Button";
+import { syncVariantPricesWithAxes } from "../../Vendor/utils/variantHelpers";
+
+// Indian GST slabs. Blank = the store default from Admin → Settings → Tax.
+const GST_SLABS = [0, 0.25, 3, 5, 12, 18, 28];
+
+const emptyForm = () => ({
+  name: "",
+  unit: "",
+  price: "",
+  originalPrice: "",
+  image: "",
+  images: [],
+  categoryId: null,
+  subcategoryId: null,
+  brandId: null,
+  vendorId: "",
+  lowStockThreshold: "",
+  stockQuantity: "",
+  totalAllowedQuantity: "",
+  minimumOrderQuantity: "",
+  warrantyPeriod: "",
+  guaranteePeriod: "",
+  hsnCode: "",
+  taxRate: "",
+  flashSale: false,
+  isNewArrival: false,
+  isFeatured: false,
+  isActive: true,
+  sellerHidden: false,
+  codAllowed: true,
+  returnable: true,
+  cancelable: true,
+  description: "",
+  tags: [],
+  variants: {
+    sizes: [],
+    colors: [],
+    materials: [],
+    attributes: [],
+    prices: {},
+    stockMap: {},
+    imageMap: {},
+    defaultVariant: {},
+    defaultSelection: {},
+  },
+  seoTitle: "",
+  seoDescription: "",
+  relatedProducts: [],
+  faqs: [],
+  shipping: emptyProductShipping(),
+});
 
 const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
   const location = useLocation();
@@ -31,53 +87,14 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
     colors: "",
   });
 
-  const [formData, setFormData] = useState({
-    name: "",
-    unit: "",
-    price: "",
-    originalPrice: "",
-    wholesalePrice: "",
-    minWholesaleQty: 10,
-    image: "",
-    images: [],
-    categoryId: null,
-    subcategoryId: null,
-    brandId: null,
-    vendorId: "",
-    stock: "in_stock",
-    stockQuantity: "",
-    totalAllowedQuantity: "",
-    minimumOrderQuantity: "",
-    warrantyPeriod: "",
-    guaranteePeriod: "",
-    hsnCode: "",
-    flashSale: false,
-    isNewArrival: false,
-    isFeatured: false,
-    isVisible: true,
-    codAllowed: true,
-    returnable: true,
-    cancelable: true,
-    taxIncluded: false,
-    description: "",
-    tags: [],
-    variants: {
-      sizes: [],
-      colors: [],
-      materials: [],
-      attributes: [],
-      prices: {},
-      wholesalePrices: {},
-      stockMap: {},
-      imageMap: {},
-      defaultVariant: {},
-      defaultSelection: {},
-    },
-    seoTitle: "",
-    seoDescription: "",
-    relatedProducts: [],
-    faqs: [],
-  });
+  const [formData, setFormData] = useState(emptyForm);
+  const [tagInput, setTagInput] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  // What the form looked like when it opened, to warn before throwing edits away.
+  const baselineRef = useRef(JSON.stringify(emptyForm()));
+  const pendingCategoryRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const extractId = (value) => {
     if (!value) return "";
@@ -94,7 +111,8 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
   useEffect(() => {
     const fetchVendors = async () => {
       try {
-        const response = await getAllVendors({ status: "approved", limit: 200 });
+        // Every seller, not only approved ones, so editing a suspended seller's product still works.
+        const response = await getAllVendors({ limit: 500 });
         const vendorRows = response.data?.vendors || [];
         setVendors(vendorRows);
       } catch (error) {
@@ -106,135 +124,120 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
   }, []);
 
   useEffect(() => {
-    const fetchProduct = async () => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    setTagInput("");
+    if (!isEdit) {
+      const fresh = emptyForm();
+      setFormData(fresh);
+      baselineRef.current = JSON.stringify(fresh);
+      return undefined;
+    }
+    (async () => {
       try {
         const response = await getProductById(productId);
         const product = response.data;
-
-        if (product) {
-          const productCategoryId = extractId(product.categoryId);
-          const productBrandId = extractId(product.brandId);
-          const productVendorId = extractId(product.vendorId);
-
-          // Determine if categoryId is a subcategory
-          const category = categories.find(
-            (cat) => String(cat.id) === String(productCategoryId) || String(cat._id) === String(productCategoryId)
-          );
-          const isSubcategory = category && category.parentId;
-
-          setFormData({
-            name: product.name || "",
-            unit: product.unit || "",
-            price: product.price || "",
-            originalPrice: product.originalPrice || product.price || "",
-            wholesalePrice: product.wholesalePrice || "",
-            minWholesaleQty: product.minWholesaleQty || 10,
-            image: product.image || "",
-            images: product.images || [],
-            categoryId: isSubcategory
-              ? category.parentId
-              : productCategoryId || null,
-            subcategoryId: isSubcategory
-              ? productCategoryId
-              : product.subcategoryId || null,
-            brandId: productBrandId || null,
-            vendorId: productVendorId || "",
-            stock: product.stock || "in_stock",
-            stockQuantity: product.stockQuantity || "",
-            totalAllowedQuantity: product.totalAllowedQuantity || "",
-            minimumOrderQuantity: product.minimumOrderQuantity || "",
-            warrantyPeriod: product.warrantyPeriod || "",
-            guaranteePeriod: product.guaranteePeriod || "",
-            hsnCode: product.hsnCode || "",
-            flashSale: product.flashSale || false,
-            isNewArrival: product.isNewArrival || false,
-            isFeatured: product.isFeatured || false,
-            isVisible: product.isVisible !== undefined ? product.isVisible : true,
-            codAllowed:
-              product.codAllowed !== undefined ? product.codAllowed : true,
-            returnable:
-              product.returnable !== undefined ? product.returnable : true,
-            cancelable:
-              product.cancelable !== undefined ? product.cancelable : true,
-            taxIncluded:
-              product.taxIncluded !== undefined ? product.taxIncluded : false,
-            description: product.description || "",
-            tags: product.tags || [],
-            variants: {
-              sizes: product.variants?.sizes || [],
-              colors: product.variants?.colors || [],
-              materials: product.variants?.materials || [],
-              attributes: product.variants?.attributes || [],
-              prices: product.variants?.prices || {},
-              wholesalePrices: product.variants?.wholesalePrices || {},
-              stockMap: product.variants?.stockMap || {},
-              imageMap: product.variants?.imageMap || {},
-              defaultVariant: product.variants?.defaultVariant || {},
-              defaultSelection: product.variants?.defaultSelection || {},
-            },
-            seoTitle: product.seoTitle || "",
-            seoDescription: product.seoDescription || "",
-            relatedProducts: product.relatedProducts || [],
-            faqs: Array.isArray(product.faqs) ? product.faqs : [],
-          });
+        if (cancelled || !product) return;
+        const productCategoryId = extractId(product.categoryId);
+        pendingCategoryRef.current = productCategoryId || null;
+        const loaded = {
+          ...emptyForm(),
+          name: product.name || "",
+          unit: product.unit || "",
+          price: product.price ?? "",
+          originalPrice: product.originalPrice ?? "",
+          image: product.image || "",
+          images: product.images || [],
+          categoryId: productCategoryId || null,
+          subcategoryId: null,
+          brandId: extractId(product.brandId) || null,
+          vendorId: extractId(product.vendorId) || "",
+          stockQuantity: product.stockQuantity ?? "",
+          lowStockThreshold: product.lowStockThreshold ?? "",
+          totalAllowedQuantity: product.totalAllowedQuantity || "",
+          minimumOrderQuantity: product.minimumOrderQuantity || "",
+          warrantyPeriod: product.warrantyPeriod || "",
+          guaranteePeriod: product.guaranteePeriod || "",
+          hsnCode: product.hsnCode || "",
+          taxRate: product.taxRate ?? "",
+          flashSale: !!product.flashSale,
+          isNewArrival: !!product.isNewArrival,
+          isFeatured: !!product.isFeatured,
+          isActive: product.isActive !== false,
+          sellerHidden: product.isVisible === false,
+          codAllowed: product.codAllowed !== false,
+          returnable: product.returnable !== false,
+          cancelable: product.cancelable !== false,
+          description: product.description || "",
+          tags: Array.isArray(product.tags) ? product.tags : [],
+          variants: {
+            sizes: product.variants?.sizes || [],
+            colors: product.variants?.colors || [],
+            materials: product.variants?.materials || [],
+            attributes: product.variants?.attributes || [],
+            prices: product.variants?.prices || {},
+            stockMap: product.variants?.stockMap || {},
+            imageMap: product.variants?.imageMap || {},
+            defaultVariant: product.variants?.defaultVariant || {},
+            defaultSelection: product.variants?.defaultSelection || {},
+          },
+          seoTitle: product.seoTitle || "",
+          seoDescription: product.seoDescription || "",
+          relatedProducts: product.relatedProducts || [],
+          faqs: Array.isArray(product.faqs) ? product.faqs : [],
+          shipping: productShippingFromProduct(product),
+        };
+        setFormData(loaded);
+        baselineRef.current = JSON.stringify(loaded);
+      } catch {
+        if (!cancelled) {
+          toast.error("Failed to fetch product details");
+          onCloseRef.current?.();
         }
-      } catch (error) {
-        toast.error("Failed to fetch product details");
-        onClose();
       }
-    };
+    })();
+    return () => { cancelled = true; };
+  }, [isOpen, isEdit, productId]);
 
-    if (isOpen && isEdit && productId && categories.length > 0) {
-      fetchProduct();
-    } else if (isOpen && !isEdit) {
-      // Reset form for new product
-      setFormData({
-        name: "",
-        unit: "",
-        price: "",
-        originalPrice: "",
-        image: "",
-        images: [],
-        categoryId: null,
-        subcategoryId: null,
-        brandId: null,
-        vendorId: "",
-        stock: "in_stock",
-        stockQuantity: "",
-        totalAllowedQuantity: "",
-        minimumOrderQuantity: "",
-        warrantyPeriod: "",
-        guaranteePeriod: "",
-        hsnCode: "",
-        flashSale: false,
-        isNewArrival: false,
-        isFeatured: false,
-        isVisible: true,
-        codAllowed: true,
-        returnable: true,
-        cancelable: true,
-        taxIncluded: false,
-        description: "",
-        tags: [],
-        variants: {
-          sizes: [],
-          colors: [],
-          materials: [],
-          attributes: [],
-          prices: {},
-          wholesalePrices: {},
-          stockMap: {},
-          imageMap: {},
-          defaultVariant: {},
-          defaultSelection: {},
-        },
-        seoTitle: "",
-        seoDescription: "",
-        relatedProducts: [],
-        faqs: [],
-      });
-    }
-  }, [isOpen, isEdit, productId, onClose, categories]);
+  // A product saved in a sub-category opens with its parent + sub-category picked.
+  // Runs once categories are available; touches only those two fields.
+  useEffect(() => {
+    const id = pendingCategoryRef.current;
+    if (!id || !categories.length) return;
+    const category = categories.find((cat) => String(cat.id) === String(id) || String(cat._id) === String(id));
+    pendingCategoryRef.current = null;
+    if (!category?.parentId) return;
+    const parentId = extractId(category.parentId);
+    setFormData((prev) => {
+      const next = { ...prev, categoryId: parentId, subcategoryId: id };
+      const base = JSON.parse(baselineRef.current);
+      baselineRef.current = JSON.stringify({ ...base, categoryId: parentId, subcategoryId: id });
+      return next;
+    });
+  }, [categories, formData.categoryId]);
+
+  const isDirty = JSON.stringify(formData) !== baselineRef.current;
+  const isUploading = isUploadingMainImage || isUploadingGallery;
+
+  // Ask before throwing away unsaved changes (Cancel, X or clicking outside).
+  const requestClose = () => {
+    if (isSaving) return;
+    if (isDirty && !window.confirm("Discard your unsaved changes to this product?")) return;
+    onClose();
+  };
+
+  const addTags = (raw) => {
+    const incoming = String(raw || "").split(",").map((t) => t.trim()).filter(Boolean);
+    if (!incoming.length) return;
+    setFormData((prev) => {
+      const seen = new Set((prev.tags || []).map((t) => t.toLowerCase()));
+      const merged = [...(prev.tags || [])];
+      incoming.forEach((t) => { if (!seen.has(t.toLowerCase())) { seen.add(t.toLowerCase()); merged.push(t.slice(0, 40)); } });
+      return { ...prev, tags: merged.slice(0, 30) };
+    });
+    setTagInput("");
+  };
+  const removeTag = (tag) => setFormData((prev) => ({ ...prev, tags: (prev.tags || []).filter((t) => t !== tag) }));
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -371,52 +374,25 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
   const createVariantKey = (size = "", color = "") =>
     `${normalizeVariantPart(size)}|${normalizeVariantPart(color)}`;
 
-  const syncVariantMaps = (sizes = [], colors = [], variants = {}) => {
-    const combinations =
-      sizes.length > 0 && colors.length > 0
-        ? sizes.flatMap((size) =>
-            colors.map((color) => ({ key: createVariantKey(size, color) }))
-          )
-        : sizes.length > 0
-        ? sizes.map((size) => ({ key: createVariantKey(size, "") }))
-        : colors.length > 0
-        ? colors.map((color) => ({ key: createVariantKey("", color) }))
-        : [];
-
-    const nextPrices = {};
-    const nextWholesalePrices = {};
-    const nextStockMap = {};
-    const nextImageMap = {};
-    combinations.forEach(({ key }) => {
-      if (Object.prototype.hasOwnProperty.call(variants?.prices || {}, key)) {
-        nextPrices[key] = variants.prices[key];
-      }
-      if (Object.prototype.hasOwnProperty.call(variants?.wholesalePrices || {}, key)) {
-        nextWholesalePrices[key] = variants.wholesalePrices[key];
-      }
-      if (Object.prototype.hasOwnProperty.call(variants?.stockMap || {}, key)) {
-        nextStockMap[key] = variants.stockMap[key];
-      }
-      const image = String(variants?.imageMap?.[key] || "").trim();
-      if (image) {
-        nextImageMap[key] = image;
-      }
-    });
-
-    return {
-      prices: nextPrices,
-      wholesalePrices: nextWholesalePrices,
-      stockMap: nextStockMap,
-      imageMap: nextImageMap,
-    };
-  };
+  // Re-key prices/stock/images for the current axes. Uses the same combination
+  // rules as the server, so custom-attribute variants keep their data.
+  const syncMaps = (prev, sizes, colors, attributes) =>
+    syncVariantPricesWithAxes(
+      prev.variants?.prices || {},
+      prev.variants?.stockMap || {},
+      prev.variants?.imageMap || {},
+      sizes,
+      colors,
+      attributes,
+      prev.price
+    );
 
   const updateVariantAxes = (axis, rawText) => {
     const parsed = parseVariantAxis(rawText);
     setFormData((prev) => {
       const nextSizes = axis === "sizes" ? parsed : (prev.variants?.sizes || []);
       const nextColors = axis === "colors" ? parsed : (prev.variants?.colors || []);
-      const synced = syncVariantMaps(nextSizes, nextColors, prev.variants || {});
+      const synced = syncMaps(prev, nextSizes, nextColors, prev.variants?.attributes || []);
       const prevDefault = prev.variants?.defaultVariant || {};
       const nextDefaultSize = String(prevDefault.size || "");
       const nextDefaultColor = String(prevDefault.color || "");
@@ -428,7 +404,6 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
           sizes: nextSizes,
           colors: nextColors,
           prices: synced.prices,
-          wholesalePrices: synced.wholesalePrices,
           stockMap: synced.stockMap,
           imageMap: synced.imageMap,
           defaultVariant: {
@@ -469,12 +444,15 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
       ? formData.variants.attributes
           .map((attr) => ({
             name: String(attr?.name || "").trim(),
-            key: normalizeVariantPart(attr?.name || ""),
+            key: normalizeVariantPart(attr?.name || "").replace(/\s+/g, "_"),
             values: Array.isArray(attr?.values) ? attr.values.filter(Boolean) : [],
           }))
           .filter((attr) => attr.name && attr.key && attr.values.length > 0)
       : [];
     if (attributes.length > 0) {
+      // Sizes/colours stay real axes alongside custom attributes.
+      if (colors.length && !attributes.some((a) => a.key === "color")) attributes.unshift({ name: "Color", key: "color", values: colors });
+      if (sizes.length && !attributes.some((a) => a.key === "size")) attributes.unshift({ name: "Size", key: "size", values: sizes });
       let combos = [{}];
       attributes.forEach((attr) => {
         const next = [];
@@ -488,7 +466,7 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
         size: selection.size || "",
         color: selection.color || "",
         key: Object.entries(selection)
-          .map(([axis, value]) => [normalizeVariantPart(axis), normalizeVariantPart(value)])
+          .map(([axis, value]) => [normalizeVariantPart(axis).replace(/\s+/g, "_"), normalizeVariantPart(value)])
           .sort((a, b) => a[0].localeCompare(b[0]))
           .map(([axis, value]) => `${axis}=${value}`)
           .join("|"),
@@ -526,13 +504,11 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
   };
 
   const removeAttributeRow = (index) => {
-    setFormData((prev) => ({
-      ...prev,
-      variants: {
-        ...prev.variants,
-        attributes: (prev.variants?.attributes || []).filter((_, i) => i !== index),
-      },
-    }));
+    setFormData((prev) => {
+      const attributes = (prev.variants?.attributes || []).filter((_, i) => i !== index);
+      const synced = syncMaps(prev, prev.variants?.sizes || [], prev.variants?.colors || [], attributes);
+      return { ...prev, variants: { ...prev.variants, attributes, ...synced } };
+    });
   };
 
   const updateAttributeName = (index, name) => {
@@ -546,8 +522,9 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
   const updateAttributeValues = (index, rawValues) => {
     setFormData((prev) => {
       const next = [...(prev.variants?.attributes || [])];
-      next[index] = { ...(next[index] || {}), values: parseAxisValues(rawValues) };
-      return { ...prev, variants: { ...prev.variants, attributes: next } };
+      next[index] = { ...(next[index] || {}), values: parseAxisValues(rawValues), valuesText: String(rawValues ?? "") };
+      const synced = syncMaps(prev, prev.variants?.sizes || [], prev.variants?.colors || [], next);
+      return { ...prev, variants: { ...prev.variants, attributes: next, ...synced } };
     });
   };
 
@@ -585,6 +562,11 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return; // a second click while saving would create a duplicate
+    if (isUploading) {
+      toast.error("Wait for the images to finish uploading");
+      return;
+    }
 
     const trimmedName = String(formData.name || "").trim();
     const numericPrice = Number(formData.price);
@@ -605,7 +587,7 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
       return;
     }
     if (!formData.vendorId) {
-      toast.error("Please select a vendor");
+      toast.error("Please select a seller");
       return;
     }
 
@@ -632,19 +614,53 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
       return;
     }
 
+    const mrp = formData.originalPrice === "" || formData.originalPrice === null
+      ? null
+      : Number(formData.originalPrice);
+    if (mrp !== null && !(mrp > numericPrice)) {
+      toast.error("MRP must be higher than the selling price to show a discount (or leave it empty)");
+      return;
+    }
+
+    const badAttribute = (formData.variants?.attributes || []).find((attr) => {
+      const hasName = String(attr?.name || "").trim();
+      const hasValues = parseAxisValues(attr?.valuesText ?? (attr?.values || []).join(",")).length > 0;
+      return (hasName && !hasValues) || (!hasName && hasValues);
+    });
+    if (badAttribute) {
+      toast.error("Each custom attribute needs a name and at least one value (or remove the row)");
+      return;
+    }
+
+    // Cleared variant inputs hold "" — drop them so the numeric maps validate.
+    const numericMap = (map) =>
+      Object.fromEntries(
+        Object.entries(map || {}).filter(
+          ([, v]) => v !== "" && v !== null && Number.isFinite(Number(v))
+        ).map(([k, v]) => [k, Number(v)])
+      );
+
+    const taxRate = formData.taxRate === "" || formData.taxRate === null ? undefined : Number(formData.taxRate);
     const submissionData = {
       ...formData,
+      ...productShippingPayload(formData.shipping),
+      shipping: undefined,
+      sellerHidden: undefined,
+      isVisible: undefined, // the seller's own on/off switch; the admin uses isActive
+      taxRate,
+      tags: (formData.tags || []).map((t) => String(t).trim()).filter(Boolean),
+      variants: {
+        ...(formData.variants || {}),
+        prices: numericMap(formData.variants?.prices),
+        stockMap: numericMap(formData.variants?.stockMap),
+      },
       price: parseFloat(formData.price),
       originalPrice: formData.originalPrice
         ? parseFloat(formData.originalPrice)
         : null,
-      wholesalePrice: formData.wholesalePrice
-        ? parseFloat(formData.wholesalePrice)
-        : null,
-      minWholesaleQty: formData.minWholesaleQty
-        ? parseInt(formData.minWholesaleQty)
-        : 10,
       stockQuantity: parseInt(formData.stockQuantity),
+      lowStockThreshold: formData.lowStockThreshold === "" || formData.lowStockThreshold === undefined ? undefined : Math.max(0, parseInt(formData.lowStockThreshold, 10) || 0),
+      stock: undefined,
       totalAllowedQuantity: formData.totalAllowedQuantity
         ? parseInt(formData.totalAllowedQuantity)
         : null,
@@ -663,21 +679,22 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
         .filter((faq) => faq.question && faq.answer),
     };
 
+    setIsSaving(true);
     try {
       if (isEdit) {
         await updateProduct(productId, submissionData);
-        toast.success("Product updated successfully");
+        toast.success("Product updated");
       } else {
         await createProduct(submissionData);
-        toast.success("Product created successfully");
+        toast.success("Product created");
       }
-
-      if (onSuccess) {
-        onSuccess();
-      }
+      baselineRef.current = JSON.stringify(formData);
+      if (onSuccess) onSuccess();
       onClose();
-    } catch (error) {
+    } catch {
       // Error is handled in interceptor
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -693,7 +710,7 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
-            onClick={onClose}
+            onClick={requestClose}
             className="fixed inset-0 bg-black/50 z-[10000]"
           />
 
@@ -737,34 +754,36 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
               animate="visible"
               exit="exit"
               onClick={(e) => e.stopPropagation()}
-              className={`bg-white ${isAppRoute ? "rounded-b-3xl" : "rounded-t-3xl"
-                } sm:rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col pointer-events-auto`}
+              className={`bg-white ${isAppRoute ? "rounded-b-3xl" : "rounded-t-2xl"
+                } sm:rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden pointer-events-auto`}
               style={{ willChange: "transform" }}>
               {/* Header */}
-              <div className="flex items-center justify-between p-4 sm:p-6 border-b border-gray-200 flex-shrink-0">
-                <div>
-                  <h2 className="text-xl font-bold text-gray-800">
-                    {isEdit ? "Edit Product" : "Create Product"}
+              <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-gray-200 bg-white flex-shrink-0">
+                <div className="min-w-0 pr-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-gray-900 truncate">
+                    {isEdit ? "Edit Product" : "Add New Product"}
                   </h2>
-                  <p className="text-sm text-gray-600 mt-1">
+                  <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
                     {isEdit
-                      ? "Update product information"
-                      : "Add a new product to your catalog"}
+                      ? "Update catalog details, pricing, stock, or variants"
+                      : "Create a new catalog product for a storefront seller"}
                   </p>
                 </div>
                 <button
-                  onClick={onClose}
-                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-                  <FiX className="text-xl text-gray-600" />
+                  type="button"
+                  onClick={requestClose}
+                  aria-label="Close"
+                  className="w-9 h-9 flex items-center justify-center hover:bg-gray-100 rounded-xl transition-colors flex-shrink-0">
+                  <FiX className="text-lg text-gray-600" />
                 </button>
               </div>
 
               {/* Form Content - Scrollable */}
-              <div className="overflow-y-auto flex-1 p-4 sm:p-6">
-                <form onSubmit={handleSubmit} className="space-y-6">
+              <div className="overflow-y-auto flex-1 p-4 sm:p-6 bg-gray-50/70">
+                <form id="admin-product-form" onSubmit={handleSubmit} className="space-y-5">
                   {/* Basic Information */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
                       Basic Information
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -831,18 +850,18 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
 
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          Vendor <span className="text-red-500">*</span>
+                          Seller <span className="text-red-500">*</span>
                         </label>
                         <AnimatedSelect
                           name="vendorId"
                           value={formData.vendorId || ""}
                           onChange={handleChange}
-                          placeholder="Select Vendor"
+                          placeholder="Select seller"
                           options={[
-                            { value: "", label: "Select Vendor" },
+                            { value: "", label: "Select seller" },
                             ...vendors.map((vendor) => ({
                               value: String(vendor._id || vendor.id),
-                              label: vendor.storeName || vendor.name || "Vendor",
+                              label: `${vendor.storeName || vendor.name || "Seller"}${vendor.status && vendor.status !== "approved" ? ` (${vendor.status})` : ""}`,
                             })),
                           ]}
                         />
@@ -865,14 +884,14 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                   </div>
 
                   {/* Pricing */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
                       Pricing
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          Price <span className="text-red-500">*</span>
+                          Selling Price <span className="text-red-500">*</span>
                         </label>
                         <input
                           type="number"
@@ -888,7 +907,7 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
 
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          Original Price (for discount)
+                          MRP / Original Price (optional)
                         </label>
                         <input
                           type="number"
@@ -903,163 +922,150 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
 
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          Wholesale Price
+                          GST rate
                         </label>
-                        <input
-                          type="number"
-                          name="wholesalePrice"
-                          value={formData.wholesalePrice}
+                        <AnimatedSelect
+                          name="taxRate"
+                          value={formData.taxRate === "" || formData.taxRate === null ? "" : String(formData.taxRate)}
                           onChange={handleChange}
-                          min="0"
-                          step="0.01"
-                          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          options={[
+                            { value: "", label: "Store default" },
+                            ...GST_SLABS.map((r) => ({ value: String(r), label: `${r}%` })),
+                          ]}
                         />
+                        <p className="mt-1 text-xs text-gray-500">Charged on this product at checkout. Set many at once in Products → Tax &amp; Pricing.</p>
                       </div>
 
-                      <div>
-                        <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          Min. Wholesale Qty
-                        </label>
-                        <input
-                          type="number"
-                          name="minWholesaleQty"
-                          value={formData.minWholesaleQty}
-                          onChange={handleChange}
-                          min="1"
-                          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                        />
-                      </div>
                     </div>
+                    <p className="mt-2 text-xs text-gray-500">
+                      Customers see a discount only when MRP is higher than the selling price.
+                    </p>
                   </div>
 
                   {/* Product Media */}
-                  <div className="bg-gradient-to-br from-primary-50 to-primary-100 rounded-xl p-4 sm:p-6 border-2 border-primary-200 shadow-lg">
-                    <h3 className="text-xl font-bold text-primary-800 mb-6 flex items-center gap-2">
-                      <FiUpload className="text-2xl" />
-                      Product Media
-                    </h3>
+                  <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200/90">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2.5 border-b border-gray-100">
+                      <h3 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
+                        <FiUpload className="text-gray-700" />
+                        Product Media
+                      </h3>
+                      {(isUploadingMainImage || isUploadingGallery) && (
+                        <span className="text-xs font-semibold text-primary-700 bg-primary-50 px-2.5 py-1 rounded-full">
+                          Uploading images…
+                        </span>
+                      )}
+                    </div>
 
-                    <div className="space-y-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                       {/* Main Image */}
-                      <div className="bg-white rounded-lg p-4 border border-primary-200">
-                        <h4 className="text-lg font-semibold text-gray-800 mb-4">
-                          Main Image
+                      <div className="sm:col-span-5">
+                        <h4 className="text-xs font-semibold text-gray-700 mb-2">
+                          Main Cover Image
                         </h4>
-                        <div>
-                          <label className="block text-sm font-semibold text-gray-700 mb-2">
-                            Upload Main Image
-                          </label>
-                          <div className="relative">
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={handleImageUpload}
-                              className="hidden"
-                              id="main-image-upload-modal"
-                              disabled={isUploadingMainImage}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleImageUpload}
+                          className="hidden"
+                          id="main-image-upload-modal"
+                          disabled={isUploadingMainImage}
+                        />
+                        {formData.image ? (
+                          <div className="relative rounded-xl border border-gray-200 bg-gray-50 overflow-hidden aspect-square max-w-[220px]">
+                            <img
+                              src={formData.image}
+                              alt="Main Preview"
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                e.target.style.display = "none";
+                              }}
                             />
-                            <label
-                              htmlFor="main-image-upload-modal"
-                              className={`flex items-center justify-center gap-2 w-full px-4 py-3 border-2 border-dashed border-primary-300 rounded-lg transition-colors bg-white ${isUploadingMainImage ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-primary-500 hover:bg-primary-50"}`}>
-                              <FiUpload className="text-lg text-primary-600" />
-                              <span className="text-sm font-medium text-gray-700">
-                                {isUploadingMainImage
-                                  ? "Uploading Main Image..."
-                                  : formData.image
-                                    ? "Change Main Image"
-                                    : "Choose Main Image"}
-                              </span>
-                            </label>
-                          </div>
-                          {formData.image && (
-                            <div className="mt-4 flex items-start gap-4">
-                              <img
-                                src={formData.image}
-                                alt="Main Preview"
-                                className="w-24 h-24 object-cover rounded-lg border-2 border-primary-300 shadow-md"
-                                onError={(e) => {
-                                  e.target.style.display = "none";
-                                }}
-                              />
+                            <div className="absolute inset-x-2 bottom-2 flex items-center gap-1.5">
+                              <label
+                                htmlFor="main-image-upload-modal"
+                                className="flex-1 h-8 rounded-lg bg-white/95 border border-gray-200 text-gray-800 text-xs font-semibold flex items-center justify-center cursor-pointer hover:bg-white shadow-sm"
+                              >
+                                {isUploadingMainImage ? "Uploading..." : "Change"}
+                              </label>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setFormData({ ...formData, image: "" })
-                                }
-                                className="mt-2 px-4 py-2 text-sm text-white bg-red-500 hover:bg-red-600 rounded-lg transition-colors font-medium">
-                                Remove Image
+                                onClick={() => setFormData({ ...formData, image: "" })}
+                                className="px-2.5 h-8 text-xs text-red-600 bg-white/95 border border-gray-200 hover:bg-red-50 rounded-lg transition-colors font-semibold shadow-sm"
+                              >
+                                Remove
                               </button>
                             </div>
-                          )}
-                        </div>
+                          </div>
+                        ) : (
+                          <label
+                            htmlFor="main-image-upload-modal"
+                            className={`aspect-square max-w-[220px] flex flex-col items-center justify-center gap-2 p-4 border-2 border-dashed border-gray-300 rounded-xl transition-colors bg-white text-center ${isUploadingMainImage ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-gray-900 hover:bg-gray-50/70"}`}>
+                            <FiUpload className="text-lg text-gray-600" />
+                            <span className="text-xs font-semibold text-gray-700">
+                              {isUploadingMainImage ? "Uploading..." : "Upload Main Image"}
+                            </span>
+                          </label>
+                        )}
                       </div>
 
                       {/* Product Gallery */}
-                      <div className="bg-white rounded-lg p-4 border border-primary-200">
-                        <h4 className="text-lg font-semibold text-gray-800 mb-4">
-                          Product Gallery
-                        </h4>
-                        <div>
-                          <label className="block text-sm font-semibold text-gray-700 mb-2">
-                            Upload Gallery Images (Multiple)
-                          </label>
-                          <div className="relative">
-                            <input
-                              type="file"
-                              accept="image/*"
-                              multiple
-                              onChange={handleGalleryUpload}
-                              className="hidden"
-                              id="gallery-upload-modal"
-                              disabled={isUploadingGallery}
-                            />
-                            <label
-                              htmlFor="gallery-upload-modal"
-                              className={`flex items-center justify-center gap-2 w-full px-4 py-3 border-2 border-dashed border-primary-300 rounded-lg transition-colors bg-white ${isUploadingGallery ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-primary-500 hover:bg-primary-50"}`}>
-                              <FiUpload className="text-lg text-primary-600" />
-                              <span className="text-sm font-medium text-gray-700">
-                                {isUploadingGallery
-                                  ? "Uploading Gallery Images..."
-                                  : "Choose Gallery Images"}
-                              </span>
-                            </label>
-                          </div>
-                          {formData.images && formData.images.length > 0 && (
-                            <div className="mt-4">
-                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                                {formData.images.map((img, index) => (
-                                  <div key={index} className="relative group">
-                                    <img
-                                      src={img}
-                                      alt={`Gallery ${index + 1}`}
-                                      className="w-full h-24 object-cover rounded-lg border-2 border-primary-300 shadow-md"
-                                      onError={(e) => {
-                                        e.target.style.display = "none";
-                                      }}
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => removeGalleryImage(index)}
-                                      className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
-                                      title="Remove image">
-                                      <FiX className="text-xs" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                              <p className="mt-2 text-xs text-gray-500">
-                                {formData.images.length} image(s) in gallery
-                              </p>
-                            </div>
+                      <div className="sm:col-span-7">
+                        <div className="flex items-center justify-between mb-2">
+                          <h4 className="text-xs font-semibold text-gray-700">
+                            Gallery Images (Multiple)
+                          </h4>
+                          {formData.images?.length > 0 && (
+                            <span className="text-[11px] text-gray-500 tabular-nums">{formData.images.length} added</span>
                           )}
                         </div>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={handleGalleryUpload}
+                          className="hidden"
+                          id="gallery-upload-modal"
+                          disabled={isUploadingGallery}
+                        />
+                        <label
+                          htmlFor="gallery-upload-modal"
+                          className={`flex items-center justify-center gap-2 w-full h-11 px-4 border-2 border-dashed border-gray-300 rounded-xl transition-colors bg-white ${isUploadingGallery ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-gray-900 hover:bg-gray-50/70"}`}>
+                          <FiUpload className="text-sm text-gray-600" />
+                          <span className="text-xs font-semibold text-gray-700">
+                            {isUploadingGallery ? "Uploading Gallery Images..." : "Choose Gallery Images"}
+                          </span>
+                        </label>
+                        {formData.images && formData.images.length > 0 && (
+                          <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                            {formData.images.map((img, index) => (
+                              <div key={index} className="relative group aspect-square rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
+                                <img
+                                  src={img}
+                                  alt={`Gallery ${index + 1}`}
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    e.target.style.display = "none";
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => removeGalleryImage(index)}
+                                  className="absolute top-1.5 right-1.5 w-6 h-6 bg-white/95 text-red-600 border border-gray-200 rounded-full flex items-center justify-center shadow-sm sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-red-50"
+                                  title="Remove image"
+                                  aria-label={`Remove gallery image ${index + 1}`}>
+                                  <FiX className="text-xs" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
 
                   {/* Inventory */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
                       Inventory
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1080,25 +1086,36 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
 
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          Stock Status
+                          Low stock alert at
                         </label>
-                        <AnimatedSelect
-                          name="stock"
-                          value={formData.stock}
+                        <input
+                          type="number"
+                          name="lowStockThreshold"
+                          min="0"
+                          step="1"
+                          value={formData.lowStockThreshold}
                           onChange={handleChange}
-                          options={[
-                            { value: "in_stock", label: "In Stock" },
-                            { value: "low_stock", label: "Low Stock" },
-                            { value: "out_of_stock", label: "Out of Stock" },
-                          ]}
+                          placeholder="10 (store default)"
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm"
                         />
+                        {(() => {
+                          const qty = Number(formData.stockQuantity);
+                          const limit = formData.lowStockThreshold === "" ? 10 : Number(formData.lowStockThreshold);
+                          if (formData.stockQuantity === "" || !Number.isFinite(qty)) return null;
+                          const [text, cls] = qty <= 0 ? ["Out of stock", "text-red-600"] : qty <= limit ? ["Low stock", "text-amber-600"] : ["In stock", "text-green-700"];
+                          return (
+                            <p className="mt-1 text-xs text-gray-500">
+                              Status will be <span className={`font-semibold ${cls}`}>{text}</span>. It updates by itself as orders come in; you get a notification when it drops to {limit} or below.
+                            </p>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
 
                   {/* Additional Product Information */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
                       Additional Product Information
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1176,9 +1193,17 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                     </div>
                   </div>
 
+                  {/* Shipping */}
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <ProductShippingFields
+                      value={formData.shipping}
+                      onChange={(shipping) => setFormData((prev) => ({ ...prev, shipping }))}
+                    />
+                  </div>
+
                   {/* Product Variants */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
                       Product Variants
                     </h3>
                     <div className="space-y-3">
@@ -1295,7 +1320,7 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                               />
                               <input
                                 type="text"
-                                value={(attribute?.values || []).join(", ")}
+                                value={attribute?.valuesText ?? (attribute?.values || []).join(", ")}
                                 onChange={(e) => updateAttributeValues(index, e.target.value)}
                                 placeholder="Values (comma separated)"
                                 className="md:col-span-8 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
@@ -1313,80 +1338,76 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                         </div>
                       </div>
                       {variantCombinations.length > 0 && (
-                        <div className="border border-gray-200 rounded-lg p-3 bg-gray-50">
-                          <p className="text-xs font-semibold text-gray-700 mb-2">
-                            Variant Price / Stock / Image
-                          </p>
+                        <div className="border border-gray-200 rounded-xl p-3.5 bg-gray-50/70 space-y-2.5">
+                          <div>
+                            <p className="text-xs font-bold text-gray-900">
+                              Variant Price / Stock / Image
+                            </p>
+                            <p className="text-[11px] text-gray-500 mt-0.5">
+                              Leave price blank to inherit the selling price.
+                            </p>
+                          </div>
+                          <div className="hidden md:grid md:grid-cols-12 gap-3 text-[11px] font-semibold uppercase tracking-wider text-gray-500 px-2">
+                            <span className="col-span-4">Option</span>
+                            <span className="col-span-3">Price (₹)</span>
+                            <span className="col-span-3">Stock</span>
+                            <span className="col-span-2">Image</span>
+                          </div>
                           <div className="space-y-2">
                             {variantCombinations.map((combo) => (
-                              <div key={combo.key} className="grid grid-cols-1 md:grid-cols-5 gap-2 items-center">
-                                <p className="text-xs text-gray-700 md:col-span-1">
+                              <div key={combo.key} className="bg-white rounded-xl border border-gray-200/90 p-2.5 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                                <p className="text-xs font-semibold text-gray-800 md:col-span-4 truncate">
                                   {combo.label || ((combo.size || "Any Size") + " / " + (combo.color || "Any Color"))}
                                 </p>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="0.01"
-                                  value={formData.variants?.prices?.[combo.key] ?? ""}
-                                  onChange={(e) => {
-                                    const nextValue = e.target.value;
-                                    setFormData((prev) => ({
-                                      ...prev,
-                                      variants: {
-                                        ...prev.variants,
-                                        prices: {
-                                          ...(prev.variants?.prices || {}),
-                                          [combo.key]: nextValue === "" ? "" : Number(nextValue),
+                                <div className="md:col-span-3">
+                                  <label className="block md:hidden text-[11px] font-medium text-gray-500 mb-1">Price (₹)</label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={formData.variants?.prices?.[combo.key] ?? ""}
+                                    onChange={(e) => {
+                                      const nextValue = e.target.value;
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        variants: {
+                                          ...prev.variants,
+                                          prices: {
+                                            ...(prev.variants?.prices || {}),
+                                            [combo.key]: nextValue === "" ? "" : Number(nextValue),
+                                          },
                                         },
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-xs"
-                                  placeholder="Retail"
-                                />
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="0.01"
-                                  value={formData.variants?.wholesalePrices?.[combo.key] ?? ""}
-                                  onChange={(e) => {
-                                    const nextValue = e.target.value;
-                                    setFormData((prev) => ({
-                                      ...prev,
-                                      variants: {
-                                        ...prev.variants,
-                                        wholesalePrices: {
-                                          ...(prev.variants?.wholesalePrices || {}),
-                                          [combo.key]: nextValue === "" ? "" : Number(nextValue),
+                                      }));
+                                    }}
+                                    className="w-full h-9 px-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm tabular-nums"
+                                    placeholder="Base price"
+                                  />
+                                </div>
+                                <div className="md:col-span-3">
+                                  <label className="block md:hidden text-[11px] font-medium text-gray-500 mb-1">Stock</label>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={formData.variants?.stockMap?.[combo.key] ?? ""}
+                                    onChange={(e) => {
+                                      const nextValue = e.target.value;
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        variants: {
+                                          ...prev.variants,
+                                          stockMap: {
+                                            ...(prev.variants?.stockMap || {}),
+                                            [combo.key]: nextValue === "" ? "" : Number(nextValue),
+                                          },
                                         },
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-xs"
-                                  placeholder="Wholesale"
-                                />
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="1"
-                                  value={formData.variants?.stockMap?.[combo.key] ?? ""}
-                                  onChange={(e) => {
-                                    const nextValue = e.target.value;
-                                    setFormData((prev) => ({
-                                      ...prev,
-                                      variants: {
-                                        ...prev.variants,
-                                        stockMap: {
-                                          ...(prev.variants?.stockMap || {}),
-                                          [combo.key]: nextValue === "" ? "" : Number(nextValue),
-                                        },
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-xs"
-                                  placeholder="Stock"
-                                />
-                                <div className="flex items-center gap-2">
+                                      }));
+                                    }}
+                                    className="w-full h-9 px-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm tabular-nums"
+                                    placeholder="Stock"
+                                  />
+                                </div>
+                                <div className="md:col-span-2 flex items-center gap-2">
                                   <input
                                     type="file"
                                     accept="image/*"
@@ -1398,19 +1419,19 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                                       e.target.value = "";
                                     }}
                                   />
-                                  <label
-                                    htmlFor={`admin-variant-image-${combo.key}`}
-                                    className="px-2 py-1.5 border border-gray-300 rounded-lg text-xs cursor-pointer hover:bg-gray-100"
-                                  >
-                                    Upload
-                                  </label>
                                   {formData.variants?.imageMap?.[combo.key] && (
                                     <img
                                       src={formData.variants.imageMap[combo.key]}
                                       alt="Variant"
-                                      className="w-8 h-8 rounded object-cover border border-gray-300"
+                                      className="w-9 h-9 rounded-lg object-cover border border-gray-300 flex-shrink-0"
                                     />
                                   )}
+                                  <label
+                                    htmlFor={`admin-variant-image-${combo.key}`}
+                                    className="h-9 px-3 border border-gray-300 rounded-lg text-xs font-medium inline-flex items-center justify-center cursor-pointer hover:bg-gray-100 whitespace-nowrap"
+                                  >
+                                    {formData.variants?.imageMap?.[combo.key] ? "Change" : "Upload"}
+                                  </label>
                                 </div>
                               </div>
                             ))}
@@ -1420,32 +1441,10 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                     </div>
                   </div>
 
-                  {/* Tags */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
-                      Tags
-                    </h3>
-                    <div>
-                      <input
-                        type="text"
-                        value={(formData.tags || []).join(", ")}
-                        onChange={(e) => {
-                          const tags = e.target.value
-                            .split(",")
-                            .map((t) => t.trim())
-                            .filter((t) => t);
-                          setFormData({ ...formData, tags });
-                        }}
-                        placeholder="tag1, tag2, tag3"
-                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      />
-                    </div>
-                  </div>
-
                   {/* Product FAQs */}
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-bold text-gray-800">Product FAQs</h3>
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <div className="flex items-center justify-between mb-4 pb-2.5 border-b border-gray-100">
+                      <h3 className="text-base sm:text-lg font-bold text-gray-900">Product FAQs</h3>
                       <button
                         type="button"
                         onClick={addFaq}
@@ -1490,8 +1489,8 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                   </div>
 
                   {/* SEO */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
+                  <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                    <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
                       SEO Settings
                     </h3>
                     <div className="space-y-3">
@@ -1521,141 +1520,161 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                           placeholder="SEO meta description"
                         />
                       </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-700 mb-2">
+                          Search tags
+                        </label>
+                        <div className="flex flex-wrap gap-2 mb-2">
+                          {(formData.tags || []).map((tag) => (
+                            <span key={tag} className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-gray-100 text-xs text-gray-700">
+                              {tag}
+                              <button type="button" onClick={() => removeTag(tag)} aria-label={`Remove tag ${tag}`} className="text-gray-500 hover:text-gray-900"><FiX /></button>
+                            </span>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={tagInput}
+                          onChange={(e) => setTagInput(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTags(tagInput); } }}
+                          onBlur={() => addTags(tagInput)}
+                          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
+                          placeholder="Type a tag and press Enter (e.g. cotton, summer)"
+                        />
+                        <p className="mt-1 text-xs text-gray-500">Help customers find this product in search.</p>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Options */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
-                      Options
-                    </h3>
-                    <div className="space-y-2">
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="flashSale"
-                          checked={formData.flashSale}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          Flash Sale
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="isNewArrival"
-                          checked={formData.isNewArrival}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          New Arrival
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="isFeatured"
-                          checked={formData.isFeatured}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          Featured Product
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="isVisible"
-                          checked={formData.isVisible}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          Visible to Customers
-                        </span>
-                      </label>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    {/* Options */}
+                    <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                      <h3 className="text-base font-bold text-gray-900 mb-3 pb-2 border-b border-gray-100">
+                        Storefront Badges &amp; Status
+                      </h3>
+                      <div className="space-y-2.5">
+                        <label className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            name="flashSale"
+                            checked={formData.flashSale}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                          />
+                          <span className="text-sm font-semibold text-gray-700">
+                            Flash Sale
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            name="isNewArrival"
+                            checked={formData.isNewArrival}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                          />
+                          <span className="text-sm font-semibold text-gray-700">
+                            New Arrival
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            name="isFeatured"
+                            checked={formData.isFeatured}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                          />
+                          <span className="text-sm font-semibold text-gray-700">
+                            Featured Product
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            name="isActive"
+                            checked={formData.isActive}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                          />
+                          <span className="text-sm font-semibold text-gray-700">
+                            Show in store
+                          </span>
+                        </label>
+                        {formData.sellerHidden && (
+                          <p className="text-xs text-amber-700 ml-6">The seller has switched this product off, so customers can&apos;t see it until the seller turns it back on.</p>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Product Settings */}
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 mb-4">
-                      Product Settings
-                    </h3>
-                    <div className="space-y-2">
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="codAllowed"
-                          checked={formData.codAllowed}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          COD Allowed
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="returnable"
-                          checked={formData.returnable}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          Returnable
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="cancelable"
-                          checked={formData.cancelable}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          Cancelable
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          name="taxIncluded"
-                          checked={formData.taxIncluded}
-                          onChange={handleChange}
-                          className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                        />
-                        <span className="text-sm font-semibold text-gray-700">
-                          Tax Included in Prices
-                        </span>
-                      </label>
+                    {/* Product Settings */}
+                    <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
+                      <h3 className="text-base font-bold text-gray-900 mb-3 pb-2 border-b border-gray-100">
+                        Order Policies
+                      </h3>
+                      <div className="space-y-2.5">
+                        <label className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            name="codAllowed"
+                            checked={formData.codAllowed}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                          />
+                          <span className="text-sm font-semibold text-gray-700">
+                            COD Allowed
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            name="returnable"
+                            checked={formData.returnable}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                          />
+                          <span className="text-sm font-semibold text-gray-700">
+                            Returnable
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            name="cancelable"
+                            checked={formData.cancelable}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
+                          />
+                          <span className="text-sm font-semibold text-gray-700">
+                            Cancelable
+                          </span>
+                        </label>
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-200">
-                    <Button
-                      type="button"
-                      onClick={onClose}
-                      variant="secondary"
-                      size="sm">
-                      Cancel
-                    </Button>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      icon={FiSave}
-                      size="sm">
-                      {isEdit ? "Update Product" : "Create Product"}
-                    </Button>
                   </div>
                 </form>
+              </div>
+
+              {/* Sticky Modal Actions Footer */}
+              <div className="flex flex-wrap items-center justify-end gap-2.5 px-4 sm:px-6 py-3.5 border-t border-gray-200 bg-white flex-shrink-0">
+                {isUploading && <span className="text-xs text-gray-500 mr-auto">Uploading images…</span>}
+                <Button
+                  type="button"
+                  onClick={requestClose}
+                  disabled={isSaving}
+                  variant="secondary"
+                  size="sm">
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  form="admin-product-form"
+                  variant="primary"
+                  icon={FiSave}
+                  disabled={isSaving || isUploading}
+                  size="sm">
+                  {isSaving ? "Saving…" : isEdit ? "Update Product" : "Create Product"}
+                </Button>
               </div>
             </motion.div>
           </motion.div>

@@ -59,11 +59,21 @@ export const getAllOrders = (params = {}) =>
 export const getOrderById = (id) =>
     api.get(`/admin/orders/${id}`);
 
-export const updateOrderStatus = (id, status) =>
-    api.patch(`/admin/orders/${id}/status`, { status });
+// Cancel / delivered / returned need a reason (saved in the order history).
+export const updateOrderStatus = (id, status, reason) =>
+    api.patch(`/admin/orders/${id}/status`, { status, ...(reason ? { reason } : {}) });
 
-export const bulkUpdateOrderStatus = (orderIds, status) =>
-    api.patch('/admin/orders/bulk-status', { orderIds, status });
+export const refreshOrderTracking = (id) => api.post(`/admin/orders/${id}/tracking/refresh`);
+
+export const bulkUpdateOrderStatus = (orderIds, status, reason) =>
+    api.patch('/admin/orders/bulk-status', { orderIds, status, ...(reason ? { reason } : {}) });
+
+export const getOrdersNeedingAttention = () =>
+    api.get('/admin/orders/attention');
+
+/** action: 'retry' (send to Razorpay again) | 'mark_processed' (settled by hand) */
+export const actOnOrderRefund = (orderId, refundId, action, note) =>
+    api.post(`/admin/orders/${orderId}/refunds/${refundId}`, { action, ...(note ? { note } : {}) });
 
 export const assignDeliveryBoy = (id, deliveryBoyId) =>
     api.patch(`/admin/orders/${id}/assign-delivery`, { deliveryBoyId });
@@ -90,11 +100,13 @@ export const updateProduct = (id, data) =>
 export const deleteProduct = (id) =>
     api.delete(`/admin/products/${id}`);
 
-export const getTaxPricingRules = () =>
-    api.get('/admin/products/tax-pricing-rules');
+/** GST rates in use per category, plus the store default and the GST slabs. */
+export const getTaxSummary = () =>
+    api.get('/admin/products/tax-summary');
 
-export const updateTaxPricingRules = (data) =>
-    api.put('/admin/products/tax-pricing-rules', data);
+/** Sets the GST rate on every product in a category (and its sub-categories). */
+export const setCategoryTaxRate = (categoryId, taxRate, includeSubcategories = true) =>
+    api.put('/admin/products/tax-rate', { categoryId, taxRate, includeSubcategories });
 
 // ─── Categories ───────────────────────────────────────────────────────────────
 export const getAllCategories = () =>
@@ -138,11 +150,17 @@ export const getAllVendors = (params = {}) =>
 export const getVendorById = (id) =>
     api.get(`/admin/vendors/${id}`);
 
-export const updateVendorStatus = (id, status, reason = '') =>
-    api.patch(`/admin/vendors/${id}/status`, { status, reason });
+/** options: { documentsChecked, cancelOpenOrders } */
+export const updateVendorStatus = (id, status, reason = '', options = {}) =>
+    api.patch(`/admin/vendors/${id}/status`, { status, reason, ...options });
 
-export const updateCommissionRate = (id, commissionRate) =>
-    api.patch(`/admin/vendors/${id}/commission`, { commissionRate });
+/** Mark a seller's PAN / GSTIN as checked (true) or not (false). */
+export const verifyVendorDocuments = (id, verified) =>
+    api.patch(`/admin/vendors/${id}/documents`, { verified });
+
+/** percent: 12 means 12%. Applies to new orders only. */
+export const updateCommissionRate = (id, percent) =>
+    api.patch(`/admin/vendors/${id}/commission`, { commissionPercent: Number(percent) });
 
 export const getVendorCommissions = (id, params = {}) =>
     api.get(`/admin/vendors/${id}/commissions`, { params });
@@ -157,8 +175,8 @@ export const getCustomerById = (id) =>
 export const updateCustomer = (id, data) =>
     api.put(`/admin/customers/${id}`, data);
 
-export const updateCustomerStatus = (id, isActive) =>
-    api.patch(`/admin/customers/${id}/status`, { isActive });
+export const updateCustomerStatus = (id, isActive, reason = '') =>
+    api.patch(`/admin/customers/${id}/status`, { isActive, reason });
 
 export const deleteCustomerAddress = (customerId, addressId) =>
     api.delete(`/admin/customers/${customerId}/addresses/${addressId}`);
@@ -188,8 +206,13 @@ export const updateDeliveryBoyStatus = (id, isActive) =>
 export const updateDeliveryBoyApplicationStatus = (id, applicationStatus, reason = '') =>
     api.patch(`/admin/delivery-boys/${id}/application-status`, { applicationStatus, reason });
 
-export const settleCash = (id, amount) =>
-    api.post(`/admin/delivery-boys/${id}/settle-cash`, { amount });
+/** body: { amountReceived, reference?, notes?, acceptShortfall? } */
+export const settleCash = (id, body) =>
+    api.post(`/admin/delivery-boys/${id}/settle-cash`, body);
+
+/** Cash a rider owes (orders) and their settlement history. */
+export const getRiderCash = (id) =>
+    api.get(`/admin/delivery-boys/${id}/cash`);
 
 export const updateDeliveryBoy = (id, data) =>
     api.put(`/admin/delivery-boys/${id}`, data);
@@ -214,6 +237,9 @@ export const updateReturnRequestStatus = (id, statusOrPayload, adminNote = '') =
 
 export const assignDeliveryBoyForReturn = (id, deliveryBoyId) =>
     api.patch(`/admin/return-requests/${id}/assign-delivery`, { deliveryBoyId });
+
+export const refreshAdminReturnTracking = (id) =>
+    api.post(`/admin/return-requests/${id}/tracking/refresh`);
 
 // ——— Reviews —————————————————————————————————————————————————————————————————————
 export const getAllReviews = (params = {}) =>
@@ -250,9 +276,23 @@ export const updateTicketType = (id, data) =>
 export const deleteTicketType = (id) =>
     api.delete(`/admin/support/ticket-types/${id}`);
 
+export const getOrderChatThreads = (params = {}) =>
+    api.get('/admin/support/order-chats', { params });
+
+export const getOrderChatMessages = (threadId) =>
+    api.get(`/admin/support/order-chats/${threadId}/messages`);
+
 // ─── Reports ──────────────────────────────────────────────────────────────────
 export const getSalesReport = (params = {}) =>
     api.get('/admin/reports/sales', { params });
+
+export const getSellerPayouts = () => api.get('/admin/payouts');
+export const getSellerPayout = (vendorId) => api.get(`/admin/payouts/${vendorId}`);
+export const paySeller = (vendorId, data) => api.post(`/admin/payouts/${vendorId}`, data);
+export const getPayoutHistory = (params = {}) => api.get('/admin/payouts-history', { params });
+
+export const getShippingReport = (params = {}) =>
+    api.get('/admin/reports/shipping', { params });
 
 export const getInventoryReport = (params = {}) =>
     api.get('/admin/reports/inventory', { params });
@@ -263,6 +303,17 @@ export const getSettings = () =>
 
 export const updateSettings = (data) =>
     api.put('/admin/settings', data);
+
+export const uploadHeroImage = (file) => {
+    const formData = new FormData();
+    formData.append('image', file);
+    return api.post('/admin/settings/hero-image', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    });
+};
+
+export const deleteHeroImage = () =>
+    api.delete('/admin/settings/hero-image');
 
 // ─── Marketing & Promotions ──────────────────────────────────────────────────
 // Coupons
@@ -312,6 +363,10 @@ export const updatePolicy = (type, content) =>
     api.put(`/admin/policies/${type}`, { content });
 
 // ─── Header Notifications ─────────────────────────────────────────────────────
-export const getAdminNotifications = (params) => api.get('/admin/notifications', { params });
+export const getAdminNotifications = (params, config = {}) =>
+    api.get('/admin/notifications', { params, ...config });
 export const markNotificationAsRead = (id) => api.put(`/admin/notifications/${id}/read`);
 export const markAllNotificationsAsRead = () => api.put('/admin/notifications/read-all');
+
+export const sendTestEmail = (to) =>
+    api.post('/admin/settings/test-email', { to });

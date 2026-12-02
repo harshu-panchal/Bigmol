@@ -5,6 +5,7 @@ import { FiArrowLeft, FiEye, FiEyeOff, FiLock, FiTruck } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import PageTransition from '../../../shared/components/PageTransition';
 import { useDeliveryAuthStore } from '../store/deliveryStore';
+import { appLogo } from '../../../data/logos';
 
 const DeliveryResetPassword = () => {
   const navigate = useNavigate();
@@ -47,58 +48,82 @@ const DeliveryResetPassword = () => {
 
   return (
     <PageTransition>
-      <div className="min-h-screen bg-gradient-to-br from-primary-900 via-primary-800 to-primary-900 flex items-center justify-center px-4 py-8">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-md"
-        >
-          <div className="glass-card rounded-2xl p-6 shadow-xl">
-            <div className="text-center mb-8">
-              <div className="w-16 h-16 gradient-green rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-glow-green">
-                <FiTruck className="text-white text-2xl" />
-              </div>
-              <h1 className="text-2xl font-bold text-gray-800 mb-2">Reset Password</h1>
-              <p className="text-gray-600 text-sm">
-                Set new password for <span className="font-semibold">{email || 'your account'}</span>
-              </p>
-            </div>
+      <div className="min-h-screen bg-[#F7F6F3] flex flex-col justify-between px-4 py-6 sm:py-10">
+        <div className="max-w-md w-full mx-auto flex items-center justify-between">
+          <Link
+            to="/delivery/login"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 transition-colors"
+          >
+            <FiArrowLeft className="w-4 h-4" />
+            <span>Back to Sign In</span>
+          </Link>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-semibold text-gray-700">
+            <FiTruck className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Reset Password</span>
+          </span>
+        </div>
 
-            <form onSubmit={handleSubmit} className="space-y-5">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full max-w-md mx-auto my-6"
+        >
+          <div className="text-center mb-6">
+            {appLogo?.src && (
+              <img src={appLogo.src} alt={appLogo.alt || 'BigMol'} className="h-8 w-auto object-contain mx-auto mb-3" />
+            )}
+            <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Set New Password</h1>
+            <p className="text-sm text-gray-500 mt-1">
+              For <span className="font-semibold text-gray-800">{email || 'your delivery account'}</span>
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-7">
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">New Password</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">New Password</label>
                 <div className="relative">
-                  <FiLock className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
+                  <FiLock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     value={formData.password}
                     onChange={(e) => setFormData((prev) => ({ ...prev, password: e.target.value }))}
-                    placeholder="Enter new password"
+                    placeholder="At least 6 characters"
                     required
                     minLength={6}
-                    className="w-full pl-12 pr-12 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none transition-colors text-base"
+                    className="w-full h-11 pl-10 pr-10 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:border-gray-900"
                   />
-                  <button type="button" onClick={() => setShowPassword((v) => !v)} className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                    {showPassword ? <FiEyeOff /> : <FiEye />}
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
+                  >
+                    {showPassword ? <FiEyeOff className="w-4 h-4" /> : <FiEye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Confirm Password</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Confirm Password</label>
                 <div className="relative">
-                  <FiLock className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
+                  <FiLock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type={showConfirmPassword ? 'text' : 'password'}
                     value={formData.confirmPassword}
                     onChange={(e) => setFormData((prev) => ({ ...prev, confirmPassword: e.target.value }))}
-                    placeholder="Confirm new password"
+                    placeholder="Re-enter password"
                     required
                     minLength={6}
-                    className="w-full pl-12 pr-12 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none transition-colors text-base"
+                    className="w-full h-11 pl-10 pr-10 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:border-gray-900"
                   />
-                  <button type="button" onClick={() => setShowConfirmPassword((v) => !v)} className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                    {showConfirmPassword ? <FiEyeOff /> : <FiEye />}
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-400 hover:text-gray-700"
+                  >
+                    {showConfirmPassword ? <FiEyeOff className="w-4 h-4" /> : <FiEye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
@@ -106,20 +131,15 @@ const DeliveryResetPassword = () => {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full gradient-green text-white py-4 rounded-xl font-semibold text-base hover:shadow-glow-green transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full h-11 rounded-xl bg-gray-900 hover:bg-gray-800 text-white font-semibold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {isLoading ? 'Resetting...' : 'Reset Password'}
+                {isLoading ? 'Resetting...' : 'Update Password'}
               </button>
             </form>
-
-            <div className="text-center pt-4">
-              <Link to="/delivery/login" className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-gray-800 font-medium">
-                <FiArrowLeft />
-                Back to Login
-              </Link>
-            </div>
           </div>
         </motion.div>
+
+        <p className="text-center text-[11px] text-gray-400">BigMol Delivery Partner Portal</p>
       </div>
     </PageTransition>
   );

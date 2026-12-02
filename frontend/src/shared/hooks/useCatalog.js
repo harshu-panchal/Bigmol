@@ -11,7 +11,8 @@ export const useProducts = (params = {}) => {
       });
       return response?.data || response;
     },
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    staleTime: 2 * 60 * 1000, // 2 minutes
+    gcTime: 10 * 60 * 1000,
   });
 };
 

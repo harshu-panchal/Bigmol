@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import { FiPlus, FiSearch, FiEdit, FiTrash2, FiEye, FiEyeOff, FiCalendar } from 'react-icons/fi';
+import { Link } from 'react-router-dom';
+import { FiPlus, FiSearch, FiEdit, FiTrash2, FiEye, FiEyeOff, FiCalendar, FiTruck } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import { useCampaignStore } from '../../../shared/store/campaignStore';
 import CampaignForm from '../components/Campaigns/CampaignForm';
@@ -117,11 +118,24 @@ const Campaigns = () => {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6"
     >
+      {/* Promotion Sub-tabs */}
+      <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
+        <span className="px-4 py-2 bg-primary-50 text-primary-800 rounded-lg text-sm font-semibold border border-primary-200">
+          🏷️ Product Discounts & Sales
+        </span>
+        <Link
+          to="/admin/promotions/delivery"
+          className="px-4 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+        >
+          <FiTruck /> Free Delivery Campaigns
+        </Link>
+      </div>
+
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">Campaigns</h1>
-          <p className="text-gray-600">Manage promotional campaigns and offers</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">Campaigns & Sales</h1>
+          <p className="text-gray-600">Manage flash sales, daily deals, festival offers and store discounts</p>
         </div>
         <button
           onClick={handleCreate}
@@ -156,6 +170,7 @@ const Campaigns = () => {
               { value: 'flash_sale', label: 'Flash Sale' },
               { value: 'daily_deal', label: 'Daily Deal' },
               { value: 'special_offer', label: 'Special Offer' },
+              { value: 'festival', label: 'Festival Offer' },
             ]}
             className="min-w-[140px]"
           />
@@ -232,7 +247,7 @@ const Campaigns = () => {
                         <span className="text-gray-600">Discount:</span>
                         <span className="font-semibold text-primary-600">
                           {campaign.discountValue}
-                          {campaign.discountType === 'percentage' ? '%' : ' $'}
+                          {campaign.discountType === 'percentage' ? '%' : ' ₹'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-sm">

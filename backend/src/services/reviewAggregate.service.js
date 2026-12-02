@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Review from '../models/Review.model.js';
 import Product from '../models/Product.model.js';
 import Vendor from '../models/Vendor.model.js';
+import { clearResponseCache } from '../middlewares/responseCache.js';
 
 const toObjectId = (value) => {
     if (!value) return null;
@@ -26,6 +27,8 @@ export const syncProductAndVendorReviewStats = async (productId) => {
 
     const product = await Product.findById(resolvedProductId).select('_id vendorId').lean();
     if (!product) return;
+    // Public product pages are cached for a minute; drop it so the new rating shows at once.
+    clearResponseCache();
 
     const [productStats] = await Review.aggregate([
         { $match: buildApprovedReviewMatch({ productId: resolvedProductId }) },

@@ -24,16 +24,22 @@ const getScopeFromPathname = () => {
 const getRoleContext = () => {
   const scope = getScopeFromPathname();
 
-  // Prefer the currently active app area (prevents stale tokens from other roles hijacking the call).
-  if (scope === 'vendor' && localStorage.getItem('vendor-token')) return { role: 'vendor', endpoint: '/vendor/notifications/fcm-token' };
-  if (scope === 'delivery' && localStorage.getItem('delivery-token')) return { role: 'delivery', endpoint: '/delivery/notifications/fcm-token' };
-  if (scope === 'user' && localStorage.getItem('token')) return { role: 'user', endpoint: '/user/notifications/fcm-token' };
-
-  // Fallback to any available session (rare, but keeps behavior backward compatible).
-  if (localStorage.getItem('vendor-token')) return { role: 'vendor', endpoint: '/vendor/notifications/fcm-token' };
-  if (localStorage.getItem('delivery-token')) return { role: 'delivery', endpoint: '/delivery/notifications/fcm-token' };
-  if (localStorage.getItem('token')) return { role: 'user', endpoint: '/user/notifications/fcm-token' };
-  return null;
+  if (scope === 'vendor') {
+    return localStorage.getItem('vendor-token')
+      ? { role: 'vendor', endpoint: '/vendor/notifications/fcm-token' }
+      : null;
+  }
+  if (scope === 'delivery') {
+    return localStorage.getItem('delivery-token')
+      ? { role: 'delivery', endpoint: '/delivery/notifications/fcm-token' }
+      : null;
+  }
+  if (scope === 'admin') {
+    return null;
+  }
+  return localStorage.getItem('token')
+    ? { role: 'user', endpoint: '/user/notifications/fcm-token' }
+    : null;
 };
 
 const tokenStorageKey = (role) => `last-fcm-token:${role || 'unknown'}`;
@@ -87,13 +93,19 @@ export const ensureFcmToken = async ({ forcePrompt = false } = {}) => {
 
   if (!token) return { status: 'no-token', token: null };
   cachedToken = token;
-  localStorage.setItem(tokenStorageKey(context.role), token);
+
+  const storageKey = tokenStorageKey(context.role);
+  const previousToken = localStorage.getItem(storageKey);
+  if (previousToken === token && !forcePrompt) {
+    return { status: 'already-synced', token };
+  }
 
   await api.post(context.endpoint, {
     token,
     platform: 'web',
     deviceId: getDeviceId(),
-  });
+  }, { silent: true });
+  localStorage.setItem(storageKey, token);
 
   return { status: 'saved', token };
 };
@@ -104,11 +116,22 @@ export const requestAndSaveFcmToken = async () => {
   return result.token;
 };
 
-export const removeCurrentFcmToken = async () => {
-  const context = getRoleContext();
+export const removeCurrentFcmToken = async (explicitContext = null) => {
+  const context = explicitContext?.role && explicitContext?.endpoint
+    ? explicitContext
+    : getRoleContext();
   const token = cachedToken || localStorage.getItem(tokenStorageKey(context?.role));
   if (!context || !token) return;
-  await api.delete(context.endpoint, { data: { token } }).catch(() => {});
+  const headers = explicitContext?.accessToken
+    ? { Authorization: `Bearer ${explicitContext.accessToken}` }
+    : undefined;
+  await api.delete(context.endpoint, {
+    data: { token },
+    ...(headers ? { headers } : {}),
+    silent: true,
+  }).catch(() => {});
+  cachedToken = null;
+  localStorage.removeItem(tokenStorageKey(context.role));
 };
 
 export const startForegroundMessageListener = async (navigate, showToast) => {

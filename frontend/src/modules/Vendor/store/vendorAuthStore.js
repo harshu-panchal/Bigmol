@@ -8,7 +8,6 @@ import {
   verifyVendorResetOTP,
   resetVendorPassword,
 } from "../services/vendorService";
-import { ensureFcmToken, removeCurrentFcmToken } from "../../../shared/firebase/messaging";
 
 export const useVendorAuthStore = create(
   persist(
@@ -47,7 +46,9 @@ export const useVendorAuthStore = create(
           // Store token for vendor API requests
           localStorage.setItem("vendor-token", accessToken);
           localStorage.setItem("vendor-refresh-token", refreshToken);
-          ensureFcmToken({ forcePrompt: false }).catch(() => {});
+          import("../../../shared/firebase/messaging")
+            .then(({ ensureFcmToken }) => ensureFcmToken({ forcePrompt: false }))
+            .catch(() => {});
           window.dispatchEvent(new Event('fcm:prompt'));
 
           return { success: true, vendor };
@@ -121,7 +122,18 @@ export const useVendorAuthStore = create(
 
       // Vendor logout action
       logout: () => {
-        removeCurrentFcmToken().catch(() => {});
+        const accessToken = localStorage.getItem("vendor-token");
+        if (accessToken) {
+          import("../../../shared/firebase/messaging")
+            .then(({ removeCurrentFcmToken }) =>
+              removeCurrentFcmToken({
+                role: "vendor",
+                endpoint: "/vendor/notifications/fcm-token",
+                accessToken,
+              })
+            )
+            .catch(() => {});
+        }
         const refreshToken = localStorage.getItem("vendor-refresh-token");
         if (refreshToken) {
           api.post("/vendor/auth/logout", { refreshToken }).catch(() => {});

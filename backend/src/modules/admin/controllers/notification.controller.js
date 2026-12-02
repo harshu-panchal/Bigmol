@@ -2,32 +2,31 @@ import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import Notification from '../../../models/Notification.model.js';
+import { emitNotificationEvent } from '../../../services/fcm.service.js';
 
 // GET /api/admin/notifications
 export const getAdminNotifications = asyncHandler(async (req, res) => {
     const { page = 1, limit = 20, type } = req.query;
-    const skip = (page - 1) * limit;
+    const numericPage = Math.max(1, Number(page) || 1);
+    const numericLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+    const skip = (numericPage - 1) * numericLimit;
 
     // Filter for admin notifications
-    // recipientType is 'admin' OR recipientId matches the admin's ID (if targeting specific admin)
-    // For now, we'll assume a general 'admin' type or checks against the logged-in admin's ID if we had multiple admins.
-    // Given the model, we can look for recipientType: 'admin' OR specific admin ID.
-
     const filter = {
         $or: [
             { recipientType: 'admin' },
-            { recipientId: req.user._id, recipientType: 'admin' }
+            { recipientId: req.user.id, recipientType: 'admin' }
         ]
     };
 
     if (type) {
-        filter.type = type;
+        filter.type = String(type);
     }
 
     const notifications = await Notification.find(filter)
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(Number(limit));
+        .limit(numericLimit);
 
     const total = await Notification.countDocuments(filter);
 
@@ -38,8 +37,8 @@ export const getAdminNotifications = asyncHandler(async (req, res) => {
         notifications,
         total,
         unreadCount,
-        page: Number(page),
-        pages: Math.ceil(total / limit)
+        page: numericPage,
+        pages: Math.ceil(total / numericLimit)
     }, 'Notifications fetched.'));
 });
 
@@ -47,8 +46,8 @@ export const getAdminNotifications = asyncHandler(async (req, res) => {
 export const markAsRead = asyncHandler(async (req, res) => {
     const { id } = req.params;
 
-    const notification = await Notification.findByIdAndUpdate(
-        id,
+    const notification = await Notification.findOneAndUpdate(
+        { _id: id, recipientType: 'admin' },
         { isRead: true },
         { new: true }
     );
@@ -66,7 +65,7 @@ export const markAllAsRead = asyncHandler(async (req, res) => {
     const filter = {
         $or: [
             { recipientType: 'admin' },
-            { recipientId: req.user._id, recipientType: 'admin' }
+            { recipientId: req.user.id, recipientType: 'admin' }
         ],
         isRead: false
     };
@@ -74,4 +73,46 @@ export const markAllAsRead = asyncHandler(async (req, res) => {
     await Notification.updateMany(filter, { isRead: true });
 
     res.status(200).json(new ApiResponse(200, null, 'All notifications marked as read.'));
+});
+
+// POST /api/admin/notifications/push  { title, message, target: all|customers|vendors|delivery, link? }
+// In-app notification for every recipient + phone/browser push where they have a device token.
+export const broadcastNotification = asyncHandler(async (req, res) => {
+    const title = String(req.body?.title || '').trim();
+    const message = String(req.body?.message || '').trim();
+    const target = String(req.body?.target || 'all');
+    const link = String(req.body?.link || '').trim();
+    if (!title || !message) throw new ApiError(400, 'Title and message are required.');
+    if (title.length > 120 || message.length > 500) throw new ApiError(400, 'Title max 120 and message max 500 characters.');
+    if (!['all', 'customers', 'vendors', 'delivery'].includes(target)) throw new ApiError(400, 'Invalid audience.');
+
+    const [{ default: User }, { default: Vendor }, { default: DeliveryBoy }] = await Promise.all([
+        import('../../../models/User.model.js'),
+        import('../../../models/Vendor.model.js'),
+        import('../../../models/DeliveryBoy.model.js'),
+    ]);
+    const groups = [];
+    if (['all', 'customers'].includes(target)) groups.push(['user', await User.find({ isActive: { $ne: false } }).select('_id').lean()]);
+    if (['all', 'vendors'].includes(target)) groups.push(['vendor', await Vendor.find({ status: 'approved' }).select('_id').lean()]);
+    if (['all', 'delivery'].includes(target)) groups.push(['delivery', await DeliveryBoy.find({ isActive: { $ne: false } }).select('_id').lean()]);
+
+    const data = { kind: 'broadcast', ...(link ? { link } : {}) };
+    const docs = groups.flatMap(([recipientType, list]) =>
+        list.map((r) => ({ recipientId: r._id, recipientType, title, message, type: 'promotion', data })));
+    if (!docs.length) throw new ApiError(400, 'No recipients in this audience.');
+
+    const created = await Notification.insertMany(docs, { ordered: false });
+    created.forEach((n) =>
+        emitNotificationEvent({
+            notificationId: String(n._id),
+            recipientType: n.recipientType,
+            recipientId: n.recipientId,
+            title,
+            message,
+            type: 'promotion',
+            data: { ...data, notificationId: String(n._id) },
+        }));
+
+    const counts = Object.fromEntries(groups.map(([t, list]) => [t, list.length]));
+    res.status(201).json(new ApiResponse(201, { sent: created.length, counts }, `Sent to ${created.length} recipients.`));
 });

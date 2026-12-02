@@ -17,7 +17,7 @@ const ExportButton = ({ data, headers, filename, className = '' }) => {
       variant="success"
       size="sm"
       icon={FiDownload}
-      className={`flex-shrink-0 whitespace-nowrap ${className}`}
+      className={`flex-shrink-0 whitespace-nowrap sm:ml-auto ${className}`}
     >
       Export CSV
     </Button>

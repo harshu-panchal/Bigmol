@@ -2,28 +2,51 @@ import { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { useDeliveryAuthStore } from '../store/deliveryStore';
-import { FiUser, FiMail, FiPhone, FiTruck, FiEdit2, FiSave, FiX, FiLogOut, FiRefreshCw, FiCamera } from 'react-icons/fi';
+import { FiUser, FiMail, FiPhone, FiTruck, FiEdit2, FiSave, FiX, FiLogOut, FiRefreshCw, FiCamera, FiMapPin } from 'react-icons/fi';
 import PageTransition from '../../../shared/components/PageTransition';
 import toast from 'react-hot-toast';
 import { formatPrice } from '../../../shared/utils/helpers';
+import { API_BASE_URL } from '../../../shared/utils/constants';
+
+const VEHICLE_OPTIONS = ['Bike', 'Scooter', 'Car', 'Van'];
+
+const normalizeVehicleOption = (value) => {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const matched = VEHICLE_OPTIONS.find((opt) => opt.toLowerCase() === raw.toLowerCase());
+  return matched || raw;
+};
+
+const resolveAvatarUrl = (avatar) => {
+  const raw = String(avatar || '').trim();
+  if (!raw) return '';
+  if (/^(https?:|data:|blob:)/i.test(raw)) return raw;
+  const origin = String(API_BASE_URL || '/api').replace(/\/api\/?$/i, '');
+  const normalizedPath = raw.startsWith('/') ? raw : `/${raw}`;
+  return origin && /^https?:/i.test(origin) ? `${origin}${normalizedPath}` : normalizedPath;
+};
+
+const buildFormState = (deliveryBoy) => ({
+  name: deliveryBoy?.name || '',
+  email: deliveryBoy?.email || '',
+  phone: deliveryBoy?.phone || '',
+  address: deliveryBoy?.address || '',
+  vehicleType: normalizeVehicleOption(deliveryBoy?.vehicleType),
+  vehicleNumber: deliveryBoy?.vehicleNumber || '',
+});
 
 const DeliveryProfile = () => {
   const navigate = useNavigate();
   const { deliveryBoy, updateProfile, fetchProfile, fetchProfileSummary, updateAvatar, isLoading, logout } = useDeliveryAuthStore();
   const [isEditing, setIsEditing] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
   const [profileMetrics, setProfileMetrics] = useState({
     totalDeliveries: 0,
     completedToday: 0,
     earnings: 0,
   });
-  const [formData, setFormData] = useState({
-    name: deliveryBoy?.name || '',
-    email: deliveryBoy?.email || '',
-    phone: deliveryBoy?.phone || '',
-    vehicleType: deliveryBoy?.vehicleType || '',
-    vehicleNumber: deliveryBoy?.vehicleNumber || '',
-  });
+  const [formData, setFormData] = useState(() => buildFormState(deliveryBoy));
 
   const loadProfile = useCallback(async () => {
     try {
@@ -53,14 +76,14 @@ const DeliveryProfile = () => {
   }, [loadProfile]);
 
   useEffect(() => {
-    setFormData({
-      name: deliveryBoy?.name || '',
-      email: deliveryBoy?.email || '',
-      phone: deliveryBoy?.phone || '',
-      vehicleType: deliveryBoy?.vehicleType || '',
-      vehicleNumber: deliveryBoy?.vehicleNumber || '',
-    });
-  }, [deliveryBoy]);
+    if (!isEditing) {
+      setFormData(buildFormState(deliveryBoy));
+    }
+  }, [deliveryBoy, isEditing]);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [deliveryBoy?.avatar]);
 
   const handleChange = (e) => {
     setFormData({
@@ -87,24 +110,21 @@ const DeliveryProfile = () => {
         name: formData.name.trim(),
         email: formData.email.trim().toLowerCase(),
         phone: formData.phone.trim(),
+        address: formData.address?.trim() || '',
         vehicleType: formData.vehicleType?.trim() || '',
         vehicleNumber: formData.vehicleNumber?.trim() || '',
       });
       setIsEditing(false);
       toast.success('Profile updated successfully');
-    } catch {
-      // Error toast handled by API interceptor.
+    } catch (error) {
+      if (!error?.response) {
+        toast.error(error?.message || 'Failed to update profile');
+      }
     }
   };
 
   const handleCancel = () => {
-    setFormData({
-      name: deliveryBoy?.name || '',
-      email: deliveryBoy?.email || '',
-      phone: deliveryBoy?.phone || '',
-      vehicleType: deliveryBoy?.vehicleType || '',
-      vehicleNumber: deliveryBoy?.vehicleNumber || '',
-    });
+    setFormData(buildFormState(deliveryBoy));
     setIsEditing(false);
   };
 
@@ -115,15 +135,25 @@ const DeliveryProfile = () => {
   };
 
   const handleAvatarUpload = async (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Avatar image must be 2 MB or smaller.');
+      return;
+    }
     try {
       await updateAvatar(file);
+      setAvatarError(false);
       toast.success('Avatar updated successfully');
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to upload avatar');
+      if (!err?.response) {
+        toast.error(err?.message || 'Failed to upload avatar');
+      }
     }
   };
+
+  const avatarUrl = resolveAvatarUrl(deliveryBoy?.avatar);
 
   const handleForceSync = async () => {
     toast.promise(loadProfile(), {
@@ -142,70 +172,78 @@ const DeliveryProfile = () => {
 
   return (
     <PageTransition>
-      <div className="px-4 py-6 space-y-6">
+      <div className="px-4 py-6 space-y-5 max-w-4xl mx-auto">
         {/* Profile Header */}
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-gradient-to-r from-primary-600 to-primary-700 rounded-2xl p-6 text-white"
+          className="bg-gray-900 rounded-2xl sm:rounded-3xl p-5 sm:p-6 text-white"
         >
-          <div className="flex items-center justify-between mb-4">
-            <h1 className="text-2xl font-bold">My Profile</h1>
+          <div className="flex items-center justify-between mb-5 gap-2">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold">My Profile</h1>
+              <p className="text-xs text-gray-300 mt-0.5">Manage your contact &amp; vehicle details</p>
+            </div>
+            <div className="flex items-center gap-2">
               {loadFailed && (
                 <button
                   onClick={loadProfile}
-                  className="text-xs bg-red-50 text-red-600 px-2 py-1 rounded-lg font-semibold"
+                  className="text-xs bg-red-50 text-red-600 px-2.5 py-1.5 rounded-lg font-semibold"
                 >
                   Retry
                 </button>
               )}
-            {!isEditing ? (
-              <button
-                onClick={() => setIsEditing(true)}
-                className="p-2 bg-white bg-opacity-20 rounded-lg hover:bg-opacity-30"
-              >
-                <FiEdit2 />
-              </button>
-            ) : (
-              <div className="flex gap-2">
+              {!isEditing ? (
                 <button
-                  onClick={handleSave}
-                  disabled={isLoading}
-                  className="p-2 bg-white bg-opacity-20 rounded-lg hover:bg-opacity-30"
+                  onClick={() => setIsEditing(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/15 hover:bg-white/25 rounded-xl text-xs font-semibold transition-colors"
                 >
-                  <FiSave />
+                  <FiEdit2 />
+                  <span>Edit</span>
                 </button>
-                <button
-                  onClick={handleCancel}
-                  className="p-2 bg-white bg-opacity-20 rounded-lg hover:bg-opacity-30"
-                >
-                  <FiX />
-                </button>
-              </div>
-            )}
+              ) : (
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleSave}
+                    disabled={isLoading}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-primary-700 rounded-xl text-xs font-semibold hover:bg-primary-50 disabled:opacity-60"
+                  >
+                    <FiSave />
+                    <span>Save</span>
+                  </button>
+                  <button
+                    onClick={handleCancel}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/15 hover:bg-white/25 rounded-xl text-xs font-semibold"
+                  >
+                    <FiX />
+                    <span>Cancel</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-4">
             <div className="relative group">
-              <div className="w-20 h-20 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center text-3xl font-bold overflow-hidden border-2 border-white/30 shadow-lg">
-                {deliveryBoy?.avatar ? (
+              <div className="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center text-3xl font-bold overflow-hidden border-2 border-white/40">
+                {avatarUrl && !avatarError ? (
                   <img 
-                    src={deliveryBoy.avatar.startsWith('http') ? deliveryBoy.avatar : `${import.meta.env.VITE_API_URL}${deliveryBoy.avatar}`} 
+                    src={avatarUrl} 
                     alt="Profile" 
                     className="w-full h-full object-cover"
-                    onError={(e) => { e.target.src = ''; e.target.parentElement.innerHTML = deliveryBoy?.name?.charAt(0) || 'D' }}
+                    onError={() => setAvatarError(true)}
                   />
                 ) : (
                   deliveryBoy?.name?.charAt(0) || 'D'
                 )}
               </div>
-              <label className="absolute bottom-0 right-0 p-1.5 bg-indigo-500 rounded-full cursor-pointer shadow-lg hover:bg-indigo-600 transition-colors border-2 border-primary-700">
+              <label className="absolute bottom-0 right-0 p-1.5 bg-primary-700 rounded-full cursor-pointer hover:bg-primary-800 transition-colors border-2 border-white">
                 <FiCamera className="text-white text-xs" />
                 <input type="file" className="hidden" accept="image/*" onChange={handleAvatarUpload} />
               </label>
             </div>
-            <div>
-              <p className="text-xl font-semibold">{deliveryBoy?.name || 'Delivery Boy'}</p>
-              <p className="text-primary-100 text-sm">{deliveryBoy?.email || 'email@example.com'}</p>
+            <div className="min-w-0">
+              <p className="text-xl font-semibold truncate">{deliveryBoy?.name || 'Delivery Partner'}</p>
+              <p className="text-gray-300 text-sm truncate">{deliveryBoy?.email || 'email@example.com'}</p>
             </div>
           </div>
         </motion.div>
@@ -213,26 +251,26 @@ const DeliveryProfile = () => {
         {/* Stats Section with Refresh */}
         <div>
           <div className="flex items-center justify-between mb-3 px-1">
-            <h2 className="text-lg font-bold text-gray-800">Performance Summary</h2>
+            <h2 className="text-base font-bold text-gray-900">Performance Summary</h2>
             <button 
               onClick={handleForceSync}
-              className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors flex items-center gap-1.5 text-xs font-bold"
+              className="px-3 py-1.5 bg-white border border-gray-200 text-primary-600 hover:bg-primary-50 rounded-xl transition-colors flex items-center gap-1.5 text-xs font-semibold"
             >
               <FiRefreshCw className={isLoading ? 'animate-spin' : ''} />
               Sync Data
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
             {stats.map((stat, index) => (
               <motion.div
                 key={stat.label}
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: index * 0.1 }}
-                className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: index * 0.05 }}
+                className="bg-white rounded-2xl p-4 border border-gray-200"
               >
-                <p className="text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-2">{stat.label}</p>
-                <p className="text-xl font-bold text-gray-900">{stat.value}</p>
+                <p className="text-gray-500 text-xs font-medium mb-1.5">{stat.label}</p>
+                <p className="text-xl font-bold text-gray-900 tabular-nums">{stat.value}</p>
               </motion.div>
             ))}
           </div>
@@ -240,12 +278,12 @@ const DeliveryProfile = () => {
 
         {/* Profile Information */}
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-          className="bg-white rounded-2xl p-4 shadow-sm space-y-4"
+          transition={{ delay: 0.15 }}
+          className="bg-white rounded-2xl p-5 border border-gray-200 space-y-4"
         >
-          <h2 className="text-lg font-bold text-gray-800 mb-4">Personal Information</h2>
+          <h2 className="text-base font-bold text-gray-900 mb-2">Personal Information</h2>
 
           {/* Name */}
           <div>
@@ -300,19 +338,39 @@ const DeliveryProfile = () => {
                 className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none"
               />
             ) : (
-              <p className="px-4 py-3 bg-gray-50 rounded-xl text-gray-800">{formData.phone}</p>
+              <p className="px-4 py-3 bg-gray-50 rounded-xl text-gray-800">{formData.phone || 'Not set'}</p>
+            )}
+          </div>
+
+          {/* Address */}
+          <div>
+            <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+              <FiMapPin />
+              Address
+            </label>
+            {isEditing ? (
+              <input
+                type="text"
+                name="address"
+                value={formData.address}
+                onChange={handleChange}
+                placeholder="City, State"
+                className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none"
+              />
+            ) : (
+              <p className="px-4 py-3 bg-gray-50 rounded-xl text-gray-800">{formData.address || 'Not set'}</p>
             )}
           </div>
         </motion.div>
 
         {/* Vehicle Information */}
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-          className="bg-white rounded-2xl p-4 shadow-sm space-y-4"
+          transition={{ delay: 0.2 }}
+          className="bg-white rounded-2xl p-5 border border-gray-200 space-y-4"
         >
-          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+          <h2 className="text-base font-bold text-gray-900 mb-2 flex items-center gap-2">
             <FiTruck />
             Vehicle Information
           </h2>
@@ -325,15 +383,18 @@ const DeliveryProfile = () => {
                 name="vehicleType"
                 value={formData.vehicleType}
                 onChange={handleChange}
-                className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none"
+                className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none bg-white"
               >
-                <option value="Bike">Bike</option>
-                <option value="Car">Car</option>
-                <option value="Scooter">Scooter</option>
-                <option value="Van">Van</option>
+                <option value="">Select vehicle type</option>
+                {VEHICLE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+                {formData.vehicleType && !VEHICLE_OPTIONS.includes(formData.vehicleType) && (
+                  <option value={formData.vehicleType}>{formData.vehicleType}</option>
+                )}
               </select>
             ) : (
-              <p className="px-4 py-3 bg-gray-50 rounded-xl text-gray-800">{formData.vehicleType}</p>
+              <p className="px-4 py-3 bg-gray-50 rounded-xl text-gray-800">{formData.vehicleType || 'Not set'}</p>
             )}
           </div>
 
@@ -346,20 +407,44 @@ const DeliveryProfile = () => {
                 name="vehicleNumber"
                 value={formData.vehicleNumber}
                 onChange={handleChange}
+                placeholder="e.g. DL-01-AB-1234"
                 className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 focus:border-primary-500 focus:outline-none"
               />
             ) : (
-              <p className="px-4 py-3 bg-gray-50 rounded-xl text-gray-800">{formData.vehicleNumber}</p>
+              <p className="px-4 py-3 bg-gray-50 rounded-xl text-gray-800">{formData.vehicleNumber || 'Not set'}</p>
             )}
           </div>
+
+          {isEditing && (
+            <div className="pt-2 flex gap-3">
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={isLoading}
+                className="flex-1 gradient-green text-white py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <FiSave />
+                {isLoading ? 'Saving...' : 'Save Changes'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCancel}
+                disabled={isLoading}
+                className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2"
+              >
+                <FiX />
+                Cancel
+              </button>
+            </div>
+          )}
         </motion.div>
 
         {/* Logout Button */}
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-          className="bg-white rounded-2xl p-4 shadow-sm"
+          transition={{ delay: 0.25 }}
+          className="bg-white rounded-2xl p-4 border border-gray-200"
         >
           <button
             onClick={handleLogout}

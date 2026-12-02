@@ -19,7 +19,7 @@ const VendorShowcaseCard = ({ vendor, index = 0 }) => {
       >
         {/* Avatar */}
         <div className="relative mb-2">
-          <div className="w-11 h-11 rounded-full bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center overflow-hidden shadow-md">
+          <div className="w-11 h-11 rounded-full bg-primary-400 flex items-center justify-center overflow-hidden shadow-md">
             {vendor.storeLogo ? (
               <LazyImage
                 src={vendor.storeLogo}

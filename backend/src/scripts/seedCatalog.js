@@ -13,6 +13,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import mongoose from 'mongoose';
+import sharp from 'sharp';
 import Category from '../models/Category.model.js';
 import Brand from '../models/Brand.model.js';
 import Vendor from '../models/Vendor.model.js';
@@ -38,6 +39,18 @@ const img = (folder, file) => {
 };
 const CONTENT_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': 'image/svg+xml' };
 
+// Resize and convert to WebP so pages load fast. Logos/brands stay small; transparency is kept.
+const MAX_WIDTH = { products: 1000, categories: 800, brands: 400, logos: 400 };
+async function compressImage(source, contentType, folder) {
+    if (contentType === 'image/svg+xml') return { data: source, type: contentType };
+    const data = await sharp(source)
+        .rotate() // respect EXIF orientation
+        .resize({ width: MAX_WIDTH[folder] || 1000, withoutEnlargement: true })
+        .webp({ quality: 80, effort: 5 })
+        .toBuffer();
+    return data.length < source.length ? { data, type: 'image/webp' } : { data: source, type: contentType };
+}
+
 // ─── 1. Upload image files into MongoDB (Media collection) ───────────────────
 async function uploadImages() {
     let uploaded = 0;
@@ -48,15 +61,18 @@ async function uploadImages() {
             const contentType = CONTENT_TYPES[path.extname(file).toLowerCase()];
             if (!contentType) continue;
             const key = `${folder}/${file}`;
-            const data = fs.readFileSync(path.join(dir, file));
-            let media = await Media.findOne({ key }).select('_id size');
-            if (!media || media.size !== data.length) {
+            const source = fs.readFileSync(path.join(dir, file));
+            let media = await Media.findOne({ key }).select('_id sourceSize');
+            // Skip images already compressed from this same source file.
+            if (!media || media.sourceSize !== source.length) {
+                const { data, type } = await compressImage(source, contentType, folder);
                 media = await Media.findOneAndUpdate(
                     { key },
-                    { key, contentType, size: data.length, data },
+                    { key, contentType: type, size: data.length, sourceSize: source.length, data },
                     { upsert: true, new: true, projection: { _id: 1 } }
                 );
                 uploaded++;
+                console.log(`  ${key}: ${(source.length / 1048576).toFixed(1)} MB -> ${(data.length / 1024).toFixed(0)} KB`);
             }
             MEDIA_URL[key] = `/api/media/${media._id}`;
         }
@@ -115,13 +131,13 @@ const EXTRA_VENDORS = [
     {
         name: 'Urban Threads', email: 'urbanthreads@example.com', phone: '+919800000001',
         storeName: 'Urban Threads', storeDescription: 'Streetwear and casual fashion',
-        status: 'approved', commissionRate: 10, rating: 4.3, reviewCount: 64, isVerified: true,
+        status: 'approved', commissionRate: 10, rating: 0, reviewCount: 0, isVerified: true,
         address: { street: '12 MG Road', city: 'Bengaluru', state: 'KA', zipCode: '560001', country: 'India' },
     },
     {
         name: 'Desi Couture', email: 'desicouture@example.com', phone: '+919800000002',
         storeName: 'Desi Couture', storeDescription: 'Handpicked ethnic and festive wear',
-        status: 'approved', commissionRate: 12, rating: 4.6, reviewCount: 210, isVerified: true,
+        status: 'approved', commissionRate: 12, rating: 0, reviewCount: 0, isVerified: true,
         address: { street: '45 Johari Bazaar', city: 'Jaipur', state: 'RJ', zipCode: '302003', country: 'India' },
     },
 ];
@@ -266,8 +282,6 @@ async function main() {
             vendorId: vendorByEmail[email]._id,
             stock: stockQuantity < 15 ? 'low_stock' : 'in_stock',
             stockQuantity,
-            rating: Number((3.8 + ((name.length % 12) / 10)).toFixed(1)),
-            reviewCount: 10 + ((name.length * 13) % 240),
             ...(SIZES[category] && { variants: { sizes: SIZES[category], defaultVariant: { size: SIZES[category][1] } } }),
             isActive: true,
             tags: [SEED_TAG],

@@ -36,7 +36,7 @@ const DailyDealsSection = ({ products = null }) => {
   if (!dailyDeals.length) return null;
 
   return (
-    <div className="relative my-2 mx-3 rounded-xl overflow-hidden border border-red-200 bg-gradient-to-br from-red-500 via-orange-500 to-yellow-500">
+    <div className="relative my-2 mx-3 rounded-xl overflow-hidden border border-red-200 bg-red-500">
       {/* Background glow */}
       <div className="absolute inset-0 opacity-10 pointer-events-none">
         <div className="absolute top-0 right-0 w-20 h-20 bg-white rounded-full blur-2xl" />

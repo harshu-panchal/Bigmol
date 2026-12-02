@@ -14,8 +14,8 @@ const Invoice = () => {
   const [order, setOrder] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const { settings } = useSettingsStore();
-  const storeLogo = settings?.general?.storeLogo || logoImage;
-  const storeName = settings?.general?.storeName || "Appzeto E-commerce";
+  const storeLogo = logoImage;
+  const storeName = settings?.general?.storeName || "BigMol";
 
   useEffect(() => {
     const fetchOrder = async () => {
@@ -161,6 +161,7 @@ ${order.trackingNumber ? `Tracking Number: ${order.trackingNumber}` : ""}
             <div className="flex items-center gap-3">
               <button
                 onClick={() => navigate(-1)}
+                aria-label="Go back"
                 className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors">
                 <FiArrowLeft className="text-lg text-gray-600" />
               </button>

@@ -32,7 +32,6 @@ const MobileCheckout = () => {
   const { addresses, getDefaultAddress, addAddress, fetchAddresses } = useAddressStore();
   const { createOrder } = useOrderStore();
 
-  const isWholesaler = user?.userType === 'wholesaler';
 
   const [step, setStep] = useState(1);
   const [shippingAddress, setShippingAddress] = useState(null);
@@ -273,7 +272,7 @@ const MobileCheckout = () => {
                     <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold shadow-sm z-10 ${step >= s.n ? "gradient-green text-white" : "bg-gray-100 text-gray-400"}`}>
                       {step > s.n ? <FiCheck /> : s.n}
                     </div>
-                    <span className={`absolute -bottom-6 text-[10px] font-bold uppercase tracking-wider ${step >= s.n ? "text-primary-600" : "text-gray-400"}`}>
+                    <span className={`absolute -bottom-6 text-[10px] font-bold  ${step >= s.n ? "text-primary-600" : "text-gray-400"}`}>
                       {s.label}
                     </span>
                   </div>
@@ -412,7 +411,6 @@ const MobileCheckout = () => {
                 <section className="bg-white rounded-2xl p-4 shadow-sm">
                   <div className="flex justify-between items-center mb-4">
                     <h2 className="text-lg font-bold text-gray-800">Summary</h2>
-                    {isWholesaler && <span className="text-[9px] font-black bg-blue-100 text-blue-600 px-2 py-0.5 rounded-full uppercase">Wholesale</span>}
                   </div>
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between text-gray-500"><span>Subtotal</span><span>{formatPrice(subtotal)}</span></div>

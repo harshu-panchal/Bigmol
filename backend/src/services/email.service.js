@@ -1,30 +1,43 @@
 import nodemailer from 'nodemailer';
+import { getSettings } from './settings.service.js';
 
-const transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT) || 587,
-    secure: false,
-    auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-    },
-});
+// SMTP from Admin → Settings → Email when filled in, otherwise from .env.
+let cachedTransport = { key: '', transporter: null };
+const resolveMailer = async () => {
+    const e = (await getSettings()).email;
+    const useSettings = Boolean(e.smtpHost);
+    const cfg = {
+        host: useSettings ? e.smtpHost : process.env.SMTP_HOST,
+        port: Number(useSettings ? e.smtpPort : process.env.SMTP_PORT) || 587,
+        user: useSettings ? e.smtpUser : process.env.SMTP_USER,
+        pass: useSettings ? e.smtpPassword : process.env.SMTP_PASS,
+    };
+    const key = JSON.stringify(cfg);
+    if (cachedTransport.key !== key) {
+        cachedTransport = {
+            key,
+            transporter: nodemailer.createTransport({
+                host: cfg.host,
+                port: cfg.port,
+                secure: cfg.port === 465,
+                auth: { user: cfg.user, pass: cfg.pass },
+            }),
+        };
+    }
+    const storeName = (await getSettings()).general.storeName;
+    return {
+        transporter: cachedTransport.transporter,
+        from: `"${e.fromName || process.env.FROM_NAME || storeName}" <${e.fromEmail || process.env.FROM_EMAIL || cfg.user}>`,
+    };
+};
 
 /**
  * Send an email
  * @param {Object} options - { to, subject, html, text }
  */
 export const sendEmail = async ({ to, subject, html, text }) => {
-    const mailOptions = {
-        from: `"${process.env.FROM_NAME || 'Appzeto Store'}" <${process.env.FROM_EMAIL || process.env.SMTP_USER}>`,
-        to,
-        subject,
-        html,
-        text,
-    };
-
-    const info = await transporter.sendMail(mailOptions);
-    return info;
+    const { transporter, from } = await resolveMailer();
+    return transporter.sendMail({ from, to, subject, html, text });
 };
 
 export const sendOrderConfirmationEmail = async (order, userEmail) => {

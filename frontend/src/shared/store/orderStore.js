@@ -35,8 +35,11 @@ const normalizePublicTrackingOrder = (order) =>
     id: order?.orderId || order?._id,
     date: order?.createdAt || order?.date,
     items: [],
-    vendorItems: [],
+    // Courier details only (vendor name, status, shipment), so tracking works signed out.
+    vendorItems: Array.isArray(order?.vendorItems) ? order.vendorItems : [],
   });
+
+let pendingIdempotency = null;
 
 const buildIdempotencyKey = (payload, userId = null) => {
   const base = JSON.stringify({
@@ -48,6 +51,14 @@ const buildIdempotencyKey = (payload, userId = null) => {
     shippingOption: payload?.shippingOption || "standard",
   });
 
+  if (
+    pendingIdempotency &&
+    pendingIdempotency.base === base &&
+    pendingIdempotency.expiresAt > Date.now()
+  ) {
+    return pendingIdempotency.key;
+  }
+
   let hash = 0;
   for (let i = 0; i < base.length; i += 1) {
     hash = (hash << 5) - hash + base.charCodeAt(i);
@@ -57,7 +68,9 @@ const buildIdempotencyKey = (payload, userId = null) => {
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
-  return `ord-${Math.abs(hash)}-${payload?.items?.length || 0}-${attemptNonce}`;
+  const key = `ord-${Math.abs(hash)}-${payload?.items?.length || 0}-${attemptNonce}`;
+  pendingIdempotency = { base, key, expiresAt: Date.now() + 5 * 60 * 1000 };
+  return key;
 };
 
 export const useOrderStore = create(
@@ -123,14 +136,13 @@ export const useOrderStore = create(
           };
 
           const idempotencyKey = buildIdempotencyKey(payload, orderData.userId);
-          
-          console.log("ORDER_PAYLOAD_PRE_FLIGHT:", JSON.stringify(payload, null, 2));
-          
+
           const response = await api.post('/user/orders', payload, {
             headers: {
               "x-idempotency-key": idempotencyKey,
             },
           });
+          pendingIdempotency = null;
           
           const data = response?.data?.data ?? response?.data ?? response;
           const createdOrderId = data?.orderId;
@@ -148,6 +160,10 @@ export const useOrderStore = create(
           set({ isLoading: false, lastError: null });
           return createdOrder;
         } catch (error) {
+          const status = error?.response?.status;
+          if (status && status >= 400 && status < 500 && status !== 409) {
+            pendingIdempotency = null;
+          }
           const backendError = error?.response?.data?.message || error?.response?.data?.error || error?.message;
           console.error("ORDER_PLACEMENT_FAILED:", {
             status: error?.response?.status,
@@ -190,12 +206,11 @@ export const useOrderStore = create(
         }
       },
 
-      fetchOrderById: async (orderId) => {
-        const existing = get().orders.find((order) => String(order.id) === String(orderId));
-        if (existing) return existing;
-
+      fetchOrderById: async (orderId, options = {}) => {
+        // Always hit the server: the cached copy stays in state for instant render,
+        // and pages poll this for live status/tracking.
         try {
-          const response = await api.get(`/user/orders/${orderId}`);
+          const response = await api.get(`/user/orders/${orderId}`, { silent: options?.silent !== false });
           const payload = response?.data ?? response;
           const normalized = normalizeOrder(payload);
 
@@ -211,12 +226,11 @@ export const useOrderStore = create(
         }
       },
 
-      fetchPublicTrackingOrder: async (orderId) => {
-        const existing = get().orders.find((order) => String(order.id) === String(orderId));
-        if (existing) return existing;
-
+      fetchPublicTrackingOrder: async (orderId, options = {}) => {
+        // Always hit the server: the cached copy stays in state for instant render,
+        // and pages poll this for live status/tracking.
         try {
-          const response = await api.get(`/orders/track/${orderId}`);
+          const response = await api.get(`/orders/track/${orderId}`, { silent: Boolean(options?.silent) });
           const payload = response?.data ?? response;
           const normalized = normalizePublicTrackingOrder(payload);
 
@@ -233,6 +247,7 @@ export const useOrderStore = create(
       },
 
       ensureHydrated: () => {
+        if (!localStorage.getItem('token')) return;
         const state = get();
         if (!state.hasFetched && !state.isLoading) {
           state.fetchUserOrders(1, 30).catch(() => null);
@@ -241,14 +256,12 @@ export const useOrderStore = create(
 
       // Get a single order by ID
       getOrder: (orderId) => {
-        get().ensureHydrated();
         const state = get();
         return state.orders.find((order) => String(order.id) === String(orderId));
       },
 
       // Get all orders for a user (or guest orders if userId is null)
       getAllOrders: (userId = null) => {
-        get().ensureHydrated();
         const state = get();
         if (userId === null) {
           return state.orders.filter((order) => order.userId === null || order.userId === undefined);
@@ -322,8 +335,17 @@ export const useOrderStore = create(
         return data;
       },
 
-      fetchUserReturns: async (page = 1, limit = 20, status = 'all') => {
-        const response = await api.get('/user/returns', { params: { page, limit, status } });
+      fetchUserReturns: async (pageOrOpts = 1, limit = 20, status = 'all') => {
+        const params =
+          typeof pageOrOpts === 'object' && pageOrOpts !== null
+            ? {
+                page: pageOrOpts.page ?? 1,
+                limit: pageOrOpts.limit ?? 20,
+                status: pageOrOpts.status ?? 'all',
+                ...(pageOrOpts.orderId ? { orderId: pageOrOpts.orderId } : {}),
+              }
+            : { page: pageOrOpts, limit, status };
+        const response = await api.get('/user/returns', { params });
         const payload = response?.data ?? response;
         return payload?.returnRequests || [];
       },

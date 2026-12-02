@@ -3,6 +3,7 @@ import { FiX, FiChevronLeft, FiChevronRight } from "react-icons/fi";
 import { motion, AnimatePresence } from "framer-motion";
 import LazyImage from "../LazyImage";
 import useSwipeGesture from "../../../modules/UserApp/hooks/useSwipeGesture";
+import { getPlaceholderImage } from "../../utils/helpers";
 
 const ImageGallery = ({ images, productName = "Product", children }) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -15,7 +16,7 @@ const ImageGallery = ({ images, productName = "Product", children }) => {
 
   if (imageArray.length === 0) {
     return (
-      <div className="w-full aspect-square bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center">
+      <div className="w-full aspect-square bg-gray-100 flex items-center justify-center">
         <p className="text-gray-400 text-sm">No image available</p>
       </div>
     );
@@ -55,7 +56,7 @@ const ImageGallery = ({ images, productName = "Product", children }) => {
               alt={`${productName} - Image ${selectedIndex + 1}`}
               className="w-full h-full object-cover"
               onError={(e) => {
-                e.target.src = "https://via.placeholder.com/500x500?text=Product";
+                e.target.src = getPlaceholderImage(500, 500, "Product");
               }}
             />
           </motion.div>
@@ -104,7 +105,7 @@ const ImageGallery = ({ images, productName = "Product", children }) => {
                   alt={`${productName} thumbnail ${index + 1}`}
                   className="w-full h-full object-cover"
                   onError={(e) => {
-                    e.target.src = "https://via.placeholder.com/100x100?text=T";
+                    e.target.src = getPlaceholderImage(100, 100, "T");
                   }}
                 />
               </button>
@@ -142,7 +143,7 @@ const ImageGallery = ({ images, productName = "Product", children }) => {
                 src={imageArray[selectedIndex]}
                 alt={`${productName} - Full view`}
                 className="w-full h-full object-contain max-h-[90vh] rounded-lg"
-                onError={(e) => { e.target.src = "https://via.placeholder.com/800x800?text=Product"; }}
+                onError={(e) => { e.target.src = getPlaceholderImage(800, 800, "Product"); }}
               />
               {imageArray.length > 1 && (
                 <>

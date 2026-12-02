@@ -4,9 +4,8 @@ import { FiSearch, FiEye, FiCheckCircle, FiXCircle } from "react-icons/fi";
 import { motion } from "framer-motion";
 import DataTable from "../../components/DataTable";
 import Badge from "../../../../shared/components/Badge";
-import ConfirmModal from "../../components/ConfirmModal";
+import VendorStatusDialog from "../../components/Vendors/VendorStatusDialog";
 import { useVendorStore } from "../../store/vendorStore";
-import toast from "react-hot-toast";
 
 const PendingApprovals = () => {
   const navigate = useNavigate();
@@ -22,7 +21,6 @@ const PendingApprovals = () => {
     vendorId: null,
     vendorName: null,
   });
-  const [rejectReason, setRejectReason] = useState("");
 
   const pendingVendors = useMemo(() => {
     let filtered = vendors.filter((v) => v.status === "pending");
@@ -40,11 +38,6 @@ const PendingApprovals = () => {
   }, [vendors, searchQuery]);
 
   const columns = [
-    {
-      key: "id",
-      label: "ID",
-      sortable: true,
-    },
     {
       key: "storeName",
       label: "Store Name",
@@ -85,12 +78,25 @@ const PendingApprovals = () => {
       ),
     },
     {
+      key: "taxDetails",
+      label: "Tax details",
+      sortable: false,
+      render: (value) => (value?.status === "missing"
+        ? <span className="text-xs font-semibold text-red-700">No PAN</span>
+        : (
+          <div className="text-xs">
+            <p className="font-mono">{value?.pan}</p>
+            <p className="font-mono text-gray-500">{value?.gstin || "No GSTIN"}</p>
+          </div>
+        )),
+    },
+    {
       key: "joinDate",
-      label: "Registration Date",
+      label: "Registered",
       sortable: true,
-      render: (value) => (
+      render: (value, row) => (
         <span className="text-sm text-gray-700">
-          {new Date(value).toLocaleDateString()}
+          {new Date(value || row.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
         </span>
       ),
     },
@@ -142,84 +148,12 @@ const PendingApprovals = () => {
     },
   ];
 
-  const handleApprove = async () => {
-    const success = await updateVendorStatus(actionModal.vendorId, "approved");
-    if (success) {
-      toast.success("Vendor approved successfully");
-      setActionModal({
-        isOpen: false,
-        type: null,
-        vendorId: null,
-        vendorName: null,
-      });
-    } else {
-      toast.error("Failed to approve vendor");
-    }
-  };
-
-  const handleReject = async () => {
-    const success = await updateVendorStatus(
-      actionModal.vendorId,
-      "rejected",
-      rejectReason.trim()
-    );
-    if (success) {
-      toast.success("Vendor registration rejected");
-      setActionModal({
-        isOpen: false,
-        type: null,
-        vendorId: null,
-        vendorName: null,
-      });
-      setRejectReason("");
-    } else {
-      toast.error("Failed to reject vendor");
-    }
-  };
-
-  const getModalContent = () => {
-    if (actionModal.type === "approve") {
-      return {
-        title: "Approve Vendor?",
-        message: `Are you sure you want to approve "${actionModal.vendorName}"? They will be able to start selling on the platform.`,
-        confirmText: "Approve",
-        onConfirm: handleApprove,
-        type: "success",
-      };
-    } else if (actionModal.type === "reject") {
-        return {
-          title: "Reject Vendor Registration?",
-          message: `Are you sure you want to reject "${actionModal.vendorName}"? This action cannot be undone.`,
-          confirmText: "Reject",
-          onConfirm: handleReject,
-          type: "danger",
-          customContent: (
-            <div className="mt-4">
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Rejection Reason (optional)
-              </label>
-              <textarea
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                rows={3}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                placeholder="Provide a reason for rejection..."
-              />
-            </div>
-          ),
-        };
-    }
-    return null;
-  };
-
-  const modalContent = getModalContent();
-
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
             Pending Approvals
@@ -265,30 +199,17 @@ const PendingApprovals = () => {
         )}
       </div>
 
-      {/* Action Modals */}
-      {modalContent && (
-        <ConfirmModal
-          isOpen={actionModal.isOpen}
-          onClose={() =>
-            {
-              setActionModal({
-                isOpen: false,
-                type: null,
-                vendorId: null,
-                vendorName: null,
-              });
-              setRejectReason("");
-            }
-          }
-          onConfirm={modalContent.onConfirm}
-          title={modalContent.title}
-          message={modalContent.message}
-          confirmText={modalContent.confirmText}
-          cancelText="Cancel"
-          type={modalContent.type}
-          customContent={modalContent.customContent}
-        />
-      )}
+      {actionModal.isOpen && (() => {
+        const target = vendors.find((v) => String(v.id) === String(actionModal.vendorId));
+        return target ? (
+          <VendorStatusDialog
+            vendor={target}
+            action={actionModal.type === "reject" ? "reject" : "approve"}
+            onClose={() => setActionModal({ isOpen: false, type: null, vendorId: null, vendorName: null })}
+            onDone={initialize}
+          />
+        ) : null;
+      })()}
     </motion.div>
   );
 };

@@ -128,7 +128,7 @@ const VariantSelector = ({ variants, onVariantChange, currentPrice }) => {
     <div className="space-y-2.5">
       {axes.map((axis) => (
         <div key={axis.key}>
-          <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">
+          <label className="block text-[10px] font-bold text-gray-500  mb-1.5">
             {axis.label}:{" "}
             <span className="font-semibold normal-case text-gray-700">
               {selectedVariant?.[axis.key] || `Select ${axis.label.toLowerCase()}`}

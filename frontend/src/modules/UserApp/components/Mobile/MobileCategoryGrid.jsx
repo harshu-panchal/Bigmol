@@ -5,6 +5,7 @@ import { categories as fallbackCategories } from "../../../../data/categories";
 import LazyImage from "../../../../shared/components/LazyImage";
 import { useCategoryStore } from "../../../../shared/store/categoryStore";
 import { FiArrowRight } from "react-icons/fi";
+import { getPlaceholderImage } from "../../../../shared/utils/helpers";
 
 const normalizeId = (value) => String(value ?? "").trim();
 
@@ -51,7 +52,7 @@ const MobileCategoryGrid = () => {
                   src={category.image}
                   alt={category.name}
                   className="w-full h-full object-cover"
-                  onError={(e) => { e.target.src = "https://via.placeholder.com/48x48?text=Cat"; }}
+                  onError={(e) => { e.target.src = getPlaceholderImage(48, 48, "Cat"); }}
                 />
               </div>
               <span className="text-[9px] font-semibold text-gray-700 text-center line-clamp-1 w-full">

@@ -52,6 +52,7 @@ export const useUserNotificationStore = create((set, get) => ({
     try {
       const response = await api.get("/user/notifications", {
         params: { page, limit: 10 },
+        silent: true,
       });
       const payload = normalizePayload(response);
       set((state) => ({

@@ -177,58 +177,71 @@ const MobileTrackOrder = () => {
 
             <div className="px-4 py-4 space-y-4">
               {/* Delivery Partner Card */}
-              {order.deliveryBoyId && normalizedStatus === 'shipped' && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="bg-indigo-600 rounded-2xl p-5 text-white shadow-lg shadow-indigo-200"
-                >
-                  <div className="flex items-center gap-4 mb-4">
-                    <div className="w-14 h-14 bg-white/20 rounded-full overflow-hidden border-2 border-white/30">
-                      {order.deliveryBoyId.avatar ? (
-                        <img 
-                          src={order.deliveryBoyId.avatar.startsWith('http') ? order.deliveryBoyId.avatar : `${import.meta.env.VITE_API_URL}${order.deliveryBoyId.avatar}`} 
-                          className="w-full h-full object-cover" 
-                          alt="Partner"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center font-bold text-lg">
-                          {order.deliveryBoyId.name?.charAt(0)}
-                        </div>
+              {(() => {
+                const vendorGroupWithRider = (order.vendorItems || []).find(
+                  (g) => (g?.deliveryBoyId && typeof g.deliveryBoyId === 'object') || g?.manualDelivery?.deliveryBoyName
+                );
+                const partner =
+                  (order.deliveryBoyId && typeof order.deliveryBoyId === 'object' ? order.deliveryBoyId : null) ||
+                  (vendorGroupWithRider?.deliveryBoyId && typeof vendorGroupWithRider.deliveryBoyId === 'object'
+                    ? vendorGroupWithRider.deliveryBoyId
+                    : null) ||
+                  (vendorGroupWithRider?.manualDelivery?.deliveryBoyName
+                    ? {
+                        name: vendorGroupWithRider.manualDelivery.deliveryBoyName,
+                        phone: vendorGroupWithRider.manualDelivery.deliveryBoyPhone,
+                        vehicleNumber: vendorGroupWithRider.manualDelivery.vehicleNumber,
+                        vehicleType: vendorGroupWithRider.manualDelivery.vehicleType,
+                      }
+                    : null);
+                if (!partner || normalizedStatus !== 'shipped') return null;
+
+                return (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="bg-indigo-600 rounded-2xl p-5 text-white shadow-lg shadow-indigo-200"
+                  >
+                    <div className="flex items-center gap-4 mb-4">
+                      <div className="w-14 h-14 bg-white/20 rounded-full overflow-hidden border-2 border-white/30">
+                        {partner.avatar ? (
+                          <img
+                            src={partner.avatar.startsWith('http') ? partner.avatar : `${import.meta.env.VITE_API_URL}${partner.avatar}`}
+                            className="w-full h-full object-cover"
+                            alt="Partner"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center font-bold text-lg">
+                            {partner.name?.charAt(0)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex-1">
+                        <p className="text-xs text-indigo-100 font-medium">Your delivery partner</p>
+                        <h3 className="text-lg font-bold">{partner.name}</h3>
+                        <p className="text-sm text-indigo-100 italic">
+                          {partner.vehicleNumber || '—'} {partner.vehicleType ? `(${partner.vehicleType})` : ''}
+                        </p>
+                      </div>
+                      {partner.phone && (
+                        <a
+                          href={`tel:${partner.phone}`}
+                          className="p-3 bg-white/20 rounded-xl hover:bg-white/30 transition-colors"
+                        >
+                          <FiPhone className="text-xl" />
+                        </a>
                       )}
                     </div>
-                    <div className="flex-1">
-                      <p className="text-xs text-indigo-100 font-medium">Your delivery partner</p>
-                      <h3 className="text-lg font-bold">{order.deliveryBoyId.name}</h3>
-                      <p className="text-sm text-indigo-100 italic">{order.deliveryBoyId.vehicleNumber} ({order.deliveryBoyId.vehicleType})</p>
-                    </div>
-                    <a 
-                      href={`tel:${order.deliveryBoyId.phone}`}
-                      className="p-3 bg-white/20 rounded-xl hover:bg-white/30 transition-colors"
-                    >
-                      <FiPhone className="text-xl" />
-                    </a>
-                  </div>
 
-                  <div className="bg-white/10 rounded-xl p-3 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
-                      <span className="text-sm font-medium">Out for delivery</span>
+                    <div className="bg-white/10 rounded-xl p-3 flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+                        <span className="text-sm font-medium">Out for delivery</span>
+                      </div>
                     </div>
-                    {order.deliveryBoyId.currentLocation?.coordinates && (
-                      <button 
-                        onClick={() => {
-                          const [lng, lat] = order.deliveryBoyId.currentLocation.coordinates;
-                          window.open(`https://www.google.com/maps?q=${lat},${lng}`, '_blank');
-                        }}
-                        className="text-xs font-bold bg-white text-indigo-600 px-3 py-1.5 rounded-lg"
-                      >
-                        Track Live
-                      </button>
-                    )}
-                  </div>
-                </motion.div>
-              )}
+                  </motion.div>
+                );
+              })()}
 
               {/* Tracking Timeline */}
               <div className="glass-card rounded-2xl p-4">

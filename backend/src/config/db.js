@@ -46,7 +46,7 @@ const connectDB = async () => {
     };
 
     console.error("MongoDB connection error:", details);
-    process.exit(1);
+    throw error;
   }
 };
 

@@ -35,7 +35,6 @@ export const useDeliveryStore = create(
                 });
             } catch (error) {
                 set({ error: error.message, isLoading: false });
-                toast.error(error.message || 'Failed to fetch delivery boys');
             }
         },
 
@@ -59,22 +58,24 @@ export const useDeliveryStore = create(
                 return true;
             } catch (error) {
                 set({ isLoading: false });
-                toast.error(error.message || 'Failed to add delivery boy');
                 return false;
             }
         },
 
+        // Resolves true on success. Deactivating also frees the rider's open orders;
+        // the server's message says how many need a new rider.
         updateStatus: async (id, isActive) => {
             try {
-                await adminService.updateDeliveryBoyStatus(id, isActive);
+                const response = await adminService.updateDeliveryBoyStatus(id, isActive);
                 set((state) => ({
                     deliveryBoys: state.deliveryBoys.map((b) =>
-                        b.id === id ? { ...b, isActive, status: isActive ? 'active' : 'inactive' } : b
+                        String(b.id) === String(id) ? { ...b, isActive, status: isActive ? 'active' : 'inactive' } : b
                     )
                 }));
-                toast.success('Status updated successfully');
-            } catch (error) {
-                toast.error(error.message || 'Failed to update status');
+                toast.success(response?.message || 'Status updated');
+                return true;
+            } catch {
+                return false;
             }
         },
 
@@ -95,10 +96,9 @@ export const useDeliveryStore = create(
                             : boy
                     ),
                 }));
-                toast.success(`Application ${applicationStatus} successfully`);
+                toast.success(response?.message || `Application ${applicationStatus}`);
                 return true;
             } catch (error) {
-                toast.error(error.message || `Failed to ${applicationStatus} application`);
                 return false;
             }
         },
@@ -122,7 +122,6 @@ export const useDeliveryStore = create(
                 return true;
             } catch (error) {
                 set({ isLoading: false });
-                toast.error(error.message || 'Failed to update delivery boy');
                 return false;
             }
         },
@@ -139,23 +138,20 @@ export const useDeliveryStore = create(
                 return true;
             } catch (error) {
                 set({ isLoading: false });
-                toast.error(error.message || 'Failed to delete delivery boy');
                 return false;
             }
         },
 
-        settleCash: async (id, amount) => {
+        settleCash: async (id, body) => {
             set({ isLoading: true });
             try {
-                await adminService.settleCash(id, amount);
-                // Refresh data
+                const response = await adminService.settleCash(id, body);
                 await get().fetchDeliveryBoys();
-                toast.success('Cash settled successfully');
+                toast.success(response?.message || 'Cash recorded');
                 set({ isLoading: false });
                 return true;
-            } catch (error) {
+            } catch {
                 set({ isLoading: false });
-                toast.error(error.message || 'Failed to settle cash');
                 return false;
             }
         }

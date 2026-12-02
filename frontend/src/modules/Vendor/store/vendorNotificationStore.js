@@ -14,10 +14,10 @@ export const useVendorNotificationStore = create((set, get) => ({
   page: 1,
   hasMore: true,
 
-  fetchNotifications: async (page = 1) => {
-    set({ isLoading: true });
+  fetchNotifications: async (page = 1, silent = false) => {
+    if (!silent) set({ isLoading: true });
     try {
-      const response = await getVendorNotifications({ page, limit: 10 });
+      const response = await getVendorNotifications({ page, limit: 10 }, { silent });
       const payload = response?.data || {};
       const list = Array.isArray(payload.notifications) ? payload.notifications : [];
       const pages = Number(payload.pages || 1);
@@ -31,7 +31,7 @@ export const useVendorNotificationStore = create((set, get) => ({
       }));
     } catch (error) {
       console.error("Failed to fetch vendor notifications:", error);
-      set({ isLoading: false });
+      if (!silent) set({ isLoading: false });
     }
   },
 

@@ -29,6 +29,8 @@ const CustomerDetailPage = () => {
   const [customer, setCustomer] = useState(null);
   const [orders, setOrders] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [orderTotal, setOrderTotal] = useState(0);
+  const ORDER_WINDOW = 100; // latest orders loaded for the Orders / Transactions tabs
   const [activeTab, setActiveTab] = useState('overview');
 
   useEffect(() => {
@@ -38,7 +40,7 @@ const CustomerDetailPage = () => {
         setCustomer(data);
       } else if (!isLoading) {
         toast.error('Customer not found');
-        navigate('/admin/customers');
+        navigate('/admin/customers/view-customers');
       }
     };
     loadCustomer();
@@ -49,21 +51,11 @@ const CustomerDetailPage = () => {
       if (!customer?.id) return;
 
       try {
-        const firstResponse = await getCustomerOrders(customer.id, { page: 1, limit: 100 });
-        const firstOrders = firstResponse?.data?.orders || [];
-        const totalPages = Number(firstResponse?.data?.pagination?.pages || 1);
-
-        let customerOrders = [...firstOrders];
-        if (totalPages > 1) {
-          const pageRequests = [];
-          for (let page = 2; page <= totalPages; page += 1) {
-            pageRequests.push(getCustomerOrders(customer.id, { page, limit: 100 }));
-          }
-          const remaining = await Promise.all(pageRequests);
-          customerOrders = customerOrders.concat(
-            remaining.flatMap((response) => response?.data?.orders || [])
-          );
-        }
+        // One request for the latest orders. Totals on this page come from the
+        // server, so they stay right however many orders a customer has.
+        const response = await getCustomerOrders(customer.id, { page: 1, limit: ORDER_WINDOW });
+        const customerOrders = response?.data?.orders || [];
+        setOrderTotal(Number(response?.data?.pagination?.total || customerOrders.length));
 
         setOrders(customerOrders);
 
@@ -317,12 +309,12 @@ const CustomerDetailPage = () => {
     },
   ];
 
-  const totalSpent = orders.reduce((sum, order) => {
-    if (order.status !== 'cancelled') {
-      return sum + (order.total || 0);
-    }
-    return sum;
-  }, 0);
+  // From the server: paid or delivered orders only, cancelled and returned left out.
+  const totalSpent = Number(customer?.totalSpent || 0);
+  const totalOrders = Number(customer?.orders || 0);
+  const windowNote = orderTotal > orders.length
+    ? <p className="text-xs text-gray-500 mb-3">Showing the latest {orders.length} of {orderTotal} orders.</p>
+    : null;
 
   const totalTransactions = transactions.reduce((sum, txn) => {
     if (txn.type === 'payment' && txn.status === 'completed') {
@@ -343,7 +335,7 @@ const CustomerDetailPage = () => {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <button
-            onClick={() => navigate('/admin/customers')}
+            onClick={() => navigate('/admin/customers/view-customers')}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
           >
             <FiArrowLeft className="text-xl text-gray-600" />
@@ -398,7 +390,8 @@ const CustomerDetailPage = () => {
           <div className="space-y-4">
             <div className="bg-gray-50 rounded-lg p-4">
               <p className="text-sm text-gray-500 mb-1">Total Orders</p>
-              <p className="text-2xl font-bold text-gray-800">{orders.length}</p>
+              <p className="text-2xl font-bold text-gray-800">{totalOrders}</p>
+              {Number(customer?.cancelledOrders) > 0 && <p className="text-xs text-gray-500">+ {customer.cancelledOrders} cancelled</p>}
             </div>
             <div className="bg-gray-50 rounded-lg p-4">
               <p className="text-sm text-gray-500 mb-1">Total Spent</p>
@@ -480,7 +473,7 @@ const CustomerDetailPage = () => {
                     <FiShoppingBag />
                     <span className="text-sm font-semibold">Total Orders</span>
                   </div>
-                  <p className="text-2xl font-bold text-gray-800">{orders.length}</p>
+                  <p className="text-2xl font-bold text-gray-800">{totalOrders}</p>
                 </div>
                 <div className="bg-green-50 rounded-lg p-4">
                   <div className="flex items-center gap-2 text-green-600 mb-2">
@@ -570,6 +563,7 @@ const CustomerDetailPage = () => {
           {/* Orders Tab */}
           {activeTab === 'orders' && (
             <div>
+              {windowNote}
               {orders.length > 0 ? (
                 <DataTable data={orders} columns={orderColumns} pagination={true} itemsPerPage={10} />
               ) : (
@@ -584,6 +578,7 @@ const CustomerDetailPage = () => {
           {/* Transactions Tab */}
           {activeTab === 'transactions' && (
             <div>
+              {windowNote}
               {transactions.length > 0 ? (
                 <DataTable
                   data={transactions}

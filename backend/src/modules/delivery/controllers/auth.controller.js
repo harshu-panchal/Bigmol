@@ -1,4 +1,5 @@
 import path from 'path';
+import { fileURLToPath } from 'url';
 import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
@@ -8,12 +9,17 @@ import { generateTokens } from '../../../utils/generateToken.js';
 import { createNotification } from '../../../services/notification.service.js';
 import { sendEmail } from '../../../services/email.service.js';
 import { cleanupLocalFiles } from '../../../services/upload.service.js';
+import { generateOtpCode, hashOtp, isValidOtpHash, OTP_MAX_ATTEMPTS } from '../../../services/otp.service.js';
 import {
-    clearRefreshSession,
     decodeRefreshTokenOrThrow,
     persistRefreshSession,
+    revokeMatchingRefreshSession,
     rotateRefreshSession,
 } from '../../../services/refreshToken.service.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const BACKEND_ROOT = path.resolve(__dirname, '../../../../');
 
 const getUploadedPath = (file) => {
     if (!file?.filename) return '';
@@ -94,7 +100,7 @@ export const forgotPassword = asyncHandler(async (req, res) => {
     const { email } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified');
+    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
 
     // Generic response to prevent account enumeration
     if (!deliveryBoy) {
@@ -103,10 +109,11 @@ export const forgotPassword = asyncHandler(async (req, res) => {
         );
     }
 
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
-    deliveryBoy.resetOtp = otp;
+    const otp = generateOtpCode();
+    deliveryBoy.resetOtp = hashOtp('reset', deliveryBoy._id, otp);
     deliveryBoy.resetOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
     deliveryBoy.resetOtpVerified = false;
+    deliveryBoy.resetOtpAttempts = 0;
     await deliveryBoy.save({ validateBeforeSave: false });
 
     try {
@@ -133,13 +140,30 @@ export const verifyResetOTP = asyncHandler(async (req, res) => {
     const { email, otp } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified');
-    if (!deliveryBoy) throw new ApiError(404, 'Delivery user not found.');
-    if (!deliveryBoy.resetOtp || !deliveryBoy.resetOtpExpiry) throw new ApiError(400, 'No reset OTP requested.');
+    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
+    if (!deliveryBoy || !deliveryBoy.resetOtp || !deliveryBoy.resetOtpExpiry) {
+        throw new ApiError(400, 'Invalid or expired reset OTP.');
+    }
     if (deliveryBoy.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-    if (deliveryBoy.resetOtp !== String(otp)) throw new ApiError(400, 'Invalid reset OTP.');
+    if ((deliveryBoy.resetOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+        deliveryBoy.resetOtp = undefined;
+        deliveryBoy.resetOtpExpiry = undefined;
+        deliveryBoy.resetOtpVerified = false;
+        await deliveryBoy.save({ validateBeforeSave: false });
+        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new reset OTP.');
+    }
+    if (!isValidOtpHash('reset', deliveryBoy._id, otp, deliveryBoy.resetOtp)) {
+        deliveryBoy.resetOtpAttempts = (deliveryBoy.resetOtpAttempts || 0) + 1;
+        if (deliveryBoy.resetOtpAttempts >= OTP_MAX_ATTEMPTS) {
+            deliveryBoy.resetOtp = undefined;
+            deliveryBoy.resetOtpExpiry = undefined;
+        }
+        await deliveryBoy.save({ validateBeforeSave: false });
+        throw new ApiError(400, 'Invalid or expired reset OTP.');
+    }
 
     deliveryBoy.resetOtpVerified = true;
+    deliveryBoy.resetOtpAttempts = 0;
     await deliveryBoy.save({ validateBeforeSave: false });
 
     return res.status(200).json(new ApiResponse(200, null, 'Reset OTP verified.'));
@@ -150,16 +174,18 @@ export const resetPassword = asyncHandler(async (req, res) => {
     const { email, password } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+password +resetOtp +resetOtpExpiry +resetOtpVerified');
-    if (!deliveryBoy) throw new ApiError(404, 'Delivery user not found.');
-    if (!deliveryBoy.resetOtpVerified) throw new ApiError(400, 'Please verify reset OTP first.');
-    if (!deliveryBoy.resetOtp || !deliveryBoy.resetOtpExpiry) throw new ApiError(400, 'No reset OTP requested.');
+    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+password +resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
+    if (!deliveryBoy || !deliveryBoy.resetOtpVerified || !deliveryBoy.resetOtp || !deliveryBoy.resetOtpExpiry) {
+        throw new ApiError(400, 'Invalid or unverified password reset request.');
+    }
     if (deliveryBoy.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
 
     deliveryBoy.password = password;
+    deliveryBoy.passwordChangedAt = new Date(Date.now() - 1000);
     deliveryBoy.resetOtp = undefined;
     deliveryBoy.resetOtpExpiry = undefined;
     deliveryBoy.resetOtpVerified = false;
+    deliveryBoy.resetOtpAttempts = 0;
     deliveryBoy.refreshTokenHash = undefined;
     deliveryBoy.refreshTokenExpiresAt = undefined;
     await deliveryBoy.save();
@@ -174,6 +200,10 @@ export const login = asyncHandler(async (req, res) => {
 
     const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+password');
     if (!deliveryBoy) throw new ApiError(401, 'Invalid credentials.');
+
+    const isMatch = await deliveryBoy.comparePassword(password);
+    if (!isMatch) throw new ApiError(401, 'Invalid credentials.');
+
     if (deliveryBoy.applicationStatus === 'pending') {
         throw new ApiError(403, 'Your account is pending admin approval.');
     }
@@ -184,9 +214,6 @@ export const login = asyncHandler(async (req, res) => {
         );
     }
     if (!deliveryBoy.isActive) throw new ApiError(403, 'Account is deactivated. Contact admin.');
-
-    const isMatch = await deliveryBoy.comparePassword(password);
-    if (!isMatch) throw new ApiError(401, 'Invalid credentials.');
 
     const { accessToken, refreshToken } = generateTokens({ id: deliveryBoy._id, role: 'delivery', email: deliveryBoy.email });
     await persistRefreshSession(deliveryBoy, refreshToken);
@@ -238,8 +265,8 @@ export const logout = asyncHandler(async (req, res) => {
         try {
             const decoded = decodeRefreshTokenOrThrow(refreshToken);
             const deliveryBoy = await DeliveryBoy.findById(decoded.id).select('+refreshTokenHash +refreshTokenExpiresAt');
-            if (deliveryBoy?.refreshTokenHash) {
-                await clearRefreshSession(deliveryBoy);
+            if (deliveryBoy) {
+                await revokeMatchingRefreshSession(deliveryBoy, refreshToken);
             }
         } catch {
             // Keep logout idempotent.
@@ -258,7 +285,7 @@ export const getProfile = asyncHandler(async (req, res) => {
 
 // PUT /api/delivery/auth/profile
 export const updateProfile = asyncHandler(async (req, res) => {
-    const { name, phone, email, vehicleType, vehicleNumber, currentLocation, isAvailable, status } = req.body;
+    const { name, phone, email, address, vehicleType, vehicleNumber, currentLocation, isAvailable, status } = req.body;
     const update = {};
 
     if (typeof name === 'string') {
@@ -284,6 +311,7 @@ export const updateProfile = asyncHandler(async (req, res) => {
         update.email = normalizedEmail;
     }
 
+    if (typeof address === 'string') update.address = address.trim();
     if (typeof vehicleType === 'string') update.vehicleType = vehicleType.trim();
     if (typeof vehicleNumber === 'string') update.vehicleNumber = vehicleNumber.trim();
     if (typeof currentLocation === 'object' && currentLocation !== null) update.currentLocation = currentLocation;
@@ -306,6 +334,7 @@ export const updateProfile = asyncHandler(async (req, res) => {
         update,
         { new: true, runValidators: true }
     );
+    if (!deliveryBoy) throw new ApiError(404, 'Delivery boy not found.');
     res.status(200).json(new ApiResponse(200, deliveryBoy, 'Profile updated.'));
 });
 
@@ -335,14 +364,18 @@ export const updateAvatar = asyncHandler(async (req, res) => {
     const deliveryBoy = await DeliveryBoy.findById(req.user.id).select('+avatar');
     if (!deliveryBoy) throw new ApiError(404, 'Delivery boy not found.');
 
-    // Cleanup old avatar if exists
-    if (deliveryBoy.avatar && deliveryBoy.avatar.startsWith('/uploads/')) {
-        await cleanupLocalFiles([path.join(process.cwd(), deliveryBoy.avatar)]);
-    }
-
+    const oldAvatar = deliveryBoy.avatar;
     const avatarPath = `/uploads/delivery-avatars/${req.file.filename}`;
     deliveryBoy.avatar = avatarPath;
     await deliveryBoy.save();
+
+    if (oldAvatar && oldAvatar.startsWith('/uploads/') && oldAvatar !== avatarPath) {
+        const oldResolved = path.resolve(BACKEND_ROOT, oldAvatar.replace(/^\/+/, ''));
+        const newResolved = path.resolve(req.file.path);
+        if (oldResolved !== newResolved) {
+            await cleanupLocalFiles([oldResolved]);
+        }
+    }
 
     res.status(200).json(new ApiResponse(200, { avatar: avatarPath }, 'Avatar updated.'));
 });

@@ -1,110 +1,81 @@
 import { useEffect } from "react";
-import api from "../utils/api";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useWishlistStore } from "../store/wishlistStore";
 import { useCartStore } from "../store/useStore";
+import { useAuthStore } from "../store/authStore";
+import { useAdminAuthStore } from "../../modules/Admin/store/adminStore";
+import { useVendorAuthStore } from "../../modules/Vendor/store/vendorAuthStore";
+import { useDeliveryAuthStore } from "../../modules/Delivery/store/deliveryStore";
 
-const PRODUCTS_CACHE_KEY = "user-catalog-products-cache";
-const VENDORS_CACHE_KEY = "user-catalog-vendors-cache";
-const BRANDS_CACHE_KEY = "user-catalog-brands-cache";
-
-const normalizeProduct = (raw) => {
-  const vendorObj =
-    raw?.vendorId && typeof raw.vendorId === "object" ? raw.vendorId : null;
-  const brandObj =
-    raw?.brandId && typeof raw.brandId === "object" ? raw.brandId : null;
-  const categoryObj =
-    raw?.categoryId && typeof raw.categoryId === "object" ? raw.categoryId : null;
-
-  return {
-    ...raw,
-    id: raw?._id || raw?.id,
-    vendorId: vendorObj?._id || raw?.vendorId,
-    brandId: brandObj?._id || raw?.brandId,
-    categoryId: categoryObj?._id || raw?.categoryId,
-    vendorName: raw?.vendorName || vendorObj?.storeName || "",
-    brandName: raw?.brandName || brandObj?.name || "",
-    categoryName: raw?.categoryName || categoryObj?.name || "",
-    image: raw?.image || raw?.images?.[0] || "",
-    images: Array.isArray(raw?.images) ? raw.images : raw?.image ? [raw.image] : [],
-  };
-};
-
-const normalizeVendor = (raw) => ({
-  ...raw,
-  id: raw?._id || raw?.id,
-});
-
-const normalizeBrand = (raw) => ({
-  ...raw,
-  id: raw?._id || raw?.id,
-});
+const isStorefrontPath = (pathname = "/") =>
+  !pathname.startsWith("/admin") &&
+  !pathname.startsWith("/vendor") &&
+  !pathname.startsWith("/delivery");
 
 const AppBootstrap = () => {
-  useEffect(() => {
-    // Hydrate stores once
-    useWishlistStore.getState().ensureHydrated();
-    if (useCartStore.getState().ensureHydrated) {
-      useCartStore.getState().ensureHydrated();
-    }
-  }, []);
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const isUserAuthenticated = useAuthStore((s) => s.isAuthenticated);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const syncCatalog = async () => {
-      try {
-        const [productsRes, vendorsRes, brandsRes] = await Promise.allSettled([
-          api.get("/products", { params: { page: 1, limit: 500 } }),
-          api.get("/vendors/all", { params: { status: "approved", page: 1, limit: 200 } }),
-          api.get("/brands/all"),
-        ]);
-
-        let updated = false;
-
-        if (productsRes.status === "fulfilled" && !cancelled) {
-          const payload = productsRes.value?.data;
-          const list = Array.isArray(payload?.products)
-            ? payload.products.map(normalizeProduct)
-            : [];
-          {
-            localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(list));
-            updated = true;
-          }
-        }
-
-        if (vendorsRes.status === "fulfilled" && !cancelled) {
-          const payload = vendorsRes.value?.data;
-          const list = Array.isArray(payload?.vendors)
-            ? payload.vendors.map(normalizeVendor)
-            : [];
-          {
-            localStorage.setItem(VENDORS_CACHE_KEY, JSON.stringify(list));
-            updated = true;
-          }
-        }
-
-        if (brandsRes.status === "fulfilled" && !cancelled) {
-          const payload = brandsRes.value?.data;
-          const list = Array.isArray(payload) ? payload.map(normalizeBrand) : [];
-          {
-            localStorage.setItem(BRANDS_CACHE_KEY, JSON.stringify(list));
-            updated = true;
-          }
-        }
-
-        if (updated && !cancelled) {
-          window.dispatchEvent(new Event("catalog-cache-updated"));
-        }
-      } catch {
-        // Keep static fallback silently.
+    // Sync refreshed tokens from api.js to Zustand stores
+    const onTokenRefreshed = (e) => {
+      const { scope, accessToken, refreshToken } = e.detail || {};
+      if (!accessToken) return;
+      if (scope === "admin") {
+        useAdminAuthStore.setState({ token: accessToken, refreshToken, isAuthenticated: true });
+      } else if (scope === "vendor") {
+        useVendorAuthStore.setState({ token: accessToken, refreshToken, isAuthenticated: true });
+      } else if (scope === "delivery") {
+        useDeliveryAuthStore.setState({ token: accessToken, refreshToken, isAuthenticated: true });
+      } else if (scope === "user") {
+        useAuthStore.setState({ token: accessToken, refreshToken, isAuthenticated: true });
       }
     };
 
-    syncCatalog();
-    return () => {
-      cancelled = true;
+    // Sync cleared sessions from api.js back into Zustand stores to avoid redirect loops
+    const onAuthCleared = (e) => {
+      const { scope } = e.detail || {};
+      if (scope === "admin") {
+        useAdminAuthStore.setState({ admin: null, token: null, refreshToken: null, isAuthenticated: false, isLoading: false });
+      } else if (scope === "vendor") {
+        useVendorAuthStore.setState({ vendor: null, token: null, refreshToken: null, isAuthenticated: false, isLoading: false });
+      } else if (scope === "delivery") {
+        useDeliveryAuthStore.setState({ deliveryBoy: null, token: null, refreshToken: null, isAuthenticated: false, isLoading: false });
+      } else if (scope === "user") {
+        useAuthStore.setState({ user: null, token: null, refreshToken: null, isAuthenticated: false, isLoading: false });
+      }
     };
-  }, []);
+
+    // Smooth SPA navigation for session expiry instead of hard page reload
+    const onAuthRedirect = (e) => {
+      const targetPath = e.detail?.path;
+      if (targetPath && window.location.pathname !== targetPath) {
+        navigate(targetPath, { replace: true });
+      }
+    };
+
+    window.addEventListener("auth:token-refreshed", onTokenRefreshed);
+    window.addEventListener("auth:cleared", onAuthCleared);
+    window.addEventListener("auth:redirect", onAuthRedirect);
+
+    return () => {
+      window.removeEventListener("auth:token-refreshed", onTokenRefreshed);
+      window.removeEventListener("auth:cleared", onAuthCleared);
+      window.removeEventListener("auth:redirect", onAuthRedirect);
+    };
+  }, [navigate]);
+
+  useEffect(() => {
+    useCartStore.getState().reconcileWithAuth?.();
+    if (!isStorefrontPath(pathname)) return;
+    if (isUserAuthenticated) {
+      useWishlistStore.getState().ensureHydrated();
+    }
+    if (useCartStore.getState().ensureHydrated) {
+      useCartStore.getState().ensureHydrated();
+    }
+  }, [pathname, isUserAuthenticated]);
 
   return null;
 };

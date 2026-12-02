@@ -79,9 +79,10 @@ export const useVendorStore = create((set, get) => ({
     }
   },
 
-  updateVendorStatus: async (id, status, reason = "") => {
+  // Resolves to the server's message on success (e.g. "Seller suspended. 2 open orders were cancelled…"), or false.
+  updateVendorStatus: async (id, status, reason = "", options = {}) => {
     try {
-      const response = await updateVendorStatusApi(id, status, reason);
+      const response = await updateVendorStatusApi(id, status, reason, options);
       const vendor = normalizeVendor(response?.data ?? response);
       if (!vendor) return false;
       set((state) => ({
@@ -95,15 +96,16 @@ export const useVendorStore = create((set, get) => ({
             ? { ...state.selectedVendor, ...vendor }
             : state.selectedVendor,
       }));
-      return true;
+      return response?.message || true;
     } catch {
       return false;
     }
   },
 
-  updateCommissionRate: async (id, commissionRate) => {
+  // percent: 12 means 12%.
+  updateCommissionRate: async (id, percent) => {
     try {
-      const response = await updateCommissionRateApi(id, commissionRate);
+      const response = await updateCommissionRateApi(id, percent);
       const vendor = normalizeVendor(response?.data ?? response);
       if (!vendor) return false;
       set((state) => ({
@@ -117,7 +119,7 @@ export const useVendorStore = create((set, get) => ({
             ? { ...state.selectedVendor, ...vendor }
             : state.selectedVendor,
       }));
-      return true;
+      return response?.message || true;
     } catch {
       return false;
     }

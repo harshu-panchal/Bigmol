@@ -15,14 +15,18 @@ const userSchema = new mongoose.Schema(
         phone: { type: String, trim: true },
         avatar: { type: String }, // Cloudinary URL
         role: { type: String, enum: ['customer', 'delivery'], default: 'customer', index: true },
-        userType: { type: String, enum: ['retailer', 'wholesaler'], default: 'retailer' },
         isVerified: { type: Boolean, default: false },
         isActive: { type: Boolean, default: true, index: true },
+        blockReason: { type: String, trim: true, maxlength: 300 }, // why an admin blocked this customer
+        blockedAt: { type: Date },
         otp: { type: String, select: false },
         otpExpiry: { type: Date, select: false },
+        otpAttempts: { type: Number, default: 0, select: false },
         resetOtp: { type: String, select: false },
         resetOtpExpiry: { type: Date, select: false },
         resetOtpVerified: { type: Boolean, default: false, select: false },
+        resetOtpAttempts: { type: Number, default: 0, select: false },
+        passwordChangedAt: { type: Date },
         refreshTokenHash: { type: String, select: false },
         refreshTokenExpiresAt: { type: Date, select: false },
         passwordResetToken: { type: String, select: false },
@@ -32,10 +36,16 @@ const userSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+userSchema.index({ role: 1, isActive: 1, createdAt: -1 });
+userSchema.index({ phone: 1 });
+
 // Hash password before saving
 userSchema.pre('save', async function (next) {
     if (!this.isModified('password')) return next();
     this.password = await bcrypt.hash(this.password, 12);
+    if (!this.isNew && !this.isModified('passwordChangedAt')) {
+        this.passwordChangedAt = new Date(Date.now() - 1000);
+    }
     next();
 });
 

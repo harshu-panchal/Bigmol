@@ -6,20 +6,20 @@ export const createProductSchema = Joi.object({
     name: Joi.string().trim().min(2).max(200).required(),
     description: Joi.string().allow('').optional(),
     price: Joi.number().min(0).required(),
-    originalPrice: Joi.number().min(0).optional(),
+    originalPrice: Joi.number().min(0).allow(null).optional(),
     unit: Joi.string().allow('').default('Piece'),
     categoryId: objectId.required(),
     subcategoryId: objectId.allow(null, '').optional(),
     brandId: objectId.allow(null, '').optional(),
     stockQuantity: Joi.number().integer().min(0).default(0),
-    lowStockThreshold: Joi.number().integer().min(0).default(10),
+    lowStockThreshold: Joi.number().integer().min(0).optional(), // default: Admin → Settings → Products
     stock: Joi.string().valid('in_stock', 'low_stock', 'out_of_stock').optional(),
     totalAllowedQuantity: Joi.number().integer().min(0).allow(null).optional(),
     minimumOrderQuantity: Joi.number().integer().min(0).allow(null).optional(),
     warrantyPeriod: Joi.string().allow('', null).optional(),
     guaranteePeriod: Joi.string().allow('', null).optional(),
     hsnCode: Joi.string().allow('', null).optional(),
-    taxRate: Joi.number().min(0).max(100).default(18),
+    taxRate: Joi.number().min(0).max(100).optional(), // default: Admin → Settings → Tax
     flashSale: Joi.boolean().default(false),
     isNewArrival: Joi.boolean().default(false),
     isFeatured: Joi.boolean().optional(),
@@ -34,6 +34,17 @@ export const createProductSchema = Joi.object({
     seoTitle: Joi.string().allow('', null).optional(),
     seoDescription: Joi.string().allow('', null).optional(),
     relatedProducts: Joi.array().items(objectId).optional(),
+    weightGrams: Joi.number().min(0).max(1000000).allow(null).optional(),
+    dimensions: Joi.object({
+        length: Joi.number().min(0).max(1000).allow(null).optional(),
+        breadth: Joi.number().min(0).max(1000).allow(null).optional(),
+        height: Joi.number().min(0).max(1000).allow(null).optional(),
+    }).optional(),
+    shippingRules: Joi.object({
+        freeShipping: Joi.boolean().optional(),
+        extraCharge: Joi.number().min(0).max(100000).optional(),
+        shipsSeparately: Joi.boolean().optional(),
+    }).optional(),
     faqs: Joi.array().items(
         Joi.object({
             question: Joi.string().trim().allow('').optional(),
@@ -58,7 +69,7 @@ export const createProductSchema = Joi.object({
         }).optional(),
         defaultSelection: Joi.object().optional(),
     }).optional(),
-}).unknown(true);
+});
 
 export const updateProductSchema = Joi.object({
     name: Joi.string().trim().min(2).max(200).optional(),
@@ -92,6 +103,17 @@ export const updateProductSchema = Joi.object({
     seoTitle: Joi.string().allow('', null).optional(),
     seoDescription: Joi.string().allow('', null).optional(),
     relatedProducts: Joi.array().items(objectId).optional(),
+    weightGrams: Joi.number().min(0).max(1000000).allow(null).optional(),
+    dimensions: Joi.object({
+        length: Joi.number().min(0).max(1000).allow(null).optional(),
+        breadth: Joi.number().min(0).max(1000).allow(null).optional(),
+        height: Joi.number().min(0).max(1000).allow(null).optional(),
+    }).optional(),
+    shippingRules: Joi.object({
+        freeShipping: Joi.boolean().optional(),
+        extraCharge: Joi.number().min(0).max(100000).optional(),
+        shipsSeparately: Joi.boolean().optional(),
+    }).optional(),
     faqs: Joi.array().items(
         Joi.object({
             question: Joi.string().trim().allow('').optional(),
@@ -116,7 +138,7 @@ export const updateProductSchema = Joi.object({
         }).optional(),
         defaultSelection: Joi.object().optional(),
     }).optional(),
-}).unknown(true);
+});
 
 export const productIdParamSchema = Joi.object({
     id: objectId.required(),

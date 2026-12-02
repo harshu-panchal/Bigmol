@@ -10,6 +10,7 @@ import * as supportController from '../controllers/support.controller.js';
 import * as reviewController from '../controllers/review.controller.js';
 import * as analyticsController from '../controllers/analytics.controller.js';
 import * as reportController from '../controllers/report.controller.js';
+import * as payoutController from '../controllers/payout.controller.js';
 import * as marketingController from '../controllers/marketing.controller.js';
 import * as notificationController from '../controllers/notification.controller.js';
 import * as uploadController from '../controllers/upload.controller.js';
@@ -21,11 +22,10 @@ import { authorize, enforceAccountStatus } from '../../../middlewares/authorize.
 import { authLimiter } from '../../../middlewares/rateLimiter.js';
 import { validate } from '../../../middlewares/validate.js';
 import { uploadSingle } from '../../../middlewares/upload.js';
-import { refreshTokenSchema, logoutSchema } from '../validators/auth.validator.js';
+import { loginSchema as adminLoginSchema, refreshTokenSchema, logoutSchema } from '../validators/auth.validator.js';
 import {
     createProductSchema,
     updateProductSchema,
-    taxPricingRulesSchema,
     categoryIdParamSchema,
     createCategorySchema,
     updateCategorySchema,
@@ -58,18 +58,21 @@ import {
     vendorIdParamSchema,
     vendorStatusUpdateSchema,
     vendorCommissionUpdateSchema,
+    vendorDocumentsVerifySchema,
     vendorCommissionsQuerySchema,
 } from '../validators/vendor.validator.js';
 import {
     marketingIdParamSchema,
     campaignListQuerySchema,
+    createCampaignSchema,
+    updateCampaignSchema,
 } from '../validators/marketing.validator.js';
 
 const router = Router();
 const adminAuth = [authenticate, authorize('admin', 'superadmin'), enforceAccountStatus];
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
-router.post('/auth/login', authLimiter, authController.login);
+router.post('/auth/login', authLimiter, validate(adminLoginSchema), authController.login);
 router.post('/auth/refresh', validate(refreshTokenSchema), authController.refresh);
 router.post('/auth/logout', validate(logoutSchema), authController.logout);
 router.get('/auth/profile', ...adminAuth, authController.getProfile);
@@ -93,17 +96,20 @@ router.get('/orders', ...adminAuth, orderController.getAllOrders);
 router.patch('/orders/bulk-status', ...adminAuth, orderController.bulkUpdateOrderStatus);
 router.delete('/orders/bulk-delete', ...adminAuth, orderController.bulkDeleteOrders);
 
+router.get('/orders/attention', ...adminAuth, orderController.getOrdersNeedingAttention);
 router.get('/orders/:id', ...adminAuth, orderController.getOrderById);
+router.post('/orders/:id/refunds/:refundId', ...adminAuth, orderController.actOnRefund);
 router.patch('/orders/:id/status', ...adminAuth, orderController.updateOrderStatus);
+router.post('/orders/:id/tracking/refresh', ...adminAuth, orderController.refreshTracking);
 router.patch('/orders/:id/assign-delivery', ...adminAuth, orderController.assignDeliveryBoy);
 router.delete('/orders/:id', ...adminAuth, orderController.deleteOrder);
 
 // ─── Products ─────────────────────────────────────────────────────────────────
 router.get('/products', ...adminAuth, catalogController.getAllProducts);
-router.get('/products/tax-pricing-rules', ...adminAuth, catalogController.getTaxPricingRules);
+router.get('/products/tax-summary', ...adminAuth, catalogController.getTaxSummary);
 router.get('/products/:id', ...adminAuth, catalogController.getProductById);
 router.post('/products', ...adminAuth, validate(createProductSchema), catalogController.createProduct);
-router.put('/products/tax-pricing-rules', ...adminAuth, validate(taxPricingRulesSchema), catalogController.updateTaxPricingRules);
+router.put('/products/tax-rate', ...adminAuth, catalogController.setCategoryTaxRate);
 
 router.put('/products/:id', ...adminAuth, validate(updateProductSchema), catalogController.updateProduct);
 router.delete('/products/:id', ...adminAuth, catalogController.deleteProduct);
@@ -128,6 +134,7 @@ router.get('/vendors/:id', ...adminAuth, validate(vendorIdParamSchema, 'params')
 router.get('/vendors/:id/commissions', ...adminAuth, validate(vendorIdParamSchema, 'params'), validate(vendorCommissionsQuerySchema, 'query'), vendorController.getVendorCommissions);
 router.patch('/vendors/:id/status', ...adminAuth, validate(vendorIdParamSchema, 'params'), validate(vendorStatusUpdateSchema), vendorController.updateVendorStatus);
 router.patch('/vendors/:id/commission', ...adminAuth, validate(vendorIdParamSchema, 'params'), validate(vendorCommissionUpdateSchema), vendorController.updateCommissionRate);
+router.patch('/vendors/:id/documents', ...adminAuth, validate(vendorIdParamSchema, 'params'), validate(vendorDocumentsVerifySchema), vendorController.verifyVendorDocuments);
 
 // ─── Customers ────────────────────────────────────────────────────────────────
 router.get('/customers', ...adminAuth, validate(customerListQuerySchema, 'query'), customerController.getAllCustomers);
@@ -147,17 +154,17 @@ router.put('/delivery-boys/:id', ...adminAuth, validate(deliveryBoyIdParamSchema
 router.delete('/delivery-boys/:id', ...adminAuth, validate(deliveryBoyIdParamSchema, 'params'), deliveryController.deleteDeliveryBoy);
 router.patch('/delivery-boys/:id/status', ...adminAuth, validate(deliveryBoyIdParamSchema, 'params'), validate(updateDeliveryStatusSchema), deliveryController.updateDeliveryBoyStatus);
 router.patch('/delivery-boys/:id/application-status', ...adminAuth, validate(deliveryBoyIdParamSchema, 'params'), validate(updateDeliveryApplicationStatusSchema), deliveryController.updateDeliveryBoyApplicationStatus);
+router.get('/delivery-boys/:id/cash', ...adminAuth, validate(deliveryBoyIdParamSchema, 'params'), deliveryController.getRiderCash);
 router.post('/delivery-boys/:id/settle-cash', ...adminAuth, validate(deliveryBoyIdParamSchema, 'params'), validate(settleCashSchema), deliveryController.settleCash);
-router.post('/delivery-boys/:id/assign-order', ...adminAuth, deliveryController.assignOrder);
-router.delete('/delivery-boys/:id/unassign-order/:orderId', ...adminAuth, deliveryController.unassignOrder);
 
 // ─── Return Requests ──────────────────────────────────────────────────────────
 router.get('/return-requests', ...adminAuth, returnController.getAllReturnRequests);
 router.get('/return-requests/:id', ...adminAuth, returnController.getReturnRequestById);
 router.patch('/return-requests/:id/status', ...adminAuth, returnController.updateReturnRequestStatus);
 router.patch('/return-requests/:id/assign-delivery', ...adminAuth, returnController.assignDeliveryBoyForPickup);
+router.post('/return-requests/:id/tracking/refresh', ...adminAuth, returnController.refreshAdminReturnTracking);
 
-// ─── Support Tickets ──────────────────────────────────────────────────────────
+// ─── Support Tickets & Order Chats ──────────────────────────────────────────────
 router.get('/support/tickets', ...adminAuth, supportController.getAllTickets);
 router.get('/support/tickets/:id', ...adminAuth, supportController.getTicketById);
 router.patch('/support/tickets/:id/status', ...adminAuth, supportController.updateTicketStatus);
@@ -166,6 +173,8 @@ router.get('/support/ticket-types', ...adminAuth, supportController.getAllTicket
 router.post('/support/ticket-types', ...adminAuth, supportController.createTicketType);
 router.put('/support/ticket-types/:id', ...adminAuth, supportController.updateTicketType);
 router.delete('/support/ticket-types/:id', ...adminAuth, supportController.deleteTicketType);
+router.get('/support/order-chats', ...adminAuth, supportController.getOrderChatThreads);
+router.get('/support/order-chats/:threadId/messages', ...adminAuth, supportController.getOrderChatMessages);
 
 // ─── Product Reviews ──────────────────────────────────────────────────────────
 router.get('/reviews', ...adminAuth, reviewController.getAllReviews);
@@ -189,23 +198,34 @@ router.delete('/marketing/banners/:id', ...adminAuth, validate(marketingIdParamS
 
 // Campaigns
 router.get('/marketing/campaigns', ...adminAuth, validate(campaignListQuerySchema, 'query'), marketingController.getAllCampaigns);
-router.post('/marketing/campaigns', ...adminAuth, marketingController.createCampaign);
-router.put('/marketing/campaigns/:id', ...adminAuth, validate(marketingIdParamSchema, 'params'), marketingController.updateCampaign);
+router.post('/marketing/campaigns', ...adminAuth, validate(createCampaignSchema), marketingController.createCampaign);
+router.put('/marketing/campaigns/:id', ...adminAuth, validate(marketingIdParamSchema, 'params'), validate(updateCampaignSchema), marketingController.updateCampaign);
 router.delete('/marketing/campaigns/:id', ...adminAuth, validate(marketingIdParamSchema, 'params'), marketingController.deleteCampaign);
 
 // ─── Reports ──────────────────────────────────────────────────────────────────
 router.get('/reports/sales', ...adminAuth, reportController.getSalesReport);
 router.get('/reports/inventory', ...adminAuth, reportController.getInventoryReport);
+router.get('/reports/shipping', ...adminAuth, reportController.getShippingReport);
+
+// ─── Seller payouts ───────────────────────────────────────────────────────────
+router.get('/payouts', ...adminAuth, payoutController.listPayouts);
+router.get('/payouts-history', ...adminAuth, payoutController.listSettlements);
+router.get('/payouts/:vendorId', ...adminAuth, payoutController.getVendorPayout);
+router.post('/payouts/:vendorId', ...adminAuth, payoutController.payVendor);
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
 router.get('/settings', ...adminAuth, settingController.getSettings);
 router.put('/settings', ...adminAuth, settingController.updateSettings);
+router.post('/settings/hero-image', ...adminAuth, uploadSingle('image'), settingController.uploadHeroImage);
+router.delete('/settings/hero-image', ...adminAuth, settingController.deleteHeroImage);
+router.post('/settings/test-email', ...adminAuth, settingController.sendTestEmail);
 
 
 // ─── Notifications ─────────────────────────────────────────────────────────────
 router.get('/notifications', ...adminAuth, notificationController.getAdminNotifications);
 router.put('/notifications/:id/read', ...adminAuth, notificationController.markAsRead);
 router.put('/notifications/read-all', ...adminAuth, notificationController.markAllAsRead);
+router.post('/notifications/push', ...adminAuth, notificationController.broadcastNotification);
 
 // ─── Policies ─────────────────────────────────────────────────────────────────
 router.get('/policies/:type', ...adminAuth, policyController.getPolicy);

@@ -51,6 +51,8 @@ const FestivalOffers = () => {
         id: campaign.id || campaign._id,
         title: campaign.name,
         discount: campaign.discountValue,
+        discountType: campaign.discountType || "percentage",
+        productCount: (campaign.productIds || []).length,
         startDate: campaign.startDate,
         endDate: campaign.endDate,
         status,
@@ -87,8 +89,13 @@ const FestivalOffers = () => {
       key: "discount",
       label: "Discount",
       sortable: true,
-      render: (value) => (
-        <span className="font-bold text-green-600">{value}%</span>
+      render: (value, row) => (
+        <div>
+          <span className="font-bold text-green-700">
+            {row.discountType === "fixed" ? `₹${Number(value || 0).toLocaleString("en-IN")} off` : `${value}% off`}
+          </span>
+          <p className="text-xs text-gray-500">{row.productCount} product{row.productCount === 1 ? "" : "s"}</p>
+        </div>
       ),
     },
     {
@@ -169,12 +176,13 @@ const FestivalOffers = () => {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="lg:hidden">
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2 lg:hidden">
             Festival Offers
           </h1>
-          <p className="text-sm sm:text-base text-gray-600">
-            Manage seasonal and festival offers
+          <p className="text-sm text-gray-600 max-w-2xl">
+            While an offer is live, its products show the reduced price in the shop and checkout charges it.
+            Commission and the seller&apos;s earnings are worked out on the reduced price.
           </p>
         </div>
         <button

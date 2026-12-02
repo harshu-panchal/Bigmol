@@ -134,12 +134,7 @@ const SwipeableCartItem = ({ item, index }) => {
                         {item.name}
                     </h3>
                     <p className="text-sm font-bold text-primary-600 mb-2 flex items-center gap-2">
-                        {formatPrice(item.price)}
-                        {item.isWholesale && (
-                            <span className="px-1.5 py-0.5 bg-blue-50 text-[8px] text-blue-600 font-bold rounded-md border border-blue-100 uppercase tracking-tighter">
-                                Wholesale
-                            </span>
-                        )}
+                        {formatPrice(item.price)}
                     </p>
                     {formatVariantLabel(item?.variant) && (
                         <p className="text-xs text-gray-500 mb-2">

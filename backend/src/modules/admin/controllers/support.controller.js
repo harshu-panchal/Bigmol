@@ -1,9 +1,24 @@
 import SupportTicket from '../../../models/SupportTicket.model.js';
 import TicketType from '../../../models/TicketType.model.js';
+import VendorChatThread from '../../../models/VendorChatThread.model.js';
+import VendorChatMessage from '../../../models/VendorChatMessage.model.js';
 import { ApiError } from '../../../utils/ApiError.js';
 import { ApiResponse } from '../../../utils/ApiResponse.js';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import mongoose from 'mongoose';
+import { createNotification } from '../../../services/notification.service.js';
+
+// Tell the seller/customer who opened the ticket that support answered or changed it.
+const notifyTicketOwner = (ticket, title, message) => {
+    const recipient = ticket.vendorId
+        ? { recipientId: ticket.vendorId._id || ticket.vendorId, recipientType: 'vendor' }
+        : ticket.userId
+            ? { recipientId: ticket.userId._id || ticket.userId, recipientType: 'user' }
+            : null;
+    if (!recipient) return;
+    createNotification({ ...recipient, title, message, type: 'system', data: { ticketId: String(ticket._id), kind: 'support' } }).catch(() => {});
+};
+const ticketNo = (id) => `TKT-${String(id).slice(-6).toUpperCase()}`;
 
 const escapeRegex = (value = '') => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -15,7 +30,7 @@ const escapeRegex = (value = '') => String(value).replace(/[.*+?^${}()|[\]\\]/g,
 export const getAllTickets = asyncHandler(async (req, res) => {
     const { page = 1, limit = 10, search = '', status, priority } = req.query;
     const pageNumber = Math.max(parseInt(page, 10) || 1, 1);
-    const limitNumber = Math.max(parseInt(limit, 10) || 10, 1);
+    const limitNumber = Math.min(100, Math.max(parseInt(limit, 10) || 10, 1));
 
     const filter = {};
 
@@ -27,17 +42,20 @@ export const getAllTickets = asyncHandler(async (req, res) => {
         filter.priority = priority;
     }
 
-    if (search) {
+    const searchStr = String(search || '').trim();
+    if (searchStr) {
+        const safeRegex = new RegExp(escapeRegex(searchStr), 'i');
         filter.$or = [
-            { subject: { $regex: search, $options: 'i' } },
+            { subject: safeRegex },
+            { orderId: safeRegex },
             // If search is an ID
-            ...(search.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: search }] : [])
+            ...(searchStr.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: searchStr }] : [])
         ];
     }
 
     const tickets = await SupportTicket.find(filter)
         .populate('userId', 'name email phone')
-        .populate('vendorId', 'shopName email')
+        .populate('vendorId', 'storeName name email')
         .populate('ticketTypeId', 'name')
         .sort({ updatedAt: -1 })
         .skip((pageNumber - 1) * limitNumber)
@@ -54,10 +72,12 @@ export const getAllTickets = asyncHandler(async (req, res) => {
             email: ticket.userId.email,
             phone: ticket.userId.phone
         } : (ticket.vendorId ? {
-            name: ticket.vendorId.shopName,
+            name: ticket.vendorId.storeName || ticket.vendorId.name,
             email: ticket.vendorId.email
         } : { name: 'Anonymous' }),
         category: ticket.ticketTypeId ? ticket.ticketTypeId.name : 'General',
+        fromType: ticket.vendorId ? 'Seller' : ticket.userId ? 'Customer' : 'Unknown',
+        orderId: ticket.orderId || null,
         lastUpdate: ticket.updatedAt
     }));
 
@@ -82,27 +102,29 @@ export const getAllTickets = asyncHandler(async (req, res) => {
 export const getTicketById = asyncHandler(async (req, res) => {
     const ticket = await SupportTicket.findById(req.params.id)
         .populate('userId', 'name email phone')
-        .populate('vendorId', 'shopName email')
+        .populate('vendorId', 'storeName name email')
         .populate('ticketTypeId', 'name');
 
     if (!ticket) {
         throw new ApiError(404, 'Ticket not found');
     }
 
-    // Enrich messages with sender info
+    // Enrich messages with sender info safely
     const enrichedMessages = await Promise.all(ticket.messages.map(async (msg) => {
         let senderName = 'Unknown';
+        const hasValidId = msg.senderId && mongoose.isValidObjectId(msg.senderId);
         if (msg.senderType === 'admin') {
-            const admin = await mongoose.model('Admin').findById(msg.senderId).select('name');
-            senderName = admin?.name || 'Admin';
+            const admin = hasValidId ? await mongoose.model('Admin').findById(msg.senderId).select('name').lean() : null;
+            senderName = admin?.name || 'Support Admin';
         } else if (msg.senderType === 'user') {
-            const user = await mongoose.model('User').findById(msg.senderId).select('name');
+            const user = hasValidId ? await mongoose.model('User').findById(msg.senderId).select('name').lean() : null;
             senderName = user?.name || 'Customer';
         } else if (msg.senderType === 'vendor') {
-            const vendor = await mongoose.model('Vendor').findById(msg.senderId).select('storeName name');
-            senderName = vendor?.storeName || vendor?.name || 'Vendor';
+            const vendor = hasValidId ? await mongoose.model('Vendor').findById(msg.senderId).select('storeName name').lean() : null;
+            senderName = vendor?.storeName || vendor?.name || 'Seller';
         }
-        return { ...msg.toObject(), senderName };
+        const raw = typeof msg.toObject === 'function' ? msg.toObject() : msg;
+        return { ...raw, senderName };
     }));
 
     // Normalize
@@ -115,10 +137,11 @@ export const getTicketById = asyncHandler(async (req, res) => {
             email: ticket.userId.email,
             phone: ticket.userId.phone
         } : (ticket.vendorId ? {
-            name: ticket.vendorId.shopName,
+            name: ticket.vendorId.storeName || ticket.vendorId.name,
             email: ticket.vendorId.email
         } : { name: 'Anonymous' }),
-        category: ticket.ticketTypeId ? ticket.ticketTypeId.name : 'General'
+        category: ticket.ticketTypeId ? ticket.ticketTypeId.name : 'General',
+        fromType: ticket.vendorId ? 'Seller' : ticket.userId ? 'Customer' : 'Unknown',
     };
 
     res.status(200).json(
@@ -140,10 +163,16 @@ export const updateTicketStatus = asyncHandler(async (req, res) => {
         throw new ApiError(404, 'Ticket not found');
     }
 
+    if (status && !['open', 'in_progress', 'resolved', 'closed'].includes(status)) throw new ApiError(400, 'Invalid status');
+    if (priority && !['low', 'medium', 'high'].includes(priority)) throw new ApiError(400, 'Invalid priority');
+    const statusChanged = status && status !== ticket.status;
     if (status) ticket.status = status;
     if (priority) ticket.priority = priority;
 
     await ticket.save();
+    if (statusChanged) {
+        notifyTicketOwner(ticket, 'Support ticket updated', `${ticketNo(ticket._id)} is now ${status.replace('_', ' ')}.`);
+    }
 
     res.status(200).json(
         new ApiResponse(200, ticket, 'Ticket status updated successfully')
@@ -169,7 +198,7 @@ export const addTicketMessage = asyncHandler(async (req, res) => {
     }
 
     ticket.messages.push({
-        senderId: req.user._id, // Assuming req.user is set by auth middleware
+        senderId: req.user.id,
         senderType: 'admin',
         message: trimmedMessage
     });
@@ -180,6 +209,7 @@ export const addTicketMessage = asyncHandler(async (req, res) => {
     }
 
     await ticket.save();
+    notifyTicketOwner(ticket, 'Support replied to your ticket', `${ticketNo(ticket._id)}: ${trimmedMessage.slice(0, 120)}`);
 
     res.status(200).json(
         new ApiResponse(200, ticket.messages[ticket.messages.length - 1], 'Message added successfully')
@@ -291,4 +321,45 @@ export const deleteTicketType = asyncHandler(async (req, res) => {
     if (!ticketType) throw new ApiError(404, 'Ticket type not found');
 
     res.status(200).json(new ApiResponse(200, null, 'Ticket type deleted successfully'));
+});
+
+/**
+ * @desc    Get all buyer-seller order chat threads (Admin observation & dispute resolution)
+ * @route   GET /api/admin/support/order-chats
+ * @access  Private (Admin)
+ */
+export const getOrderChatThreads = asyncHandler(async (req, res) => {
+    const { search = '', status } = req.query;
+    const filter = {};
+    if (status && status !== 'all') filter.status = status;
+    const searchStr = String(search || '').trim();
+    if (searchStr) {
+        const safeRegex = new RegExp(escapeRegex(searchStr), 'i');
+        filter.$or = [
+            { orderDisplayId: safeRegex },
+            { customerName: safeRegex },
+            { lastMessage: safeRegex },
+        ];
+    }
+    const threads = await VendorChatThread.find(filter)
+        .populate('vendorId', 'storeName name email')
+        .sort({ lastActivity: -1 })
+        .limit(100)
+        .lean();
+
+    res.status(200).json(new ApiResponse(200, threads, 'Order chat threads fetched successfully'));
+});
+
+/**
+ * @desc    Get messages for a buyer-seller order chat thread
+ * @route   GET /api/admin/support/order-chats/:threadId/messages
+ * @access  Private (Admin)
+ */
+export const getOrderChatMessages = asyncHandler(async (req, res) => {
+    const { threadId } = req.params;
+    const thread = await VendorChatThread.findById(threadId).populate('vendorId', 'storeName name email').lean();
+    if (!thread) throw new ApiError(404, 'Thread not found');
+
+    const messages = await VendorChatMessage.find({ threadId }).sort({ createdAt: 1 }).lean();
+    res.status(200).json(new ApiResponse(200, { thread, messages }, 'Order chat messages fetched successfully'));
 });

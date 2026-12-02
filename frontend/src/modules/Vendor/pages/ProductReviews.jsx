@@ -9,7 +9,6 @@ import { useVendorAuthStore } from "../store/vendorAuthStore";
 import { useVendorProductStore } from "../store/vendorProductStore";
 import {
   getAllVendorReviews,
-  updateVendorReviewStatus,
   addVendorReviewResponse,
 } from "../services/vendorService";
 import toast from "react-hot-toast";
@@ -33,21 +32,34 @@ const ProductReviews = () => {
       return;
     }
 
-    const fetchData = async () => {
-      setIsLoading(true);
+    const loadReviews = async () => {
       try {
-        await fetchProducts({ fetchAll: true, limit: 200 });
         const res = await getAllVendorReviews({ limit: 100 });
         const payload = res?.data ?? res;
         setReviews(payload?.reviews ?? []);
       } catch {
-        setReviews([]);
+        // keep what is on screen; the API layer shows the error
+      }
+    };
+
+    const fetchData = async () => {
+      setIsLoading(true);
+      try {
+        await fetchProducts({ fetchAll: true, limit: 200 });
+        await loadReviews();
       } finally {
         setIsLoading(false);
       }
     };
 
     fetchData();
+    // New reviews show up without a page reload: every 30s and when the tab regains focus.
+    const timer = setInterval(loadReviews, 30000);
+    window.addEventListener("focus", loadReviews);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", loadReviews);
+    };
   }, [vendorId, fetchProducts]);
 
   const vendorProducts = products || [];
@@ -103,23 +115,6 @@ const ProductReviews = () => {
     toast.success("Response added successfully");
   };
 
-  const handleModerate = async (reviewId, action) => {
-    const nextStatus = action === "hide" ? "hidden" : "approved";
-    try {
-      const res = await updateVendorReviewStatus(reviewId, nextStatus);
-      const updated = res?.data ?? res;
-      setReviews((prev) =>
-        prev.map((review) => (review.id === reviewId ? updated : review))
-      );
-      setSelectedReview((prev) =>
-        prev && prev.id === reviewId ? updated : prev
-      );
-    } catch {
-      return;
-    }
-    toast.success(action === "hide" ? "Review hidden" : "Review approved");
-  };
-
   const renderStars = (rating) => {
     return (
       <div className="flex items-center gap-1">
@@ -155,9 +150,6 @@ const ProductReviews = () => {
       render: (value, row) => (
         <div>
           <p className="font-semibold text-gray-800">{value}</p>
-          {row.customerEmail && (
-            <p className="text-xs text-gray-500">{row.customerEmail}</p>
-          )}
         </div>
       ),
     },
@@ -171,10 +163,11 @@ const ProductReviews = () => {
       key: "comment",
       label: "Review",
       sortable: false,
-      render: (value) => (
-        <p className="max-w-xs truncate text-sm text-gray-600">
-          {value || "No comment"}
-        </p>
+      render: (value, row) => (
+        <div className="max-w-xs">
+          {row.title && <p className="truncate text-sm font-medium text-gray-800">{row.title}</p>}
+          <p className="truncate text-sm text-gray-600">{value || "No comment"}</p>
+        </div>
       ),
     },
     {
@@ -209,25 +202,9 @@ const ProductReviews = () => {
           <button
             onClick={() => setSelectedReview(row)}
             className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-            title="View & Respond">
+            title="View & reply">
             <FiEye />
           </button>
-          {row.status !== "hidden" && (
-            <button
-              onClick={() => handleModerate(row.id, "hide")}
-              className="p-2 text-yellow-600 hover:bg-yellow-50 rounded-lg transition-colors"
-              title="Hide Review">
-              <FiX />
-            </button>
-          )}
-          {row.status !== "approved" && (
-            <button
-              onClick={() => handleModerate(row.id, "approve")}
-              className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors"
-              title="Approve Review">
-              <FiStar />
-            </button>
-          )}
         </div>
       ),
     },
@@ -262,6 +239,10 @@ const ProductReviews = () => {
           Manage customer reviews and ratings
         </p>
       </div>
+      <p className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-4 py-3">
+        Reviews are checked and published by the marketplace, so shoppers can trust them. You can reply to any review;
+        "Pending" means it is waiting for approval, "Hidden" means the marketplace removed it from your store.
+      </p>
 
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-4">
@@ -322,7 +303,7 @@ const ProductReviews = () => {
             className="w-full sm:w-auto min-w-[140px]"
           />
 
-          <div className="w-full sm:w-auto">
+          <div className="w-full sm:w-auto sm:ml-auto">
             <ExportButton
               data={filteredReviews}
               headers={[
@@ -416,9 +397,15 @@ const ProductReviews = () => {
                 <label className="text-sm font-semibold text-gray-600">
                   Review
                 </label>
+                {selectedReview.title && (
+                  <p className="text-base font-semibold text-gray-800 mt-1">{selectedReview.title}</p>
+                )}
                 <p className="text-base text-gray-800 mt-1 whitespace-pre-wrap">
                   {selectedReview.comment || "No comment provided"}
                 </p>
+                {selectedReview.isVerifiedPurchase && (
+                  <p className="text-xs text-green-700 mt-1">Verified purchase</p>
+                )}
               </div>
 
               {selectedReview.vendorResponse && (
@@ -453,23 +440,6 @@ const ProductReviews = () => {
                   </button>
                 </div>
               )}
-
-              <div className="flex items-center gap-2">
-                {selectedReview.status !== "approved" && (
-                  <button
-                    onClick={() => handleModerate(selectedReview.id, "approve")}
-                    className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-semibold text-sm">
-                    Approve Review
-                  </button>
-                )}
-                {selectedReview.status !== "hidden" && (
-                  <button
-                    onClick={() => handleModerate(selectedReview.id, "hide")}
-                    className="px-4 py-2 bg-yellow-100 text-yellow-700 rounded-lg hover:bg-yellow-200 transition-colors font-semibold text-sm">
-                    Hide Review
-                  </button>
-                )}
-              </div>
 
               <div className="flex justify-end pt-4 border-t border-gray-200 gap-2">
                 <button

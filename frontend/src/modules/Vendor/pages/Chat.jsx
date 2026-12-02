@@ -8,6 +8,7 @@ import {
   getVendorChatMessages,
   sendVendorChatMessage,
   markVendorChatRead,
+  updateVendorChatStatus,
 } from "../services/vendorService";
 
 const Chat = () => {
@@ -48,20 +49,44 @@ const Chat = () => {
       return;
     }
 
-    const fetchMessages = async () => {
-      setIsLoadingMessages(true);
+    const threadId = selectedChat._id;
+    const fetchMessages = async (silent = false) => {
+      if (!silent) setIsLoadingMessages(true);
       try {
-        const res = await getVendorChatMessages(selectedChat._id);
+        const res = await getVendorChatMessages(threadId);
         const data = res?.data ?? res;
-        setMessages(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        setMessages((prev) => {
+          if (silent && prev.length === list.length) return prev;
+          if (silent && list.length > prev.length) markVendorChatRead(threadId).catch(() => {});
+          return list;
+        });
       } catch {
-        setMessages([]);
+        if (!silent) setMessages([]);
       } finally {
-        setIsLoadingMessages(false);
+        if (!silent) setIsLoadingMessages(false);
       }
     };
 
     fetchMessages();
+    // Pick up new customer messages without a page reload.
+    const timer = setInterval(() => fetchMessages(true), 10000);
+    return () => clearInterval(timer);
+  }, [selectedChat?._id]);
+
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const res = await getVendorChatThreads();
+        const data = res?.data ?? res;
+        if (Array.isArray(data)) {
+          setChats(data.map((c) => (c._id === selectedChat?._id ? { ...c, unreadCount: 0 } : c)));
+        }
+      } catch {
+        // keep current list
+      }
+    }, 20000);
+    return () => clearInterval(timer);
   }, [selectedChat?._id]);
 
   useEffect(() => {
@@ -71,9 +96,7 @@ const Chat = () => {
   const handleSelectChat = async (chat) => {
     setSelectedChat(chat);
     setChats((prev) =>
-      prev.map((c) =>
-        c._id === chat._id ? { ...c, unreadCount: 0, status: "active" } : c
-      )
+      prev.map((c) => (c._id === chat._id ? { ...c, unreadCount: 0 } : c))
     );
     try {
       await markVendorChatRead(chat._id);
@@ -124,6 +147,18 @@ const Chat = () => {
     }
   };
 
+  const handleToggleStatus = async () => {
+    if (!selectedChat?._id) return;
+    const next = selectedChat.status === "resolved" ? "active" : "resolved";
+    try {
+      await updateVendorChatStatus(selectedChat._id, next);
+    } catch {
+      return; // api.js shows the error
+    }
+    setSelectedChat((prev) => (prev ? { ...prev, status: next } : prev));
+    setChats((prev) => prev.map((c) => (c._id === selectedChat._id ? { ...c, status: next } : c)));
+  };
+
   const handleKeyPress = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -148,6 +183,7 @@ const Chat = () => {
   );
 
   const activeChats = chats.filter((c) => c.status === "active").length;
+  const resolvedChats = chats.filter((c) => c.status === "resolved").length;
   const unreadCount = chats.reduce((sum, c) => sum + Number(c.unreadCount || 0), 0);
 
   if (!vendorId) {
@@ -164,13 +200,13 @@ const Chat = () => {
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6"
     >
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
             Chat
           </h1>
           <p className="text-sm sm:text-base text-gray-600">
-            Communicate with customers and support
+            Message customers about their orders
           </p>
         </div>
         <div className="flex items-center gap-4">
@@ -215,6 +251,16 @@ const Chat = () => {
                 }`}
               >
                 Active ({activeChats})
+              </button>
+              <button
+                onClick={() => setFilterStatus("resolved")}
+                className={`flex-1 px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors ${
+                  filterStatus === "resolved"
+                    ? "bg-primary-600 text-white"
+                    : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                }`}
+              >
+                Resolved ({resolvedChats})
               </button>
             </div>
           </div>
@@ -295,18 +341,31 @@ const Chat = () => {
                     </p>
                   </div>
                 </div>
-                <Badge
-                  variant={selectedChat.status === "active" ? "success" : "info"}
-                  className="text-xs"
-                >
-                  {selectedChat.status === "active" ? "Active" : "Resolved"}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant={selectedChat.status === "active" ? "success" : "info"}
+                    className="text-xs"
+                  >
+                    {selectedChat.status === "active" ? "Active" : "Resolved"}
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={handleToggleStatus}
+                    className="px-3 py-1 text-xs font-semibold border border-gray-300 rounded-lg bg-white hover:bg-gray-50"
+                  >
+                    {selectedChat.status === "resolved" ? "Reopen" : "Mark resolved"}
+                  </button>
+                </div>
               </div>
             </div>
 
             <div className="flex-1 p-4 overflow-y-auto space-y-4 max-h-[500px]">
               {isLoadingMessages ? (
                 <div className="text-center text-gray-500">Loading messages...</div>
+              ) : messages.length === 0 ? (
+                <div className="text-center text-sm text-gray-500 py-10">
+                  No messages yet. Send the customer a message about this order.
+                </div>
               ) : (
                 messages.map((msg) => (
                   <div
@@ -322,7 +381,7 @@ const Chat = () => {
                           : "bg-gray-100 text-gray-800"
                       }`}
                     >
-                      <p className="text-sm">{msg.message}</p>
+                      <p className="text-sm whitespace-pre-wrap break-words">{msg.message}</p>
                       <p
                         className={`text-xs mt-1 ${
                           msg.sender === "vendor"
@@ -330,7 +389,7 @@ const Chat = () => {
                             : "text-gray-500"
                         }`}
                       >
-                        {new Date(msg.time).toLocaleTimeString()}
+                        {new Date(msg.time).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
                       </p>
                     </div>
                   </div>
@@ -347,11 +406,12 @@ const Chat = () => {
                   onChange={(e) => setNewMessage(e.target.value)}
                   onKeyDown={handleKeyPress}
                   placeholder="Type a message..."
+                  maxLength={1000}
                   className="flex-1 px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
                 />
                 <button
                   onClick={handleSendMessage}
-                  disabled={isSending}
+                  disabled={isSending || !newMessage.trim()}
                   className="p-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-60"
                 >
                   <FiSend />

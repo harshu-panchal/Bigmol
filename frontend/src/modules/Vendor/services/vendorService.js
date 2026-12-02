@@ -66,6 +66,18 @@ export const getVendorProfile = () => api.get('/vendor/auth/profile');
  */
 export const updateVendorProfile = (data) => api.put('/vendor/auth/profile', data);
 
+/** Returns { accessToken, refreshToken, passwordChangedAt }: other devices are signed out. */
+export const changeVendorPassword = (currentPassword, newPassword) =>
+    api.post('/vendor/auth/change-password', { currentPassword, newPassword });
+
+/** Sends a 6-digit code to the new address. */
+export const requestVendorEmailChange = (newEmail, currentPassword) =>
+    api.post('/vendor/auth/change-email/request', { newEmail, currentPassword });
+
+/** Returns { email, accessToken, refreshToken }: other devices are signed out. */
+export const confirmVendorEmailChange = (otp) =>
+    api.post('/vendor/auth/change-email/confirm', { otp });
+
 
 // ─── PRODUCTS ──────────────────────────────────────────────────────────────────
 
@@ -106,11 +118,11 @@ export const deleteVendorProduct = (id) =>
 
 /**
  * Update stock quantity for a product (auto-updates stock status)
- * @param {string} productId  — MongoDB _id
- * @param {number} stockQuantity
+ * @param {string} id  — MongoDB _id
+ * @param {number|object} data — number or { stockQuantity, stock, lowStockThreshold, variants }
  */
-export const updateVendorStock = (productId, stockQuantity) =>
-    api.patch(`/vendor/stock/${productId}`, { stockQuantity });
+export const updateVendorProductStock = (id, data) =>
+    api.patch(`/vendor/products/${id}/stock`, typeof data === 'number' ? { stockQuantity: data } : data);
 
 
 // ─── ORDERS ────────────────────────────────────────────────────────────────────
@@ -162,10 +174,55 @@ export const getVendorOrderById = (id) =>
 /**
  * Update the status of this vendor's items in an order
  * @param {string} orderId  — the order's _id or orderId
- * @param {'pending'|'processing'|'shipped'|'delivered'|'cancelled'} status
+ * @param {'processing'|'shipped'|'cancelled'} status  accept, hand to rider, or cancel (reason required)
+ * @param {string} [reason]
  */
-export const updateVendorOrderStatus = (orderId, status) =>
-    api.patch(`/vendor/orders/${orderId}/status`, { status });
+export const updateVendorOrderStatus = (orderId, status, reason) =>
+    api.patch(`/vendor/orders/${orderId}/status`, { status, ...(reason ? { reason } : {}) });
+
+// Pickup addresses (where the courier collects parcels)
+export const getPickupLocations = () => api.get('/vendor/pickup-locations');
+export const createPickupLocation = (data) => api.post('/vendor/pickup-locations', data);
+export const updatePickupLocation = (id, data) => api.put(`/vendor/pickup-locations/${id}`, data);
+export const deletePickupLocation = (id) => api.delete(`/vendor/pickup-locations/${id}`);
+export const setDefaultPickupLocation = (id) => api.patch(`/vendor/pickup-locations/${id}/default`);
+
+/** Packed: book the courier (Shiprocket). pkg = { weight (kg), length, breadth, height (cm) } */
+export const shipVendorOrder = (orderId, pkg) => api.post(`/vendor/orders/${orderId}/ship`, pkg);
+
+export const refreshVendorOrderTracking = (orderId) => api.post(`/vendor/orders/${orderId}/tracking/refresh`);
+
+/** Manual delivery: assign (or create + assign) a seller delivery boy and optionally dispatch immediately */
+export const sendVendorManualDelivery = (orderId, data) =>
+    api.post(`/vendor/orders/${orderId}/manual-delivery`, data);
+
+export const completeVendorManualDelivery = (orderId, otp, note) =>
+    api.post(`/vendor/orders/${orderId}/manual-delivery/complete`, { otp, ...(note ? { note } : {}) });
+
+export const resendVendorManualDeliveryOtp = (orderId) =>
+    api.post(`/vendor/orders/${orderId}/manual-delivery/resend-otp`);
+
+export const resendVendorSellerPickupOtp = (orderId) =>
+    api.post(`/vendor/orders/${orderId}/manual-delivery/resend-pickup-otp`);
+
+// ─── SELLER DELIVERY BOYS ─────────────────────────────────────────────────────
+export const getVendorDeliveryBoys = (params = {}) =>
+    api.get('/vendor/delivery-boys', { params });
+
+export const getVendorDeliveryBoyById = (id) =>
+    api.get(`/vendor/delivery-boys/${id}`);
+
+export const createVendorDeliveryBoy = (data) =>
+    api.post('/vendor/delivery-boys', data);
+
+export const updateVendorDeliveryBoy = (id, data) =>
+    api.put(`/vendor/delivery-boys/${id}`, data);
+
+export const updateVendorDeliveryBoyStatus = (id, isActive) =>
+    api.patch(`/vendor/delivery-boys/${id}/status`, { isActive });
+
+export const deleteVendorDeliveryBoy = (id) =>
+    api.delete(`/vendor/delivery-boys/${id}`);
 
 /**
  * Get customers for the authenticated vendor
@@ -219,40 +276,11 @@ export const updateVendorChatStatus = (id, status) =>
     api.patch(`/vendor/chat/threads/${id}/status`, { status });
 
 /**
- * Get vendor documents
- */
-export const getVendorDocuments = () =>
-    api.get('/vendor/documents');
-
-/**
- * Upload vendor document
- * @param {{ name: string, category: string, expiryDate?: string }} data
- * @param {File} file
- */
-export const uploadVendorDocument = (data, file) => {
-    const formData = new FormData();
-    formData.append('name', data.name);
-    formData.append('category', data.category);
-    if (data.expiryDate) formData.append('expiryDate', data.expiryDate);
-    formData.append('file', file);
-    return api.post('/vendor/documents', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-    });
-};
-
-/**
- * Delete vendor document
- * @param {string} id
- */
-export const deleteVendorDocument = (id) =>
-    api.delete(`/vendor/documents/${id}`);
-
-/**
  * Get vendor notifications
  * @param {{ page?: number, limit?: number, type?: string, isRead?: string }} params
  */
-export const getVendorNotifications = (params = {}) =>
-    api.get('/vendor/notifications', { params });
+export const getVendorNotifications = (params = {}, config = {}) =>
+    api.get('/vendor/notifications', { params, ...config });
 
 /**
  * Mark a vendor notification as read
@@ -284,15 +312,9 @@ export const getVendorInventoryReport = (params = {}) =>
 /**
  * Get performance metrics for the authenticated vendor
  */
-export const getVendorPerformanceMetrics = () =>
-    api.get('/vendor/performance/metrics');
+export const getVendorPerformanceMetrics = (params = {}) =>
+    api.get('/vendor/performance/metrics', { params });
 
-/**
- * Get analytics overview for the authenticated vendor
- * @param {{ period?: 'today'|'week'|'month'|'year' }} params
- */
-export const getVendorAnalyticsOverview = (params = {}) =>
-    api.get('/vendor/analytics/overview', { params });
 
 /**
  * Get paginated return requests for the authenticated vendor
@@ -350,6 +372,15 @@ export const getVendorReturnRequestById = (id) =>
 export const updateVendorReturnRequestStatus = (id, payload) =>
     api.patch(`/vendor/return-requests/${id}/status`, payload);
 
+export const assignVendorReturnDelivery = (id, deliveryBoyId) =>
+    api.patch(`/vendor/return-requests/${id}/assign-delivery`, { deliveryBoyId });
+
+export const shipVendorReturnRequest = (id, payload) =>
+    api.post(`/vendor/return-requests/${id}/ship`, payload);
+
+export const refreshVendorReturnTracking = (id) =>
+    api.post(`/vendor/return-requests/${id}/tracking/refresh`);
+
 /**
  * Get paginated product reviews for the authenticated vendor
  * @param {{ page?, limit?, rating?, productId? }} params
@@ -391,13 +422,6 @@ export const getAllVendorReviews = async (params = {}) => {
     };
 };
 
-/**
- * Update vendor review moderation status
- * @param {string} id
- * @param {'approved'|'pending'|'hidden'} status
- */
-export const updateVendorReviewStatus = (id, status) =>
-    api.patch(`/vendor/reviews/${id}/status`, { status });
 
 /**
  * Add vendor response to a review
@@ -471,7 +495,10 @@ export const deleteVendorShippingRate = (id) =>
  * Get earnings summary + commission history
  * Returns { summary: { totalEarnings, pendingEarnings, paidEarnings, totalCommission, totalOrders }, commissions: [...] }
  */
-export const getVendorEarnings = () => api.get('/vendor/earnings');
+export const getVendorEarnings = (params = {}) => api.get('/vendor/earnings', { params });
+
+/** Everything the dashboard shows, counted on the server. */
+export const getVendorDashboard = () => api.get('/vendor/dashboard');
 
 
 // ─── BANK DETAILS ───────────────────────────────────────────────────────────────
@@ -480,6 +507,18 @@ export const getVendorEarnings = () => api.get('/vendor/earnings');
  * Update vendor bank/payment details (stored server-side, select:false)
  * @param {{ accountName?, accountNumber?, bankName?, ifscCode? }} data
  */
+/** { pan (masked), hasPan, gstin, status: missing|unverified|verified } */
+export const getVendorTaxDetails = () =>
+    api.get('/vendor/auth/tax-details');
+
+/** data: { pan?, gstin, currentPassword }. A blank PAN keeps the one on file. */
+export const updateVendorTaxDetails = (data) =>
+    api.put('/vendor/auth/tax-details', data);
+
+export const getVendorBankDetails = () =>
+    api.get('/vendor/auth/bank-details');
+
+/** data: { currentPassword, bank?: {...}, upiId? } */
 export const updateVendorBankDetails = (data) =>
     api.put('/vendor/auth/bank-details', data);
 
@@ -514,3 +553,28 @@ export const uploadVendorImages = (files, folder = 'vendors/products') => {
         headers: { 'Content-Type': 'multipart/form-data' },
     });
 };
+
+// ─── Support tickets (seller → admin) ───
+export const getVendorTicketTypes = () => api.get('/vendor/support/ticket-types');
+export const getVendorTickets = () => api.get('/vendor/support/tickets');
+export const createVendorTicket = (data) => api.post('/vendor/support/tickets', data);
+export const getVendorTicket = (id) => api.get(`/vendor/support/tickets/${id}`);
+export const replyVendorTicket = (id, message, attachments = []) => api.post(`/vendor/support/tickets/${id}/messages`, { message, attachments });
+export const resolveVendorTicket = (id) => api.patch(`/vendor/support/tickets/${id}/resolve`);
+
+/** Delivery settings: shipping on/off, defaults, packing days, holidays, blocked PINs, COD rules */
+export const getVendorDeliverySettings = () =>
+    api.get('/vendor/shipping/settings');
+
+export const updateVendorDeliverySettings = (payload) =>
+    api.put('/vendor/shipping/settings', payload);
+
+/** What a customer at this PIN would pay: { pincode, subtotal, weightGrams } */
+export const previewVendorShipping = (params) =>
+    api.get('/vendor/shipping/preview', { params });
+
+
+// Campaigns & Promotions (Seller Opt-in & Product Selection)
+export const getVendorCampaigns = () => api.get('/vendor/campaigns');
+export const joinVendorCampaign = (id, data) => api.post(`/vendor/campaigns/${id}/join`, data);
+export const leaveVendorCampaign = (id) => api.post(`/vendor/campaigns/${id}/leave`);

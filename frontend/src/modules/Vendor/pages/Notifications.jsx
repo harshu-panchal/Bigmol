@@ -50,7 +50,7 @@ const Notifications = () => {
       );
     }
 
-    return filtered.sort(
+    return [...filtered].sort(
       (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
     );
   }, [notifications, searchQuery, typeFilter, readFilter]);
@@ -149,7 +149,7 @@ const Notifications = () => {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2 flex items-center gap-2">
             <FiBell className="text-primary-600" />
@@ -254,10 +254,11 @@ const Notifications = () => {
           pagination={true}
           itemsPerPage={10}
           onRowClick={(row) => {
-            if (row.data?.returnRequestId) navigate("/vendor/return-requests");
-            else if (row.data?.documentId) navigate("/vendor/documents");
+            if (row.data?.returnRequestId)
+              navigate(`/vendor/return-requests/${row.data.returnRequestId}`);
+            else if (row.data?.documentId) navigate("/vendor/settings");
             else if (row.orderId || row.data?.orderId)
-              navigate("/vendor/orders/all-orders");
+              navigate(`/vendor/orders/${row.orderId || row.data?.orderId}`);
             if (!row.isRead) {
               handleMarkRead(row._id);
             }

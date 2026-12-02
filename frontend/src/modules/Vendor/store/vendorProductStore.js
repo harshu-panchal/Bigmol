@@ -5,7 +5,6 @@ import {
     createVendorProduct,
     updateVendorProduct,
     deleteVendorProduct,
-    updateVendorStock,
 } from '../services/vendorService';
 import toast from 'react-hot-toast';
 
@@ -163,33 +162,6 @@ export const useVendorProductStore = create((set, get) => ({
             return true;
         } catch {
             set({ isLoading: false });
-            return false;
-        }
-    },
-
-    // ─── STOCK ───────────────────────────────────────────────────────────────────
-
-    /**
-     * Update stock quantity for a product.
-     * @param {string} productId
-     * @param {number} stockQuantity
-     * @returns {boolean} success
-     */
-    patchStock: async (productId, stockQuantity) => {
-        set({ isSaving: true });
-        try {
-            const res = await updateVendorStock(productId, stockQuantity);
-            const updated = res.data ?? res;
-            set((state) => ({
-                products: state.products.map((p) =>
-                    (p._id ?? p.id) === productId ? updated : p
-                ),
-                isSaving: false,
-            }));
-            toast.success('Stock updated successfully');
-            return true;
-        } catch {
-            set({ isSaving: false });
             return false;
         }
     },

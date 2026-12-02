@@ -4,40 +4,98 @@ import ApiError from '../../../utils/ApiError.js';
 import Order from '../../../models/Order.model.js';
 import Commission from '../../../models/Commission.model.js';
 import Settlement from '../../../models/Settlement.model.js';
+import Vendor from '../../../models/Vendor.model.js';
+import DeliveryBoy from '../../../models/DeliveryBoy.model.js';
+import { getSettings } from '../../../services/settings.service.js';
+import { loadSellerLines, summariseLines, payoutPreview, r2 } from '../../../services/sellerEarnings.service.js';
 import mongoose from 'mongoose';
+import { BANK_SELECT, bankSummary } from '../../../utils/fieldCrypto.js';
 import { createNotification } from '../../../services/notification.service.js';
+import {
+    PAYMENT_CLEARED_FILTER, applyVendorStatus, applyManualVendorDeliveryCompletion, cancelVendorPart,
+    hashDeliveryOtp, issueDeliveryCode, issueSellerPickupCode, recordHistory, sendDeliveryCodeEmail,
+    sendSellerPickupCodeEmail,
+} from '../../../services/orderLifecycle.service.js';
+import { bookShipment, syncOrderShipments } from '../../../services/shipment.service.js';
+import { createRiderForVendor } from './delivery.controller.js';
 
-const deriveTopLevelOrderStatus = (vendorItems = [], fallback = 'pending') => {
-    const statuses = (vendorItems || [])
-        .map((item) => String(item?.status || '').toLowerCase())
-        .filter(Boolean);
+const RIDER_FIELDS = 'name phone email vehicleType vehicleNumber status isActive isAvailable vendorId avatar';
+const populateOrderRiders = (query) =>
+    query
+        .populate('deliveryBoyId', RIDER_FIELDS)
+        .populate('vendorItems.deliveryBoyId', RIDER_FIELDS);
 
-    if (!statuses.length) return String(fallback || 'pending').toLowerCase();
-
-    if (statuses.every((s) => s === 'cancelled')) return 'cancelled';
-    if (statuses.every((s) => s === 'delivered')) return 'delivered';
-    if (statuses.includes('shipped')) return 'shipped';
-    if (statuses.includes('processing')) return 'processing';
-    if (statuses.includes('pending')) return 'pending';
-
-    return String(fallback || 'pending').toLowerCase();
+const findVendorOrder = async (id, vendorId) => {
+    const idFilter = [{ orderId: id }];
+    if (mongoose.Types.ObjectId.isValid(id)) idFilter.push({ _id: id });
+    const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': vendorId, isDeleted: { $ne: true } });
+    if (!order) throw new ApiError(404, 'Order not found.');
+    return order;
 };
+
+// POST /api/vendor/orders/:id/ship  { weight, length, breadth, height }
+// Packed and ready: books the courier (Shiprocket), assigns an AWB and schedules pickup.
+export const shipOrder = asyncHandler(async (req, res) => {
+    const order = await findVendorOrder(req.params.id, req.user.id);
+    const updated = await bookShipment(order, req.user.id, req.body, { actorId: req.user.id });
+    res.status(200).json(new ApiResponse(200, updated, 'Courier booked. Print the label and keep the parcel ready for pickup.'));
+});
+
+// POST /api/vendor/orders/:id/tracking/refresh
+export const refreshTracking = asyncHandler(async (req, res) => {
+    const order = await findVendorOrder(req.params.id, req.user.id);
+    await syncOrderShipments(order, { force: true });
+    res.status(200).json(new ApiResponse(200, order, 'Tracking refreshed.'));
+});
 
 // GET /api/vendor/orders
 export const getVendorOrders = asyncHandler(async (req, res) => {
     const { status, page = 1, limit = 20 } = req.query;
     const numericPage = Math.max(1, Number(page) || 1);
-    const numericLimit = Math.max(1, Number(limit) || 20);
+    const numericLimit = Math.min(100, Math.max(1, Number(limit) || 20));
     const skip = (numericPage - 1) * numericLimit;
 
-    const filter = status
-        ? { vendorItems: { $elemMatch: { vendorId: req.user.id, status } } }
-        : { 'vendorItems.vendorId': req.user.id };
+    // Online orders that were never paid are not the seller's business.
+    const filter = {
+        ...(status
+            ? { vendorItems: { $elemMatch: { vendorId: req.user.id, status } } }
+            : { 'vendorItems.vendorId': req.user.id }),
+        ...PAYMENT_CLEARED_FILTER,
+        isDeleted: { $ne: true },
+    };
 
-    const orders = await Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(numericLimit);
+    const orders = await populateOrderRiders(
+        Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(numericLimit)
+    );
     const total = await Order.countDocuments(filter);
-    res.status(200).json(new ApiResponse(200, { orders, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Orders fetched.'));
+    const sanitizedOrders = orders.map((o) => sanitizeOrderForVendor(o, req.user.id));
+    res.status(200).json(new ApiResponse(200, { orders: sanitizedOrders, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Orders fetched.'));
 });
+
+const sanitizeOrderForVendor = (orderDoc, vendorId) => {
+    const order = typeof orderDoc?.toObject === 'function' ? orderDoc.toObject() : { ...orderDoc };
+    const vid = String(vendorId);
+    order.items = (order.items || []).filter((it) => String(it?.vendorId || '') === vid);
+    order.vendorItems = (order.vendorItems || [])
+        .filter((vi) => String(vi?.vendorId || '') === vid)
+        .map((vi) => {
+            const {
+                sellerPickupOtpHash,
+                sellerPickupOtpExpiry,
+                sellerPickupOtpSentAt,
+                sellerPickupOtpAttempts,
+                sellerPickupCode,
+                ...rest
+            } = vi;
+            const canSeePickupCode = vi.status === 'processing'
+                && (vi.riderAcceptance?.status === 'accepted' || (!vi.riderAcceptance?.status && (vi.deliveryBoyId || order.deliveryBoyId)));
+            return {
+                ...rest,
+                ...(canSeePickupCode && sellerPickupCode ? { sellerPickupCode } : {}),
+            };
+        });
+    return order;
+};
 
 // GET /api/vendor/orders/:id
 export const getVendorOrderById = asyncHandler(async (req, res) => {
@@ -47,27 +105,287 @@ export const getVendorOrderById = asyncHandler(async (req, res) => {
         idFilter.push({ _id: id });
     }
 
-    const order = await Order.findOne({
-        $or: idFilter,
-        'vendorItems.vendorId': req.user.id,
-    });
+    const order = await populateOrderRiders(
+        Order.findOne({
+            $or: idFilter,
+            'vendorItems.vendorId': req.user.id,
+            ...PAYMENT_CLEARED_FILTER,
+            isDeleted: { $ne: true },
+        }).select('+vendorItems.sellerPickupCode')
+    );
     if (!order) throw new ApiError(404, 'Order not found.');
 
-    res.status(200).json(new ApiResponse(200, order, 'Order fetched.'));
+    res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(order, req.user.id), 'Order fetched.'));
+});
+
+// POST /api/vendor/orders/:id/manual-delivery
+// Seller assigns (or creates + assigns) a manual delivery boy; rider then accepts & verifies seller pickup OTP (unless dispatchNow: true).
+export const sendManualDelivery = asyncHandler(async (req, res) => {
+    const { deliveryBoyId, createNew, newDeliveryBoy, dispatchNow = false, note = '' } = req.body || {};
+    const order = await findVendorOrder(req.params.id, req.user.id);
+    const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
+    if (!group) throw new ApiError(404, 'This order has no items from your store.');
+
+    if (group.status === 'pending') throw new ApiError(409, 'Accept the order before assigning manual delivery.');
+    if (!['processing', 'shipped'].includes(group.status)) {
+        throw new ApiError(409, `Your part of this order is already ${group.status}.`);
+    }
+    if (group.status === 'shipped' && group.deliveryMethod !== 'manual') {
+        throw new ApiError(409, 'This order is already shipped.');
+    }
+    if (group.shipment && !['cancelled', 'failed'].includes(group.shipment.status)) {
+        throw new ApiError(409, `Already booked with ${group.shipment.courierName || 'Shiprocket'} (AWB ${group.shipment.awb}).`);
+    }
+    if (order.deliveryBoyId) {
+        const existingRootRider = await DeliveryBoy.findById(order.deliveryBoyId).select('vendorId name').lean();
+        if (existingRootRider && (!existingRootRider.vendorId || String(existingRootRider.vendorId) !== String(req.user.id))) {
+            throw new ApiError(409, `Marketplace delivery partner (${existingRootRider.name}) is already assigned to this order.`);
+        }
+    }
+
+    let boy;
+    if (createNew) {
+        boy = await createRiderForVendor(req.user.id, newDeliveryBoy);
+    } else {
+        boy = await DeliveryBoy.findOne({ _id: deliveryBoyId, vendorId: req.user.id });
+        if (!boy) throw new ApiError(404, 'Delivery boy not found in your store.');
+        if (!boy.isActive || boy.applicationStatus !== 'approved') {
+            throw new ApiError(400, `${boy.name} is inactive. Activate them before assigning.`);
+        }
+    }
+
+    const previousRiderId = group.deliveryBoyId ? String(group.deliveryBoyId) : '';
+    const isReassigned = Boolean(previousRiderId && previousRiderId !== String(boy._id));
+    const now = new Date();
+
+    group.deliveryMethod = 'manual';
+    group.deliveryBoyId = boy._id;
+    group.riderAcceptance = dispatchNow
+        ? { status: 'accepted', respondedAt: now }
+        : { status: 'pending', respondedAt: undefined, rejectionReason: undefined };
+    group.sellerPickupOtpHash = undefined;
+    group.sellerPickupOtpExpiry = undefined;
+    group.sellerPickupOtpSentAt = undefined;
+    group.sellerPickupCode = undefined;
+    group.sellerPickupOtpAttempts = 0;
+    group.sellerPickupVerifiedAt = dispatchNow ? now : undefined;
+    group.manualDelivery = {
+        deliveryBoyName: boy.name,
+        deliveryBoyPhone: boy.phone,
+        vehicleType: boy.vehicleType || '',
+        vehicleNumber: boy.vehicleNumber || '',
+        note: String(note || '').trim(),
+        assignedAt: group.manualDelivery?.assignedAt || now,
+        dispatchedAt: dispatchNow ? (group.manualDelivery?.dispatchedAt || now) : group.manualDelivery?.dispatchedAt,
+    };
+
+    // Sync root order.deliveryBoyId for single-vendor orders or when all active vendor groups share this rider.
+    const activeOtherGroups = (order.vendorItems || []).filter(
+        (g) => String(g.vendorId) !== String(req.user.id) && g.status !== 'cancelled'
+    );
+    const canSyncRoot = activeOtherGroups.length === 0 || activeOtherGroups.every((g) => String(g.deliveryBoyId || '') === String(boy._id));
+    if (canSyncRoot && (!order.deliveryBoyId || previousRiderId === String(order.deliveryBoyId))) {
+        order.deliveryBoyId = boy._id;
+        order.riderAcceptance = dispatchNow
+            ? { status: 'accepted', respondedAt: now }
+            : { status: 'pending', respondedAt: undefined, rejectionReason: undefined };
+    }
+
+    recordHistory(order, {
+        scope: 'delivery',
+        vendorId: req.user.id,
+        to: isReassigned ? 'rider_reassigned' : 'rider_assigned',
+        role: 'vendor',
+        actorId: req.user.id,
+        note: `Manual delivery: ${boy.name} (${boy.phone})`,
+    });
+
+    let deliveryCode = null;
+    if (dispatchNow && group.status === 'processing') {
+        const resStatus = applyVendorStatus(order, req.user.id, 'shipped', {
+            actorId: req.user.id,
+            note: note ? `Manual delivery via ${boy.name}: ${note}` : `Manual delivery via ${boy.name}`,
+        });
+        deliveryCode = resStatus.deliveryCode;
+    }
+
+    await order.save();
+    if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
+
+    const tasks = [
+        createNotification({
+            recipientId: boy._id,
+            recipientType: 'delivery',
+            title: isReassigned ? 'Delivery reassigned to you' : 'New manual delivery assigned',
+            message: `Order ${order.orderId} has been assigned to you${dispatchNow ? ' for delivery' : ' for pickup'}.`,
+            type: 'order',
+            data: { orderId: String(order.orderId), status: String(group.status) },
+        }),
+    ];
+    if (order.userId) {
+        tasks.push(
+            createNotification({
+                recipientId: order.userId,
+                recipientType: 'user',
+                title: dispatchNow ? 'Out for manual delivery' : 'Delivery partner assigned',
+                message: dispatchNow
+                    ? `Order ${order.orderId} is out for delivery with ${boy.name} (${boy.phone}).`
+                    : `${boy.name} (${boy.phone}) was assigned to deliver your items from order ${order.orderId}.`,
+                type: 'order',
+                data: { orderId: String(order.orderId), status: String(order.status) },
+            })
+        );
+    }
+    await Promise.allSettled(tasks);
+
+    const populated = await populateOrderRiders(Order.findById(order._id).select('+vendorItems.sellerPickupCode'));
+    res.status(200).json(new ApiResponse(200, {
+        order: sanitizeOrderForVendor(populated, req.user.id),
+        deliveryBoy: {
+            id: boy._id,
+            name: boy.name,
+            phone: boy.phone,
+            email: boy.email,
+            vehicleType: boy.vehicleType,
+            vehicleNumber: boy.vehicleNumber,
+        },
+    }, dispatchNow ? 'Manual delivery dispatched.' : 'Delivery boy assigned. Waiting for delivery boy acceptance.'));
+});
+
+// POST /api/vendor/orders/:id/manual-delivery/resend-pickup-otp
+export const resendSellerPickupOtpForVendor = asyncHandler(async (req, res) => {
+    const idFilter = [{ orderId: req.params.id }];
+    if (mongoose.Types.ObjectId.isValid(req.params.id)) idFilter.push({ _id: req.params.id });
+    const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
+        .select('+vendorItems.sellerPickupOtpHash +vendorItems.sellerPickupOtpExpiry +vendorItems.sellerPickupOtpSentAt +vendorItems.sellerPickupCode +vendorItems.sellerPickupOtpAttempts');
+    if (!order) throw new ApiError(404, 'Order not found.');
+
+    const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
+    if (!group) throw new ApiError(404, 'This order has no items from your store.');
+    if (group.status !== 'processing') {
+        throw new ApiError(409, 'Pickup code is only needed while order is awaiting rider pickup.');
+    }
+    const isAcceptedByRider = group.riderAcceptance?.status === 'accepted'
+        || (!group.riderAcceptance?.status && (group.deliveryBoyId || (order.deliveryBoyId && order.riderAcceptance?.status !== 'pending')));
+    if (!isAcceptedByRider) {
+        throw new ApiError(409, 'Waiting for delivery partner to accept the order first.');
+    }
+    if (group.sellerPickupOtpSentAt && new Date(group.sellerPickupOtpSentAt).getTime() + 60 * 1000 > Date.now()) {
+        throw new ApiError(429, 'Please wait a minute before regenerating the pickup code.');
+    }
+
+    const code = issueSellerPickupCode(group);
+    await order.save();
+    const vendor = await Vendor.findById(req.user.id).select('email').lean();
+    if (vendor?.email) await sendSellerPickupCodeEmail(vendor.email, order, code);
+
+    res.status(200).json(new ApiResponse(200, { sellerPickupCode: code }, 'New seller pickup OTP generated.'));
+});
+
+// POST /api/vendor/orders/:id/manual-delivery/resend-otp
+export const resendManualDeliveryOtp = asyncHandler(async (req, res) => {
+    const order = await findVendorOrder(req.params.id, req.user.id);
+    const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
+    if (!group || group.deliveryMethod !== 'manual') {
+        throw new ApiError(409, 'Manual delivery is not active for your items.');
+    }
+    if (group.status !== 'shipped') {
+        throw new ApiError(409, 'Delivery code can only be resent after manual delivery is dispatched.');
+    }
+    if (order.deliveryOtpSentAt && new Date(order.deliveryOtpSentAt).getTime() + 60 * 1000 > Date.now()) {
+        throw new ApiError(429, 'Please wait a minute before resending the delivery code.');
+    }
+
+    const code = issueDeliveryCode(order);
+    await order.save();
+    const sent = await sendDeliveryCodeEmail(order, code);
+    res.status(200).json(new ApiResponse(200, { emailSent: sent }, sent ? 'Delivery code resent to customer.' : 'New delivery code generated. Customer can view it on their order page.'));
+});
+
+// POST /api/vendor/orders/:id/manual-delivery/complete
+export const completeManualDelivery = asyncHandler(async (req, res) => {
+    const { otp, note } = req.body || {};
+    const idFilter = [{ orderId: req.params.id }];
+    if (mongoose.Types.ObjectId.isValid(req.params.id)) idFilter.push({ _id: req.params.id });
+
+    const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
+        .select('+deliveryOtpHash +deliveryOtpExpiry +deliveryOtpSentAt +deliveryOtpAttempts +deliveryOtpDebug');
+    if (!order) throw new ApiError(404, 'Order not found.');
+
+    const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
+    if (!group || group.deliveryMethod !== 'manual') {
+        throw new ApiError(409, 'Only manual delivery orders can be completed here.');
+    }
+    if (group.status === 'delivered') {
+        const fresh = await populateOrderRiders(Order.findById(order._id));
+        return res.status(200).json(new ApiResponse(200, fresh, 'Already delivered.'));
+    }
+    if (group.status !== 'shipped') {
+        throw new ApiError(409, 'Dispatch the manual delivery before completing it.');
+    }
+
+    const normalizedOtp = String(otp || '').trim();
+    if (!/^\d{6}$/.test(normalizedOtp)) {
+        throw new ApiError(400, 'Customer 6-digit delivery code is required.');
+    }
+    if (!order.deliveryOtpHash || !order.deliveryOtpExpiry) {
+        throw new ApiError(400, 'No delivery code found for this order. Click "Resend code" first.');
+    }
+    if (order.deliveryOtpExpiry < new Date()) {
+        throw new ApiError(400, 'Delivery code expired. Click "Resend code".');
+    }
+    const attempts = Number(order.deliveryOtpAttempts || 0);
+    if (attempts >= 5) {
+        throw new ApiError(429, 'Too many wrong codes. Click "Resend code" to generate a new one.');
+    }
+    if (order.deliveryOtpHash !== hashDeliveryOtp(normalizedOtp)) {
+        order.deliveryOtpAttempts = attempts + 1;
+        await order.save();
+        throw new ApiError(400, 'Invalid delivery code.');
+    }
+
+    applyManualVendorDeliveryCompletion(order, req.user.id, { actorId: req.user.id, note });
+    await order.save();
+
+    if (group.deliveryBoyId) {
+        await DeliveryBoy.findByIdAndUpdate(group.deliveryBoyId, { $inc: { totalDeliveries: 1 } });
+    }
+
+    const tasks = [];
+    if (order.userId) {
+        tasks.push(createNotification({
+            recipientId: order.userId,
+            recipientType: 'user',
+            title: 'Order delivered',
+            message: `Your items from order ${order.orderId} have been delivered.`,
+            type: 'order',
+            data: { orderId: String(order.orderId), status: String(order.status) },
+        }));
+    }
+    if (group.deliveryBoyId) {
+        tasks.push(createNotification({
+            recipientId: group.deliveryBoyId,
+            recipientType: 'delivery',
+            title: 'Delivery completed',
+            message: `Order ${order.orderId} was marked delivered by the seller.`,
+            type: 'order',
+            data: { orderId: String(order.orderId), status: String(order.status) },
+        }));
+    }
+    await Promise.allSettled(tasks);
+
+    const fresh = await populateOrderRiders(Order.findById(order._id));
+    res.status(200).json(new ApiResponse(200, fresh, 'Manual delivery marked as delivered.'));
 });
 
 // PATCH /api/vendor/orders/:id/status
+// Seller moves: pending → processing (accept) → shipped (handed to rider), or cancel with a reason.
 export const updateOrderStatus = asyncHandler(async (req, res) => {
-    const { status } = req.body;
-    const allowed = ['pending', 'processing', 'shipped', 'delivered', 'cancelled'];
-    if (!allowed.includes(status)) throw new ApiError(400, `Status must be one of: ${allowed.join(', ')}`);
-    const transitionMap = {
-        pending: ['pending', 'processing', 'cancelled'],
-        processing: ['processing', 'shipped', 'cancelled'],
-        shipped: ['shipped', 'delivered'],
-        delivered: ['delivered'],
-        cancelled: ['cancelled'],
-    };
+    const { status, reason } = req.body;
+    const allowed = ['processing', 'shipped', 'cancelled'];
+    if (!allowed.includes(status)) {
+        throw new ApiError(400, `Sellers can set: ${allowed.join(', ')}. Delivery is confirmed by the rider with the customer's code.`);
+    }
 
     const { id } = req.params;
     const idFilter = [{ orderId: id }];
@@ -75,26 +393,29 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
         idFilter.push({ _id: id });
     }
 
-    const order = await Order.findOne({
+    let order = await Order.findOne({
         $or: idFilter,
         'vendorItems.vendorId': req.user.id,
+        isDeleted: { $ne: true },
     });
     if (!order) throw new ApiError(404, 'Order not found.');
-    const vendorItem = order.vendorItems.find((vi) => String(vi.vendorId) === String(req.user.id));
-    if (!vendorItem) throw new ApiError(404, 'Vendor order item not found.');
 
-    const currentStatus = String(vendorItem.status || 'pending');
-    const allowedNextStatuses = transitionMap[currentStatus] || [];
-    if (!allowedNextStatuses.includes(status)) {
-        throw new ApiError(409, `Cannot move order from ${currentStatus} to ${status}.`);
+    if (status === 'cancelled') {
+        order = await cancelVendorPart(order._id, req.user.id, { actorId: req.user.id, reason });
+        return res.status(200).json(new ApiResponse(200, order, 'Your part of the order was cancelled.'));
     }
 
-    // Update only this vendor's items status
-    order.vendorItems = order.vendorItems.map((vi) =>
-        vi.vendorId.toString() === req.user.id ? { ...vi.toObject(), status } : vi
-    );
-    order.status = deriveTopLevelOrderStatus(order.vendorItems, order.status);
+    // Manual handover is only for local/manual riders; courier orders move by tracking updates.
+    const vendorGroup = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
+    const hasAssignedRider = Boolean(order.deliveryBoyId || vendorGroup?.deliveryBoyId || vendorGroup?.deliveryMethod === 'manual');
+    if (status === 'shipped' && !hasAssignedRider) {
+        throw new ApiError(409, 'Choose Shiprocket ("Book courier") or assign a Manual Delivery boy before marking as shipped.');
+    }
+
+    const { changed, deliveryCode } = applyVendorStatus(order, req.user.id, status, { actorId: req.user.id, note: reason });
+    if (!changed) return res.status(200).json(new ApiResponse(200, order, `Already ${status}.`));
     await order.save();
+    if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
 
     const notificationTasks = [];
     if (order.userId) {
@@ -102,8 +423,10 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
             createNotification({
                 recipientId: order.userId,
                 recipientType: 'user',
-                title: 'Order item status updated',
-                message: `An item in your order ${order.orderId || order._id} is now ${status}.`,
+                title: status === 'processing' ? 'Seller accepted your order' : 'Your items are with the delivery partner',
+                message: status === 'processing'
+                    ? `The seller is preparing items from order ${order.orderId}.`
+                    : `Items from order ${order.orderId} were handed to the delivery partner.`,
                 type: 'order',
                 data: {
                     orderId: String(order.orderId || order._id),
@@ -134,100 +457,59 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
 });
 
 // GET /api/vendor/earnings
+// GET /api/vendor/earnings?from=&to=
+// Balances (ready / on hold / paid), every earnings line with its stage, and payouts.
 export const getEarnings = asyncHandler(async (req, res) => {
-    const {
-        page = 1,
-        limit = 50,
-        settlementsPage = 1,
-        settlementsLimit = 50,
-    } = req.query;
-    const numericPage = Math.max(1, Number(page) || 1);
-    const numericLimit = Math.max(1, Number(limit) || 50);
-    const commissionSkip = (numericPage - 1) * numericLimit;
-    const numericSettlementsPage = Math.max(1, Number(settlementsPage) || 1);
-    const numericSettlementsLimit = Math.max(1, Number(settlementsLimit) || 50);
-    const settlementSkip = (numericSettlementsPage - 1) * numericSettlementsLimit;
+    const vendorId = req.user.id;
+    const parse = (v, endOfDay) => {
+        if (!v) return null;
+        const d = new Date(endOfDay ? `${String(v).slice(0, 10)}T23:59:59.999` : v);
+        return Number.isNaN(d.getTime()) ? null : d;
+    };
+    const from = parse(req.query.from);
+    const to = parse(req.query.to, true);
 
-    const [commissionDocs, totalCommissions, settlements, totalSettlements] = await Promise.all([
-        Commission.find({ vendorId: req.user.id })
-            .populate('orderId', 'orderId status')
-            .sort({ createdAt: -1 })
-            .skip(commissionSkip)
-            .limit(numericLimit),
-        Commission.countDocuments({ vendorId: req.user.id }),
-        Settlement.find({ vendorId: req.user.id })
-            .sort({ createdAt: -1 })
-            .skip(settlementSkip)
-            .limit(numericSettlementsLimit),
-        Settlement.countDocuments({ vendorId: req.user.id }),
+    const [allLines, settlements, vendor, settings] = await Promise.all([
+        loadSellerLines(vendorId),
+        Settlement.find({ vendorId }).sort({ createdAt: -1 }).limit(500).lean(),
+        Vendor.findById(vendorId).select(BANK_SELECT).lean(),
+        getSettings(),
     ]);
-    const allCommissionsForSummary = await Commission.find({ vendorId: req.user.id })
-        .populate('orderId', 'orderId status')
-        .sort({ createdAt: -1 });
 
-    const commissions = commissionDocs.map((doc) => {
-        const commission = doc.toObject();
-        const orderRef = commission.orderId?._id || commission.orderId;
-        const orderDisplayId = commission.orderId?.orderId || String(orderRef || '');
-        const orderStatus = String(commission.orderId?.status || '').toLowerCase();
-        const effectiveStatus = orderStatus === 'cancelled' ? 'cancelled' : String(commission.status || 'pending');
-        return {
-            ...commission,
-            orderRef,
-            orderDisplayId,
-            effectiveStatus,
-        };
-    });
+    // Balances are always all-time; the list follows the date filter.
+    const summary = summariseLines(allLines);
+    const inRange = (d) => (!from || new Date(d) >= from) && (!to || new Date(d) <= to);
+    const lines = allLines.filter((l) => inRange(l.date)).slice(0, 2000);
+    const ready = allLines.filter((l) => l.stage === 'ready');
 
-    const summary = allCommissionsForSummary.reduce((acc, doc) => {
-        const c = doc.toObject();
-        const status = String(c.status || 'pending');
-        const orderStatus = String(c.orderId?.status || '').toLowerCase();
-        const effectiveStatus = orderStatus === 'cancelled' ? 'cancelled' : status;
-        const earnings = Number(c.vendorEarnings || 0);
-        const commissionAmount = Number(c.commission || 0);
-
-        // Cancelled commissions should not contribute to active earnings totals.
-        if (effectiveStatus !== 'cancelled') {
-            acc.totalEarnings += earnings;
-            acc.totalCommission += commissionAmount;
-            acc.totalOrders += 1;
-        }
-
-        if (effectiveStatus === 'pending') acc.pendingEarnings += earnings;
-        if (effectiveStatus === 'paid') acc.paidEarnings += earnings;
-        if (effectiveStatus === 'cancelled') acc.cancelledEarnings += earnings;
-        return acc;
-    }, {
-        totalEarnings: 0,
-        pendingEarnings: 0,
-        paidEarnings: 0,
-        cancelledEarnings: 0,
-        totalCommission: 0,
-        totalOrders: 0
-    });
-
-    res.status(200).json(
-        new ApiResponse(
-            200,
-            {
-                summary,
-                commissions,
-                settlements,
-                pagination: {
-                    totalCommissions,
-                    page: numericPage,
-                    limit: numericLimit,
-                    pages: Math.max(1, Math.ceil(totalCommissions / numericLimit)),
-                },
-                settlementsPagination: {
-                    totalSettlements,
-                    page: numericSettlementsPage,
-                    limit: numericSettlementsLimit,
-                    pages: Math.max(1, Math.ceil(totalSettlements / numericSettlementsLimit)),
-                },
-            },
-            'Earnings fetched.'
-        )
-    );
+    res.status(200).json(new ApiResponse(200, {
+        summary,
+        nextPayout: await payoutPreview(ready),
+        lines,
+        periodTotals: {
+            sales: r2(lines.filter((l) => l.stage !== 'cancelled').reduce((s, l) => s + l.grossSales, 0)),
+            commission: r2(lines.filter((l) => l.stage !== 'cancelled').reduce((s, l) => s + l.commission, 0)),
+            earnings: r2(lines.filter((l) => l.stage !== 'cancelled').reduce((s, l) => s + l.earnings, 0)),
+            paidOut: r2(settlements.filter((s) => inRange(s.createdAt)).reduce((t, s) => t + Number(s.amount || 0), 0)),
+        },
+        settlements: settlements.map((s) => ({
+            id: String(s._id),
+            date: s.createdAt,
+            amount: r2(s.amount),
+            orderCount: s.orderCount || (s.commissionIds || []).length,
+            grossSales: r2(s.grossSales),
+            commission: r2(s.commission),
+            earnings: r2(s.earnings || s.amount),
+            gstOnCommission: r2(s.gstOnCommission),
+            tcs: r2(s.tcs),
+            tds: r2(s.tds),
+            paymentMethod: s.paymentMethod,
+            transactionId: s.transactionId || '',
+            notes: s.notes || '',
+            bankLast4: s.bankSnapshot?.accountLast4 || '',
+            status: s.status,
+        })),
+        bank: bankSummary(vendor),
+        returnWindowDays: Number(settings.orders.returnWindowDays ?? 7),
+    }, 'Earnings fetched.'));
 });

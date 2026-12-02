@@ -30,11 +30,12 @@ export const useDeliveryNotificationStore = create((set, get) => ({
   page: 1,
   hasMore: true,
 
-  fetchNotifications: async (page = 1) => {
-    set({ isLoading: true });
+  fetchNotifications: async (page = 1, silent = false) => {
+    if (!silent) set({ isLoading: true });
     try {
       const response = await api.get("/delivery/notifications", {
         params: { page, limit: 10 },
+        silent,
       });
       const payload = normalizePayload(response);
 
@@ -59,8 +60,10 @@ export const useDeliveryNotificationStore = create((set, get) => ({
       }));
     } catch (error) {
       console.error("Failed to fetch delivery notifications:", error);
-      set({ isLoading: false });
-      toast.error("Failed to load notifications");
+      if (!silent) {
+        set({ isLoading: false });
+        toast.error("Failed to load notifications");
+      }
     }
   },
 

@@ -251,7 +251,7 @@ const MobileProfile = () => {
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <FiShield className="text-primary-600 text-[10px]" />
-                            <span className="text-[10px] font-bold text-primary-700 uppercase tracking-wider">Delivery Code</span>
+                            <span className="text-[10px] font-bold text-primary-700 ">Delivery Code</span>
                           </div>
                           <span className="text-lg font-black tracking-widest text-primary-600 font-mono">
                             {user.deliveryOtp}
@@ -263,7 +263,7 @@ const MobileProfile = () => {
 
                   {/* Menu Options */}
                   <div className="space-y-3">
-                    <p className="px-2 text-xs font-bold text-gray-400 uppercase tracking-wider">Account Settings</p>
+                    <p className="px-2 text-xs font-bold text-gray-400 ">Account Settings</p>
                     <div className="glass-card rounded-2xl overflow-hidden divide-y divide-gray-50 shadow-sm border border-gray-100">
                       {menuOptions.map((option) => (
                         option.link ? (

@@ -16,6 +16,7 @@ import {
 } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import Badge from '../../../shared/components/Badge';
+import ShipmentTracking from '../../../shared/components/ShipmentTracking';
 import AnimatedSelect from '../components/AnimatedSelect';
 import { formatCurrency, formatDateTime } from '../utils/adminHelpers';
 import { getPlaceholderImage } from '../../../shared/utils/helpers';
@@ -23,16 +24,19 @@ import { useReturnStore } from '../../../shared/store/returnStore';
 import { useDeliveryStore } from '../../../shared/store/deliveryStore';
 import { FiTruck, FiUser } from 'react-icons/fi';
 
+const ACTIVE_RETURN_SHIPMENT = ['booked', 'in_transit', 'out_for_delivery'];
+
 const RETURN_PRODUCT_PLACEHOLDER = getPlaceholderImage(100, 100, 'Product');
 
 const ReturnRequestDetail = () => {
   const navigate = useNavigate();
   const { id } = useParams();
   const { deliveryBoys, fetchDeliveryBoys } = useDeliveryStore();
-  const { fetchReturnRequestById, updateReturnStatus, assignDeliveryForReturn } = useReturnStore();
+  const { fetchReturnRequestById, updateReturnStatus, assignDeliveryForReturn, refreshReturnTracking } = useReturnStore();
   const [returnRequest, setReturnRequest] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
   const [status, setStatus] = useState('');
+  const [syncing, setSyncing] = useState(false);
   const statusTransitions = {
     pending: ['approved', 'rejected'],
     approved: ['pickup_assigned', 'processing', 'completed'],
@@ -54,7 +58,7 @@ const ReturnRequestDetail = () => {
       }
     };
     loadDetail();
-    fetchDeliveryBoys({ isActive: true, applicationStatus: 'approved' });
+    fetchDeliveryBoys({ isActive: true, applicationStatus: 'approved', limit: 100 });
   }, [id, navigate, fetchReturnRequestById, fetchDeliveryBoys]);
 
   const handleAssignDelivery = async (deliveryBoyId) => {
@@ -68,6 +72,36 @@ const ReturnRequestDetail = () => {
       }
     }
   };
+
+  const syncTracking = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const updated = await refreshReturnTracking(id);
+      if (updated) {
+        setReturnRequest(updated);
+        setStatus(updated.status);
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const hasActiveReturnShipment = ACTIVE_RETURN_SHIPMENT.includes(returnRequest?.shipment?.status);
+  useEffect(() => {
+    if (!hasActiveReturnShipment) return undefined;
+    const t = setInterval(() => {
+      fetchReturnRequestById(id)
+        .then((data) => {
+          if (data) {
+            setReturnRequest(data);
+            setStatus(data.status);
+          }
+        })
+        .catch(() => {});
+    }, 20000);
+    return () => clearInterval(t);
+  }, [hasActiveReturnShipment, id, fetchReturnRequestById]);
 
   const handleStatusUpdate = async (newStatus, action = '') => {
     const statusData = { status: newStatus };
@@ -214,7 +248,7 @@ const ReturnRequestDetail = () => {
                   </button>
                 </>
               )}
-              {returnRequest.status === 'approved' && returnRequest.refundStatus === 'pending' && (
+              {['approved', 'picked_up', 'processing'].includes(returnRequest.status) && returnRequest.refundStatus === 'pending' && (
                 <button
                   onClick={() => {
                     if (window.confirm('Process refund for this return request?')) {
@@ -341,6 +375,16 @@ const ReturnRequestDetail = () => {
             </div>
           </div>
 
+          {/* Reverse Courier Tracking */}
+          {returnRequest.shipment && (
+            <ShipmentTracking
+              shipment={returnRequest.shipment}
+              title="Reverse Courier Tracking"
+              onRefresh={syncTracking}
+              refreshing={syncing}
+            />
+          )}
+
           {/* Customer Information */}
           <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
             <h2 className="text-sm font-bold text-gray-800 mb-3 flex items-center gap-2">
@@ -465,12 +509,31 @@ const ReturnRequestDetail = () => {
           {/* Delivery Boy Assignment */}
           {(returnRequest.status === 'approved' || returnRequest.status === 'pickup_assigned') && (
             <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
-              <h2 className="text-sm font-bold text-gray-800 mb-3 flex items-center gap-2">
-                <FiTruck className="text-primary-600 text-base" />
-                Delivery Partner
-              </h2>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h2 className="text-sm font-bold text-gray-800 flex items-center gap-2">
+                  <FiTruck className="text-primary-600 text-base" />
+                  Delivery Partner
+                </h2>
+                {returnRequest.vendorId?.deliveryMode && (
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                    returnRequest.vendorId.deliveryMode === 'manual'
+                      ? 'bg-purple-50 text-purple-700'
+                      : 'bg-blue-50 text-blue-700'
+                  }`}>
+                    Seller: {returnRequest.vendorId.deliveryMode === 'manual' ? 'Manual' : 'Shiprocket'}
+                  </span>
+                )}
+              </div>
               <div className="space-y-3">
-                {returnRequest.deliveryBoyId ? (
+                {returnRequest.pickupMethod === 'shiprocket' ||
+                (returnRequest.shipment?.awb && !['cancelled', 'failed'].includes(returnRequest.shipment.status)) ? (
+                  <div className="p-3 bg-blue-50 rounded-lg text-xs text-blue-900 space-y-1">
+                    <p className="font-semibold">Handled by Shiprocket Courier</p>
+                    {returnRequest.shipment?.awb && (
+                      <p className="font-mono">AWB: {returnRequest.shipment.awb}</p>
+                    )}
+                  </div>
+                ) : returnRequest.deliveryBoyId ? (
                   <div className="p-3 bg-blue-50 rounded-lg">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center text-blue-600">
@@ -478,8 +541,11 @@ const ReturnRequestDetail = () => {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-bold text-gray-800">
-                          {deliveryBoys.find(b => b.id === (returnRequest.deliveryBoyId?.id || returnRequest.deliveryBoyId))?.name || 'Assigned Partner'}
+                          {returnRequest.deliveryBoyId?.name || deliveryBoys.find(b => b.id === (returnRequest.deliveryBoyId?.id || returnRequest.deliveryBoyId?._id || returnRequest.deliveryBoyId))?.name || 'Assigned Partner'}
                         </p>
+                        {returnRequest.deliveryBoyId?.phone && (
+                          <p className="text-xs text-gray-600">{returnRequest.deliveryBoyId.phone}</p>
+                        )}
                         <p className="text-xs text-gray-500">Pickup status: {returnRequest.status}</p>
                       </div>
                     </div>

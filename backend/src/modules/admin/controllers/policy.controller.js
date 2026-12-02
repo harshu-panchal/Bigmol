@@ -3,6 +3,8 @@ import ApiResponse from '../../../utils/ApiResponse.js';
 import { ApiError } from '../../../utils/ApiError.js';
 import Policy from '../../../models/Policy.model.js';
 
+const ALLOWED_POLICY_TYPES = new Set(['privacy-policy', 'refund-policy', 'terms-conditions']);
+
 /**
  * @desc    Get policy by type
  * @route   GET /api/admin/policies/:type
@@ -10,14 +12,17 @@ import Policy from '../../../models/Policy.model.js';
  */
 export const getPolicy = asyncHandler(async (req, res) => {
     const { type } = req.params;
-    
+    if (!ALLOWED_POLICY_TYPES.has(type)) {
+        throw new ApiError(400, 'Invalid policy type.');
+    }
+
     let policy = await Policy.findOne({ type });
-    
+
     // If not found, return empty content instead of 404 to avoid frontend errors on first load
     if (!policy) {
         policy = { type, content: '', isActive: true };
     }
-    
+
     res.status(200).json(new ApiResponse(200, policy, 'Policy fetched.'));
 });
 
@@ -28,17 +33,20 @@ export const getPolicy = asyncHandler(async (req, res) => {
  */
 export const updatePolicy = asyncHandler(async (req, res) => {
     const { type } = req.params;
-    const { content } = req.body;
+    if (!ALLOWED_POLICY_TYPES.has(type)) {
+        throw new ApiError(400, 'Invalid policy type.');
+    }
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
 
     if (!content) throw new ApiError(400, 'Content is required.');
 
     const policy = await Policy.findOneAndUpdate(
         { type },
-        { 
-            content, 
-            lastUpdatedBy: req.user._id 
+        {
+            content,
+            lastUpdatedBy: req.user.id,
         },
-        { new: true, upsert: true }
+        { new: true, upsert: true, runValidators: true }
     );
 
     res.status(200).json(new ApiResponse(200, policy, 'Policy updated successfully.'));

@@ -1,3 +1,4 @@
+import { getSettings } from '../../../services/settings.service.js';
 import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
@@ -17,6 +18,7 @@ export const getWishlist = asyncHandler(async (req, res) => {
 
 // POST /api/user/wishlist
 export const addToWishlist = asyncHandler(async (req, res) => {
+    if (!(await getSettings()).features.wishlistEnabled) throw new ApiError(403, 'Wishlist is turned off.');
     const { productId } = req.body;
     const normalizedProductId = String(productId || '').trim();
     if (!mongoose.Types.ObjectId.isValid(normalizedProductId)) {

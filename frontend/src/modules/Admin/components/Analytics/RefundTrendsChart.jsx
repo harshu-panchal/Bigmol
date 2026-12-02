@@ -90,7 +90,7 @@ const RefundTrendsChart = ({ refundData, period = "month" }) => {
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-gradient-to-br from-white to-gray-50/50 rounded-2xl p-4 sm:p-6 shadow-lg border border-gray-200/50 backdrop-blur-sm">
+      className="bg-white rounded-2xl p-4 sm:p-6 shadow-lg border border-gray-200/50 backdrop-blur-sm">
       <div className="mb-6">
         <h3 className="text-lg sm:text-xl font-bold text-gray-800 mb-2">
           Refund Trends

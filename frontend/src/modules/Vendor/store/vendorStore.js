@@ -45,35 +45,34 @@ export const useVendorStore = create(
       getVendorsByStatus: (status) =>
         get().vendors.filter((v) => v.status === status),
 
+      fetchVendorProductsByVendor: async (vendorId) => {
+        const key = String(vendorId || "");
+        if (!key) return [];
+        try {
+          const response = await fetchVendorProducts({ limit: 500 });
+          const data = response?.data ?? response;
+          const products = data?.products || [];
+          set((state) => ({
+            productsByVendor: {
+              ...state.productsByVendor,
+              [key]: products,
+            },
+          }));
+          return products;
+        } catch {
+          set((state) => ({
+            productsByVendor: {
+              ...state.productsByVendor,
+              [key]: state.productsByVendor[key] || [],
+            },
+          }));
+          return [];
+        }
+      },
+
       getVendorProducts: (vendorId) => {
         const key = String(vendorId || "");
-        const cached = get().productsByVendor[key];
-        if (cached) return cached;
-
-        if (key) {
-          (async () => {
-            try {
-              const response = await fetchVendorProducts({ limit: 500 });
-              const data = response?.data ?? response;
-              const products = data?.products || [];
-              set((state) => ({
-                productsByVendor: {
-                  ...state.productsByVendor,
-                  [key]: products,
-                },
-              }));
-            } catch {
-              set((state) => ({
-                productsByVendor: {
-                  ...state.productsByVendor,
-                  [key]: [],
-                },
-              }));
-            }
-          })();
-        }
-
-        return [];
+        return get().productsByVendor[key] || [];
       },
 
       getVendorStats: (vendorId) => {

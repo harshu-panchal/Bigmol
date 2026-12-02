@@ -27,19 +27,19 @@ const Tickets = () => {
 
   const handleViewTicket = async (ticketRow) => {
     setSelectedTicket(ticketRow);
-    const updated = await useSupportStore.getState().fetchTicketById(ticketRow.id);
+    const id = ticketRow.id || ticketRow._id;
+    const updated = await useSupportStore.getState().fetchTicketById(id);
     if (updated) setSelectedTicket(updated);
   };
 
   const handleReply = async () => {
     const message = replyMessage.trim();
-    if (!message) return;
-    const success = await addReply(selectedTicket.id, message);
+    const id = selectedTicket?.id || selectedTicket?._id;
+    if (!message || !id) return;
+    const success = await addReply(id, message);
     if (success) {
       setReplyMessage('');
-      // Refresh selected ticket detail if needed, or just stay as is
-      // For simplicity, we just clear the input
-      const updated = await useSupportStore.getState().fetchTicketById(selectedTicket.id);
+      const updated = await useSupportStore.getState().fetchTicketById(id);
       if (updated) setSelectedTicket(updated);
     }
   };
@@ -72,14 +72,25 @@ const Tickets = () => {
     },
     {
       key: 'customer',
-      label: 'Customer',
+      label: 'Requester',
       sortable: false,
       render: (_, row) => (
         <div>
-          <p className="font-medium">{row.customer?.name || 'Anonymous'}</p>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-medium text-gray-900">{row.customer?.name || 'Anonymous'}</span>
+            <span
+              className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                row.fromType === 'Seller' || row.vendorId
+                  ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+              }`}
+            >
+              {row.fromType || (row.vendorId ? 'Seller' : 'Customer')}
+            </span>
+          </div>
           <p className="text-xs text-gray-500">{row.customer?.email}</p>
         </div>
-      )
+      ),
     },
     {
       key: 'category',
@@ -244,10 +255,11 @@ const Tickets = () => {
                 </div>
 
                 <div className="flex-1 overflow-y-auto space-y-6 pr-2">
-                  <div className="grid grid-cols-2 gap-4 bg-gray-50 p-4 rounded-xl">
-                    <div>
-                      <p className="text-xs text-gray-500">Customer</p>
-                      <p className="font-semibold text-gray-800">{selectedTicket.customer?.name}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-xl">
+                    <div className="min-w-0">
+                      <p className="text-xs text-gray-500">From ({selectedTicket.fromType || 'Customer'})</p>
+                      <p className="font-semibold text-gray-800 break-words">{selectedTicket.customer?.name}</p>
+                      {selectedTicket.customer?.email && <p className="text-xs text-gray-500 break-all">{selectedTicket.customer.email}</p>}
                     </div>
                     <div>
                       <p className="text-xs text-gray-500">Category</p>
@@ -260,11 +272,28 @@ const Tickets = () => {
                       </span>
                     </div>
                     <div>
-                      <p className="text-xs text-gray-500">Status</p>
-                      <Badge variant={getStatusColor(selectedTicket.status)}>
-                        {selectedTicket.status?.replace('_', ' ') || 'unknown'}
-                      </Badge>
+                      <p className="text-xs text-gray-500 mb-1">Status</p>
+                      <select
+                        value={selectedTicket.status || 'open'}
+                        onChange={async (e) => {
+                          const newStatus = e.target.value;
+                          const ok = await useSupportStore.getState().updateTicketStatus(selectedTicket.id || selectedTicket._id, newStatus);
+                          if (ok) setSelectedTicket((prev) => (prev ? { ...prev, status: newStatus } : prev));
+                        }}
+                        className="text-xs font-semibold px-2 py-1 rounded border border-gray-300 bg-white focus:outline-none focus:ring-1 focus:ring-primary-500"
+                      >
+                        <option value="open">Open</option>
+                        <option value="in_progress">In progress</option>
+                        <option value="resolved">Resolved</option>
+                        <option value="closed">Closed</option>
+                      </select>
                     </div>
+                    {selectedTicket.orderId && (
+                      <div className="col-span-2">
+                        <p className="text-xs text-gray-500">Related order</p>
+                        <a href={`/admin/orders/${selectedTicket.orderId}`} className="font-semibold text-primary-700 hover:underline">{selectedTicket.orderId}</a>
+                      </div>
+                    )}
                   </div>
 
                   {/* Message History */}
@@ -283,7 +312,16 @@ const Tickets = () => {
                               <span className={`text-[10px] font-bold mb-1 ${msg.senderType === 'admin' ? 'text-primary-100' : 'text-primary-600'}`}>
                                 {msg.senderName || msg.senderType.toUpperCase()}
                               </span>
-                              {msg.message}
+                              {msg.message !== '(attachment)' && msg.message}
+                              {msg.attachments?.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  {msg.attachments.map((u) => (
+                                    <a key={u} href={u} target="_blank" rel="noreferrer noopener">
+                                      <img src={u} alt="Attachment" className="w-20 h-20 rounded object-cover border border-gray-200" />
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <span className="text-[10px] text-gray-400 mt-1">

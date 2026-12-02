@@ -17,7 +17,6 @@ export const useBannerStore = create((set, get) => ({
       set({ banners: response.data, isLoading: false });
     } catch (error) {
       set({ isLoading: false });
-      toast.error(error.message || 'Failed to fetch banners');
     }
   },
 
@@ -33,7 +32,6 @@ export const useBannerStore = create((set, get) => ({
       return response.data;
     } catch (error) {
       set({ isLoading: false });
-      toast.error(error.message || "Failed to create banner");
       throw error;
     }
   },
@@ -50,7 +48,6 @@ export const useBannerStore = create((set, get) => ({
       return response.data;
     } catch (error) {
       set({ isLoading: false });
-      toast.error(error.message || "Failed to update banner");
       throw error;
     }
   },
@@ -66,7 +63,6 @@ export const useBannerStore = create((set, get) => ({
       toast.success("Banner deleted successfully");
     } catch (error) {
       set({ isLoading: false });
-      toast.error(error.message || "Failed to delete banner");
       throw error;
     }
   },

@@ -48,6 +48,18 @@ const normalizeAttributes = (attributes = []) => {
   return out;
 };
 
+// Sizes/colours entered in their own boxes become axes too, so adding a custom
+// attribute never hides them from the shopper.
+const withSizeColorAxes = (attributes = [], sizes = [], colors = []) => {
+  const out = [...attributes];
+  const has = (key) => out.some((a) => a.axisKey === key);
+  const cleanColors = uniqueClean(colors);
+  const cleanSizes = uniqueClean(sizes);
+  if (cleanColors.length && !has("color")) out.unshift({ name: "Color", axisKey: "color", values: cleanColors });
+  if (cleanSizes.length && !has("size")) out.unshift({ name: "Size", axisKey: "size", values: cleanSizes });
+  return out;
+};
+
 const buildCombinationsFromAttributes = (attributes = []) => {
   if (!attributes.length) return [];
   let combinations = [{}];
@@ -64,7 +76,10 @@ const buildCombinationsFromAttributes = (attributes = []) => {
 };
 
 export const buildVariantCombinations = (sizes = [], colors = [], attributes = []) => {
-  const normalizedAttributes = normalizeAttributes(attributes);
+  const customAttributes = normalizeAttributes(attributes);
+  const normalizedAttributes = customAttributes.length
+    ? withSizeColorAxes(customAttributes, sizes, colors)
+    : [];
   if (normalizedAttributes.length > 0) {
     return buildCombinationsFromAttributes(normalizedAttributes).map((selection) => ({
       selection,
@@ -120,6 +135,7 @@ const toEntries = (rawPrices) => {
 };
 
 const parsePriceValue = (value) => {
+  if (value === "" || value === null || value === undefined) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 };
@@ -154,7 +170,7 @@ const resolveCombinationPrice = (rawPrices, size, color) => {
   return null;
 };
 
-export const normalizeVariantStateForForm = (rawVariants = {}, basePrice = "", baseWholesalePrice = "") => {
+export const normalizeVariantStateForForm = (rawVariants = {}, basePrice = "") => {
   const sizes = uniqueClean(rawVariants?.sizes || []);
   const colors = uniqueClean(rawVariants?.colors || []);
   const attributes = normalizeAttributes(rawVariants?.attributes || []).map((attr) => ({
@@ -163,25 +179,25 @@ export const normalizeVariantStateForForm = (rawVariants = {}, basePrice = "", b
   }));
   const combinations = buildVariantCombinations(sizes, colors, attributes);
   const fallbackPrice = parsePriceValue(basePrice);
-  const fallbackWholesalePrice = parsePriceValue(baseWholesalePrice);
 
   const prices = {};
-  const wholesalePrices = {};
   const stockMap = {};
   const imageMap = {};
+  const readExact = (map, key) => {
+    if (!map) return null;
+    return parsePriceValue(map instanceof Map ? map.get(key) : map[key]);
+  };
   combinations.forEach(({ size, color, key }) => {
-    const resolved = resolveCombinationPrice(rawVariants?.prices, size, color);
+    const resolved = readExact(rawVariants?.prices, key) ?? resolveCombinationPrice(rawVariants?.prices, size, color);
     if (resolved !== null) prices[key] = resolved;
     else if (fallbackPrice !== null) prices[key] = fallbackPrice;
 
-    const resolvedWholesale = resolveCombinationPrice(rawVariants?.wholesalePrices, size, color);
-    if (resolvedWholesale !== null) wholesalePrices[key] = resolvedWholesale;
-    else if (fallbackWholesalePrice !== null) wholesalePrices[key] = fallbackWholesalePrice;
-
-    const stockValue = parsePriceValue(rawVariants?.stockMap?.[key]);
+    const stockValue = readExact(rawVariants?.stockMap, key);
     if (stockValue !== null) stockMap[key] = stockValue;
 
-    const imageValue = String(rawVariants?.imageMap?.[key] || "").trim();
+    const imageValue = String(
+      (rawVariants?.imageMap instanceof Map ? rawVariants.imageMap.get(key) : rawVariants?.imageMap?.[key]) || ""
+    ).trim();
     if (imageValue) imageMap[key] = imageValue;
   });
 
@@ -198,31 +214,26 @@ export const normalizeVariantStateForForm = (rawVariants = {}, basePrice = "", b
     }, {})
     : {};
 
-  return { sizes, colors, attributes, prices, wholesalePrices, stockMap, imageMap, defaultVariant, defaultSelection };
+  return { sizes, colors, attributes, prices, stockMap, imageMap, defaultVariant, defaultSelection };
 };
 
 export const syncVariantPricesWithAxes = (
   currentPrices = {},
-  currentWholesalePrices = {},
   currentStockMap = {},
   currentImageMap = {},
   sizes = [],
   colors = [],
   attributes = [],
-  fallbackPrice = "",
-  fallbackWholesalePrice = ""
+  fallbackPrice = ""
 ) => {
   const combinations = buildVariantCombinations(sizes, colors, attributes);
   const nextPrices = {};
-  const nextWholesalePrices = {};
   const nextStockMap = {};
   const nextImageMap = {};
   const parsedFallback = parsePriceValue(fallbackPrice);
-  const parsedFallbackWholesale = parsePriceValue(fallbackWholesalePrice);
 
   combinations.forEach(({ key }) => {
     const parsedCurrentPrice = parsePriceValue(currentPrices[key]);
-    const parsedCurrentWholesalePrice = parsePriceValue(currentWholesalePrices[key]);
     const parsedCurrentStock = parsePriceValue(currentStockMap[key]);
     const currentImage = String(currentImageMap[key] || "").trim();
 
@@ -230,15 +241,6 @@ export const syncVariantPricesWithAxes = (
       nextPrices[key] = parsedCurrentPrice;
     } else if (parsedFallback !== null) {
       nextPrices[key] = parsedFallback;
-    }
-
-    if (parsedCurrentWholesalePrice !== null) {
-      nextWholesalePrices[key] = parsedCurrentWholesalePrice;
-    } else if (parsedFallbackWholesale !== null) {
-      nextWholesalePrices[key] = parsedFallbackWholesale;
-    } else if (parsedFallback !== null) {
-      // Fallback to retail price if wholesale is not set
-      nextWholesalePrices[key] = parsedFallback;
     }
 
     if (parsedCurrentStock !== null) {
@@ -250,7 +252,6 @@ export const syncVariantPricesWithAxes = (
   });
   return {
     prices: nextPrices,
-    wholesalePrices: nextWholesalePrices,
     stockMap: nextStockMap,
     imageMap: nextImageMap,
   };
@@ -265,7 +266,6 @@ export const buildVariantPayload = (rawVariants = {}) => {
   }));
   const combinations = buildVariantCombinations(sizes, colors, attributes);
   const prices = {};
-  const wholesalePrices = {};
   const stockMap = {};
   const imageMap = {};
 
@@ -273,11 +273,6 @@ export const buildVariantPayload = (rawVariants = {}) => {
     const parsedPrice = parsePriceValue(rawVariants?.prices?.[key]);
     if (parsedPrice !== null) {
       prices[key] = parsedPrice;
-    }
-
-    const parsedWholesalePrice = parsePriceValue(rawVariants?.wholesalePrices?.[key]);
-    if (parsedWholesalePrice !== null) {
-      wholesalePrices[key] = parsedWholesalePrice;
     }
 
     const parsedStock = parsePriceValue(rawVariants?.stockMap?.[key]);
@@ -305,14 +300,13 @@ export const buildVariantPayload = (rawVariants = {}) => {
     : {};
 
   const hasVariants = attributes.length > 0 || sizes.length > 0 || colors.length > 0;
-  if (!hasVariants) return { sizes: [], colors: [], attributes: [], prices: {}, wholesalePrices: {}, stockMap: {}, imageMap: {}, defaultVariant: {}, defaultSelection: {} };
+  if (!hasVariants) return { sizes: [], colors: [], attributes: [], prices: {}, stockMap: {}, imageMap: {}, defaultVariant: {}, defaultSelection: {} };
 
   return {
     sizes,
     colors,
     attributes,
     prices,
-    wholesalePrices,
     stockMap,
     imageMap,
     defaultVariant,

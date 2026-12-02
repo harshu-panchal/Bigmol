@@ -6,6 +6,7 @@ import { useNotificationStore } from '../../store/notificationStore';
 import { useEffect } from 'react';
 import toast from 'react-hot-toast';
 import Button from '../Button';
+import { ThemeToggle } from '../../../../shared/theme/panelTheme';
 import NotificationWindow from './NotificationWindow';
 
 const AdminHeader = ({ onMenuClick }) => {
@@ -16,14 +17,17 @@ const AdminHeader = ({ onMenuClick }) => {
   const [showNotifications, setShowNotifications] = useState(false);
 
   useEffect(() => {
-    fetchNotifications();
-    const interval = setInterval(fetchNotifications, 60000); // Poll every minute
+    fetchNotifications(1, false);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchNotifications(1, true);
+    }, 60000); // Silent background poll
     return () => clearInterval(interval);
   }, [fetchNotifications]);
 
   const handleLogout = () => {
     logout();
-    toast.success('Logged out successfully');
+    toast.success('Logged out');
     navigate('/admin/login');
   };
 
@@ -33,6 +37,9 @@ const AdminHeader = ({ onMenuClick }) => {
 
   // Get page name from pathname
   const getPageName = (pathname) => {
+    if (pathname.includes('/promotions/delivery') || pathname.includes('/promotions/free-shipping')) {
+      return 'Free Delivery Campaigns';
+    }
     const path = pathname.split('/').pop() || 'dashboard';
     const pageNames = {
       dashboard: 'Dashboard',
@@ -42,8 +49,15 @@ const AdminHeader = ({ onMenuClick }) => {
       orders: 'Orders',
       customers: 'Customers',
       inventory: 'Inventory',
-      campaigns: 'Campaigns',
-      banners: 'Banners',
+      promotions: 'Promotions',
+      campaigns: 'Campaigns & Sales',
+      banners: 'Banners & Sliders',
+      coupons: 'Promo Codes',
+      promocodes: 'Promo Codes',
+      delivery: 'Delivery Management',
+      'delivery-boys': 'Delivery Boys',
+      'home-sliders': 'Banners & Sliders',
+      'festival-offers': 'Festival Offers',
       reviews: 'Reviews',
       analytics: 'Analytics',
       content: 'Content',
@@ -57,30 +71,33 @@ const AdminHeader = ({ onMenuClick }) => {
 
   return (
     <header
-      className="bg-white border-b border-gray-200 fixed top-0 left-0 lg:left-64 right-0 z-30"
+      className="bg-white border-b border-gray-200 relative lg:fixed lg:top-0 lg:left-64 lg:right-0 lg:bg-white/95 lg:backdrop-blur-sm z-30"
       style={{
         paddingTop: 'env(safe-area-inset-top, 0px)',
       }}
     >
-      <div className="flex items-center justify-between px-4 lg:px-6 py-4">
+      <div className="h-16 flex items-center justify-between gap-3 px-4 lg:px-8">
         {/* Left: Menu Button */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 min-w-0">
           <Button
             onClick={onMenuClick}
             variant="icon"
             className="lg:hidden text-gray-700"
             icon={FiMenu}
+            aria-label="Open navigation menu"
           />
 
           {/* Page Heading - Desktop Only */}
-          <div className="hidden lg:block">
-            <h1 className="text-2xl font-bold text-gray-800 mb-1">{pageName}</h1>
-            <p className="text-sm text-gray-600">Welcome back! Here's your business overview.</p>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold text-gray-900 truncate">{pageName}</h1>
+            
           </div>
         </div>
 
         {/* Right: Notifications & Logout */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-1 flex-shrink-0">
+          <ThemeToggle />
+
           {/* Notifications */}
           <div className="relative">
             <Button
@@ -89,9 +106,10 @@ const AdminHeader = ({ onMenuClick }) => {
               variant="icon"
               className="text-gray-700"
               icon={FiBell}
+              aria-label="Notifications"
             />
             {unreadCount > 0 && (
-              <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
+              <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] leading-4 text-center font-medium tabular-nums pointer-events-none">{unreadCount > 9 ? "9+" : unreadCount}</span>
             )}
 
             {/* Notification Window - positioned relative to this container */}
@@ -108,9 +126,9 @@ const AdminHeader = ({ onMenuClick }) => {
             variant="ghost"
             icon={FiLogOut}
             size="sm"
-            className="text-gray-700 hover:bg-red-600 hover:text-white hover:border-red-600 border border-gray-300"
+            className="text-gray-600 [&>span]:hidden sm:[&>span]:inline"
           >
-            Logout
+            Log out
           </Button>
         </div>
       </div>

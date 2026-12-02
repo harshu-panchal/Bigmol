@@ -7,7 +7,8 @@ import {
   FiChevronLeft, 
   FiCalendar, 
   FiPieChart,
-  FiActivity
+  FiActivity,
+  FiCheckCircle
 } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
 import PageTransition from '../../../shared/components/PageTransition';
@@ -29,27 +30,31 @@ const Earnings = () => {
     load();
   }, [period, fetchEarnings]);
 
+  const weeklyTarget = 50;
+  const totalDeliveries = Number(earnings.totalDeliveries || 0);
+  const goalPercent = Math.min(100, Math.round((totalDeliveries / weeklyTarget) * 100));
+
   const statCards = [
     { 
       label: 'Deliveries', 
-      value: earnings.totalDeliveries, 
+      value: totalDeliveries, 
       icon: FiActivity, 
-      color: 'text-blue-600', 
-      bg: 'bg-blue-50' 
+      color: 'text-primary-600', 
+      bg: 'bg-primary-50' 
     },
     { 
       label: 'Earnings', 
       value: formatPrice(earnings.totalEarnings), 
       icon: FiDollarSign, 
-      color: 'text-green-600', 
-      bg: 'bg-green-50' 
+      color: 'text-emerald-600', 
+      bg: 'bg-emerald-50' 
     },
     { 
       label: 'Pending Cash', 
       value: formatPrice(earnings.pendingCash), 
       icon: FiClock, 
-      color: 'text-yellow-600', 
-      bg: 'bg-yellow-50' 
+      color: 'text-amber-600', 
+      bg: 'bg-amber-50' 
     },
     { 
       label: 'Settled', 
@@ -62,49 +67,60 @@ const Earnings = () => {
 
   return (
     <PageTransition>
-      <div className="px-4 py-6 space-y-6">
+      <div className="px-4 py-6 space-y-5 max-w-4xl mx-auto">
         {/* Header */}
-        <div className="flex items-center gap-4">
-          <button
-            onClick={() => navigate(-1)}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <FiChevronLeft className="text-xl" />
-          </button>
-          <h1 className="text-2xl font-bold text-gray-800">Earnings</h1>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => navigate(-1)}
+              className="p-2 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl transition-colors"
+              aria-label="Go back"
+            >
+              <FiChevronLeft className="text-xl text-gray-700" />
+            </button>
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900">Earnings & COD</h1>
+              <p className="text-xs text-gray-500">Track delivery payouts and cash settlements</p>
+            </div>
+          </div>
         </div>
 
         {/* Period Selector Tabs */}
-        <div className="flex p-1 bg-gray-100 rounded-2xl">
-          {['today', 'week', 'month', 'all'].map((p) => (
+        <div className="flex p-1 bg-white border border-gray-200/90 rounded-2xl">
+          {[
+            ['today', 'Today'],
+            ['week', 'This Week'],
+            ['month', 'This Month'],
+            ['all', 'All Time'],
+          ].map(([key, label]) => (
             <button
-              key={p}
-              onClick={() => setPeriod(p)}
-              className={`flex-1 py-3 text-sm font-bold capitalize rounded-xl transition-all ${
-                period === p ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500'
+              key={key}
+              onClick={() => setPeriod(key)}
+              className={`flex-1 py-2.5 px-2 text-xs sm:text-sm font-semibold rounded-xl transition-all ${
+                period === key ? 'bg-gray-900 text-white' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              {p}
+              {label}
             </button>
           ))}
         </div>
 
         {/* Main Stats Grid */}
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           {statCards.map((card, idx) => (
             <motion.div
               key={card.label}
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: idx * 0.1 }}
-              className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100 flex flex-col justify-between"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: idx * 0.05 }}
+              className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/90 flex flex-col justify-between h-full"
             >
-              <div className={`${card.bg} ${card.color} w-10 h-10 rounded-xl flex items-center justify-center mb-4`}>
-                <card.icon className="text-xl" />
+              <div className={`${card.bg} ${card.color} w-10 h-10 rounded-xl flex items-center justify-center mb-3`}>
+                <card.icon className="text-lg" />
               </div>
               <div>
-                <p className="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1">{card.label}</p>
-                <p className={`text-xl font-bold text-gray-900`}>
+                <p className="text-gray-500 text-xs font-medium mb-1">{card.label}</p>
+                <p className="text-xl font-bold text-gray-900 tabular-nums">
                   {isLoading ? '...' : card.value}
                 </p>
               </div>
@@ -112,59 +128,62 @@ const Earnings = () => {
           ))}
         </div>
 
-        {/* Info Card */}
-        <div className="bg-indigo-600 rounded-3xl p-6 text-white shadow-xl shadow-indigo-200">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="bg-white/20 p-2 rounded-xl">
-              <FiTrendingUp className="text-xl" />
-            </div>
-            <h3 className="font-bold">Weekly Performance</h3>
-          </div>
-          <p className="text-indigo-100 text-sm leading-relaxed mb-6">
-            Your earnings are calculated per delivery. Cash collected for COD orders must be settled weekly with the admin.
-          </p>
-          <div className="h-2 w-full bg-indigo-500 rounded-full overflow-hidden">
-            <motion.div 
-              initial={{ width: 0 }}
-              animate={{ width: '65%' }}
-              className="h-full bg-white"
-            />
-          </div>
-          <div className="flex justify-between mt-3 text-xs text-indigo-200 font-medium">
-            <span>Weekly Goal: 50 Deliveries</span>
-            <span>65% Achieved</span>
-          </div>
-        </div>
-
-        {/* Recent Transactions List Placeholder */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-bold text-gray-800">Payment Guidelines</h3>
-          <div className="space-y-3">
-            {[
-              { icon: FiPieChart, text: 'Delivery fee is paid instantly per order' },
-              { icon: FiDollarSign, text: 'COD cash settlement happens every Monday' },
-              { icon: FiCalendar, text: 'Bank transfers are processed within 24 hours' }
-            ].map((item, idx) => (
-              <div key={idx} className="flex items-center gap-4 p-4 bg-gray-50 rounded-2xl border border-gray-100">
-                <div className="bg-white p-2 rounded-lg text-indigo-600 shadow-sm">
-                  <item.icon />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Performance Goal Card */}
+          <div className="bg-gray-900 rounded-2xl p-6 text-white flex flex-col justify-between h-full">
+            <div>
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div className="flex items-center gap-3">
+                  <div className="bg-white/15 p-2 rounded-xl">
+                    <FiTrendingUp className="text-xl" />
+                  </div>
+                  <h3 className="font-bold text-base">Delivery Milestone</h3>
                 </div>
-                <p className="text-sm text-gray-600 font-medium">{item.text}</p>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white/15 tabular-nums">
+                  {totalDeliveries} / {weeklyTarget}
+                </span>
               </div>
-            ))}
+              <p className="text-gray-300 text-sm leading-relaxed mb-5">
+                Your earnings are calculated per completed delivery. Cash collected on COD orders must be settled with the store/admin.
+              </p>
+            </div>
+            <div>
+              <div className="h-2.5 w-full bg-white/15 rounded-full overflow-hidden">
+                <motion.div 
+                  initial={{ width: 0 }}
+                  animate={{ width: `${goalPercent}%` }}
+                  className="h-full bg-emerald-400 rounded-full"
+                />
+              </div>
+              <div className="flex justify-between mt-3 text-xs text-gray-300 font-medium tabular-nums">
+                <span>Target: {weeklyTarget} Deliveries</span>
+                <span>{goalPercent}% Achieved</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Payment Guidelines */}
+          <div className="bg-white rounded-2xl p-5 border border-gray-200/90 space-y-3 h-full">
+            <h3 className="text-base font-bold text-gray-900">Payment & Settlement Guidelines</h3>
+            <div className="space-y-2.5">
+              {[
+                { icon: FiPieChart, text: 'Delivery fee is credited for every OTP-verified delivery.' },
+                { icon: FiDollarSign, text: 'Collect exact COD cash before completing the delivery OTP.' },
+                { icon: FiCalendar, text: 'Pending COD cash settlements are reconciled weekly.' }
+              ].map((item, idx) => (
+                <div key={idx} className="flex items-center gap-3 p-3 bg-[#F7F6F3] rounded-xl border border-gray-200/70">
+                  <div className="bg-white p-2 rounded-lg text-primary-600 border border-gray-200/80 flex-shrink-0">
+                    <item.icon className="text-sm" />
+                  </div>
+                  <p className="text-xs sm:text-sm text-gray-700 font-medium">{item.text}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
     </PageTransition>
   );
 };
-
-// Internal Import helper
-const FiCheckCircle = (props) => (
-  <svg stroke="currentColor" fill="none" strokeWidth="2" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round" height="1em" width="1em" xmlns="http://www.w3.org/2000/svg" {...props}>
-    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-    <polyline points="22 4 12 14.01 9 11.01"></polyline>
-  </svg>
-);
 
 export default Earnings;

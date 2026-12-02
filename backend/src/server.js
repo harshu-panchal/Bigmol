@@ -1,9 +1,12 @@
 ﻿import "dotenv/config";
 import dns from "node:dns";
+import mongoose from "mongoose";
 
 import app from "./app.js";
 import connectDB from "./config/db.js";
 import { validateEnv } from "./config/env.js";
+import { startOrderJobs, stopOrderJobs } from "./services/orderLifecycle.service.js";
+import { startShipmentJobs, stopShipmentJobs } from "./services/shipment.service.js";
 
 const PORT = process.env.PORT || 5000;
 
@@ -27,14 +30,61 @@ if (forcePublicDns) {
   }
 }
 
+let server = null;
+let shuttingDown = false;
+
+const shutdown = async (signal) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[server] Received ${signal}, shutting down gracefully...`);
+  stopOrderJobs();
+  stopShipmentJobs();
+
+  const forceTimer = setTimeout(() => {
+    console.error("[server] Force exiting after shutdown timeout.");
+    process.exit(1);
+  }, 10000);
+  forceTimer.unref();
+
+  try {
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.connection.close(false);
+    }
+    clearTimeout(forceTimer);
+    console.log("[server] Shutdown complete.");
+    process.exit(0);
+  } catch (err) {
+    console.error("[server] Error during shutdown:", err?.message || err);
+    process.exit(1);
+  }
+};
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("unhandledRejection", (reason) => {
+  console.error("[process] Unhandled Rejection:", reason);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[process] Uncaught Exception:", err);
+  shutdown("uncaughtException");
+});
+
 const startServer = async () => {
   try {
     validateEnv();
     await connectDB();
-    app.listen(PORT, () => {
+    startOrderJobs();
+    startShipmentJobs();
+    server = app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
       console.log(`🚀 Environment: ${process.env.NODE_ENV || "development"}`);
     });
+    server.requestTimeout = 60000;
+    server.headersTimeout = 65000;
+    server.keepAliveTimeout = 62000;
   } catch (error) {
     console.error("📦 Server startup failed:", error?.message || error);
     process.exit(1);

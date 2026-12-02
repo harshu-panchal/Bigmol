@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Review from '../../../models/Review.model.js';
 import { ApiError } from '../../../utils/ApiError.js';
 import { ApiResponse } from '../../../utils/ApiResponse.js';
@@ -16,11 +17,12 @@ export const getAllReviews = asyncHandler(async (req, res) => {
 
     const filter = {};
 
-    if (status === 'approved') filter.isApproved = true;
-    if (status === 'pending') filter.isApproved = false;
+    if (status === 'approved') Object.assign(filter, { isApproved: true, isHidden: { $ne: true } });
+    if (status === 'pending') Object.assign(filter, { isApproved: false, isHidden: { $ne: true } });
+    if (status === 'hidden') filter.isHidden = true;
 
     if (search) {
-        const regex = new RegExp(search, 'i');
+        const regex = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
         const isObjectId = /^[0-9a-fA-F]{24}$/.test(String(search || ''));
 
         const [matchedUsers, matchedProducts] = await Promise.all([
@@ -67,7 +69,7 @@ export const getAllReviews = asyncHandler(async (req, res) => {
         productName: review.productId ? review.productId.name : 'Unknown Product',
         productId: review.productId?._id ? String(review.productId._id) : '',
         review: review.comment || '',
-        status: review.isApproved ? 'approved' : 'pending'
+        status: review.isHidden ? 'hidden' : review.isApproved ? 'approved' : 'pending'
     }));
 
     res.status(200).json(
@@ -90,17 +92,18 @@ export const getAllReviews = asyncHandler(async (req, res) => {
  */
 export const updateReviewStatus = asyncHandler(async (req, res) => {
     const { status } = req.body;
+    if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'Review not found');
     const review = await Review.findById(req.params.id);
 
     if (!review) {
         throw new ApiError(404, 'Review not found');
     }
 
-    if (status === 'approved') {
-        review.isApproved = true;
-    } else if (status === 'rejected' || status === 'pending') {
-        review.isApproved = false;
+    if (!['approved', 'rejected', 'pending', 'hidden'].includes(status)) {
+        throw new ApiError(400, 'Status must be approved, rejected, pending or hidden');
     }
+    review.isApproved = status === 'approved';
+    review.isHidden = status === 'hidden';
 
     await review.save();
     await syncProductAndVendorReviewStats(review.productId);

@@ -11,7 +11,7 @@ export const calculateCommission = async (vendorId, subtotal) => {
     const vendor = await Vendor.findById(vendorId).select('commissionRate');
     if (!vendor) throw new Error(`Vendor not found: ${vendorId}`);
 
-    const commissionRate = vendor.commissionRate || 10;
+    const commissionRate = vendor.commissionRate ?? 10;
     const commission = parseFloat(((subtotal * commissionRate) / 100).toFixed(2));
     const vendorEarnings = parseFloat((subtotal - commission).toFixed(2));
 

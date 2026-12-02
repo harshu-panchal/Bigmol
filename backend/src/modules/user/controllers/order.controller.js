@@ -7,50 +7,34 @@ import Coupon from '../../../models/Coupon.model.js';
 import Commission from '../../../models/Commission.model.js';
 import ReturnRequest from '../../../models/ReturnRequest.model.js';
 import Admin from '../../../models/Admin.model.js';
+import DeliveryBoy from '../../../models/DeliveryBoy.model.js';
 import { generateOrderId } from '../../../utils/generateOrderId.js';
 import { generateTrackingNumber } from '../../../utils/generateTrackingNumber.js';
 import mongoose from 'mongoose';
 import { createNotification } from '../../../services/notification.service.js';
-import { calculateVendorShippingForGroups } from '../../../services/vendorShipping.service.js';
+import { quoteShipping, VENDOR_SHIPPING_FIELDS } from '../../../services/vendorShipping.service.js';
+import { computeLineTax, productTaxRate, getSettings } from '../../../services/settings.service.js';
+import { isInHiddenCatalog } from '../../../services/catalogVisibility.service.js';
+import { campaignsForProducts, discountedPrice } from '../../../services/campaignPricing.service.js';
 import razorpayInstance from '../../../config/razorpay.js';
+import {
+    normalizeVariantPart, normalizeAxisName, createDynamicVariantKey, toVariantPriceEntries, toVariantStockEntries,
+    getVariantStock, getActualStockKey,
+} from '../../../utils/variantStock.js';
+import {
+    ONLINE_METHODS, PAYMENT_WINDOW_MS, cancelOrder as cancelOrderLifecycle, announceNewOrder, alertLowStock,
+} from '../../../services/orderLifecycle.service.js';
+import { clearResponseCache } from '../../../middlewares/responseCache.js';
 
-const normalizeVariantPart = (value) => String(value || '').trim().toLowerCase();
-const normalizeAxisName = (value) =>
-    String(value || '')
-        .trim()
-        .toLowerCase()
-        .replace(/\s+/g, '_');
-const createDynamicVariantKey = (selection = {}) =>
-    Object.entries(selection || {})
-        .map(([axis, value]) => [normalizeAxisName(axis), normalizeVariantPart(value)])
-        .filter(([axis, value]) => axis && value)
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([axis, value]) => `${axis}=${value}`)
-        .join('|');
 
-const toVariantPriceEntries = (variantPrices) => {
-    if (!variantPrices) return [];
-    if (variantPrices instanceof Map) return Array.from(variantPrices.entries());
-    if (typeof variantPrices === 'object') return Object.entries(variantPrices);
-    return [];
-};
-
-const toVariantStockEntries = (stockMap) => {
-    if (!stockMap) return [];
-    if (stockMap instanceof Map) return Array.from(stockMap.entries());
-    if (typeof stockMap === 'object') return Object.entries(stockMap);
-    return [];
-};
-
-const resolveVariantSelection = (product, selectedVariant, isWholesaler = false) => {
-    const basePrice = Number(isWholesaler && product?.wholesalePrice ? product.wholesalePrice : product?.price);
+const resolveVariantSelection = (product, selectedVariant) => {
+    const basePrice = Number(product?.price);
     if (!Number.isFinite(basePrice)) {
         throw new ApiError(400, `Invalid price configured for product ${product?.name || product?._id || ''}.`);
     }
 
     const priceEntries = toVariantPriceEntries(product?.variants?.prices);
-    const wholesalePriceEntries = toVariantPriceEntries(product?.variants?.wholesalePrices);
-    const targetEntries = isWholesaler && wholesalePriceEntries.length ? wholesalePriceEntries : priceEntries;
+    const targetEntries = priceEntries;
 
     const attributeAxes = Array.isArray(product?.variants?.attributes)
         ? product.variants.attributes
@@ -77,11 +61,14 @@ const resolveVariantSelection = (product, selectedVariant, isWholesaler = false)
     }
 
     if (hasDynamicAxes) {
+        const allowedAxes = new Set(attributeAxes.map((attr) => attr.axisKey));
         const normalizedSelection = {};
         Object.entries(selectedVariant || {}).forEach(([axis, value]) => {
             const axisKey = normalizeAxisName(axis);
             const selectedValue = String(value || '').trim();
-            if (axisKey && selectedValue) normalizedSelection[axisKey] = selectedValue;
+            if (axisKey && allowedAxes.has(axisKey) && selectedValue) {
+                normalizedSelection[axisKey] = selectedValue;
+            }
         });
 
         const missingAxis = attributeAxes.find((attr) => !String(normalizedSelection[attr.axisKey] || '').trim());
@@ -122,8 +109,8 @@ const resolveVariantSelection = (product, selectedVariant, isWholesaler = false)
 
     const size = normalizeVariantPart(selectedVariant?.size);
     const color = normalizeVariantPart(selectedVariant?.color);
-    if (hasVariantAxes && !size && !color) {
-        throw new ApiError(400, `Please select a variant for ${product?.name || 'product'}.`);
+    if (hasVariantAxes && (!size && !color || (sizes.length > 0 && !size) || (colors.length > 0 && !color))) {
+        throw new ApiError(400, `Please select a complete variant for ${product?.name || 'product'}.`);
     }
     if (!targetEntries.length || (!size && !color)) {
         return { price: basePrice, variantKey: null, hasVariantAxes };
@@ -164,100 +151,9 @@ const resolveVariantSelection = (product, selectedVariant, isWholesaler = false)
     return { price: basePrice, variantKey: null, hasVariantAxes };
 };
 
-const resolveOrderItemVariantKey = (product, orderItem) => {
-    const explicitKey = String(orderItem?.variantKey || '').trim();
-    if (explicitKey) return explicitKey;
-
-    const stockEntries = toVariantStockEntries(product?.variants?.stockMap).map(([k]) => String(k).trim());
-    const priceEntries = toVariantPriceEntries(product?.variants?.prices).map(([k]) => String(k).trim());
-    const existingKeys = [...new Set([...stockEntries, ...priceEntries])];
-    if (!existingKeys.length) return null;
-
-    const dynamicSelection = Object.entries(orderItem?.variant || {}).reduce((acc, [axis, value]) => {
-        const axisKey = normalizeAxisName(axis);
-        const selectedValue = String(value || '').trim();
-        if (axisKey && selectedValue) acc[axisKey] = selectedValue;
-        return acc;
-    }, {});
-    const dynamicKey = createDynamicVariantKey(dynamicSelection);
-    if (dynamicKey) {
-        const exactDynamic = existingKeys.find((key) => key === dynamicKey);
-        if (exactDynamic) return exactDynamic;
-        const normalizedDynamic = existingKeys.find(
-            (key) => normalizeVariantPart(key) === normalizeVariantPart(dynamicKey)
-        );
-        if (normalizedDynamic) return normalizedDynamic;
-    }
-
-    const size = normalizeVariantPart(orderItem?.variant?.size);
-    const color = normalizeVariantPart(orderItem?.variant?.color);
-    if (!size && !color) return null;
-
-    const candidates = [
-        `${size}|${color}`,
-        `${size}-${color}`,
-        `${size}_${color}`,
-        `${size}:${color}`,
-        size && !color ? size : null,
-        color && !size ? color : null,
-    ].filter(Boolean);
-
-    for (const candidate of candidates) {
-        const exact = existingKeys.find((key) => key === candidate);
-        if (exact) return exact;
-        const normalized = existingKeys.find((key) => normalizeVariantPart(key) === normalizeVariantPart(candidate));
-        if (normalized) return normalized;
-    }
-    return null;
-};
-
-/**
- * Safely resolves stock for a variant key, handling Map/Object and case-insensitivity.
- * Returns null if no variant stock is defined.
- */
-const getVariantStock = (product, variantKey) => {
-    if (!product || !variantKey || !product?.variants?.stockMap) return null;
-    const stockMap = product.variants.stockMap;
-    const vKey = String(variantKey).trim();
-    
-    // 1. Try exact match (Map or Object)
-    let stock = typeof stockMap.get === 'function' ? stockMap.get(vKey) : stockMap[vKey];
-    if (stock !== undefined && stock !== null) return Number(stock);
-
-    // 2. Try case-insensitive match
-    const entries = toVariantStockEntries(stockMap);
-    const normKey = normalizeVariantPart(vKey);
-    const found = entries.find(([k]) => normalizeVariantPart(k) === normKey);
-    
-    if (found) return Number(found[1]);
-    
-    return null;
-};
-
-/**
- * Finds the actual key used in the stockMap that matches the given variantKey.
- * Useful for $inc updates to avoid creating new keys with different casing.
- */
-const getActualStockKey = (product, variantKey) => {
-    if (!product || !variantKey || !product?.variants?.stockMap) return variantKey;
-    const stockMap = product.variants.stockMap;
-    const vKey = String(variantKey).trim();
-
-    // Exact check
-    const hasKey = typeof stockMap.has === 'function' ? stockMap.has(vKey) : (stockMap[vKey] !== undefined);
-    if (hasKey) return vKey;
-
-    // Normalized check
-    const entries = toVariantStockEntries(stockMap);
-    const normKey = normalizeVariantPart(vKey);
-    const found = entries.find(([k]) => normalizeVariantPart(k) === normKey);
-    
-    return found ? String(found[0]).trim() : vKey;
-};
 
 // POST /api/user/orders
 export const placeOrder = asyncHandler(async (req, res) => {
-    console.log("BACKEND_ORDER_BODY:", JSON.stringify(req.body, null, 2));
     const { items, shippingAddress, paymentMethod, couponCode, shippingOption, downPaymentAmount, emiDetails } = req.body;
     
     // Normalize and restrict methods
@@ -268,8 +164,17 @@ export const placeOrder = asyncHandler(async (req, res) => {
         throw new ApiError(400, `Invalid payment method. Allowed: ${allowedMethods.join(', ')}`);
     }
 
+    // Admin → Settings: payment methods, minimum order, coupons, GST.
+    const storeSettings = await getSettings();
+    const methodSwitch = { online: 'onlineEnabled', cod: 'codEnabled', emi: 'emiEnabled' }[normalizedPaymentMethod];
+    if (storeSettings.payment[methodSwitch] === false) {
+        throw new ApiError(400, 'This payment method is not available right now. Please choose another.');
+    }
+    if (couponCode && !storeSettings.features.couponCodesEnabled) {
+        throw new ApiError(400, 'Coupon codes are not available right now.');
+    }
+
     const userId = req.user?.id || null;
-    const isWholesaler = req.user?.userType === 'wholesaler';
     const rawIdempotencyKey = String(req.get('x-idempotency-key') || '').trim();
     const idempotencyKey = rawIdempotencyKey || null;
     const normalizedGuestEmail = String(shippingAddress?.email || '').trim().toLowerCase();
@@ -307,48 +212,62 @@ export const placeOrder = asyncHandler(async (req, res) => {
     const enrichedItems = [];
     const vendorMap = {};
 
+    // Live campaign discounts for everything in the cart, looked up once.
+    const productIds = [...new Set(items.map((i) => String(i.productId)))];
+    const productDocs = await Product.find({ _id: { $in: productIds } }).populate(
+        'vendorId',
+        `commissionRate storeName status ${VENDOR_SHIPPING_FIELDS}`
+    );
+    const productById = new Map(productDocs.map((p) => [String(p._id), p]));
+    const basePriceMap = new Map(productDocs.map((p) => [String(p._id), Number(p.price || 0)]));
+    const liveDiscounts = await campaignsForProducts(productIds, basePriceMap);
+
+    // Enforce cumulative per-product quantity bounds across split cart lines.
+    const totalQtyByProduct = new Map();
     for (const item of items) {
-        console.log(`[DEBUG] Validating stock for product: ${item.productId}, Quantity: ${item.quantity}`);
-        const product = await Product.findById(item.productId).populate(
-            'vendorId',
-            'commissionRate storeName shippingEnabled defaultShippingRate freeShippingThreshold'
-        );
+        const pid = String(item.productId);
+        totalQtyByProduct.set(pid, (totalQtyByProduct.get(pid) || 0) + Number(item.quantity || 0));
+    }
+
+    for (const item of items) {
+        const product = productById.get(String(item.productId));
         if (!product) throw new ApiError(404, `Product not found: ${item.productId}`);
+        if (!product.isActive || product.isVisible === false || product.vendorId?.status !== 'approved' || (await isInHiddenCatalog(product))) {
+            throw new ApiError(400, `${product.name} is no longer available. Please remove it from your cart.`);
+        }
         const quantity = Number(item.quantity || 0);
+        const totalForProduct = totalQtyByProduct.get(String(product._id)) || quantity;
+        if (product.minimumOrderQuantity && Number(product.minimumOrderQuantity) > 0 && totalForProduct < Number(product.minimumOrderQuantity)) {
+            throw new ApiError(400, `Minimum order quantity for ${product.name} is ${product.minimumOrderQuantity}.`);
+        }
+        if (product.totalAllowedQuantity && Number(product.totalAllowedQuantity) > 0 && totalForProduct > Number(product.totalAllowedQuantity)) {
+            throw new ApiError(400, `Maximum allowed quantity per order for ${product.name} is ${product.totalAllowedQuantity}.`);
+        }
 
         if (product.stock === 'out_of_stock') throw new ApiError(400, `${product.name} is out of stock.`);
 
-        
-        if (isWholesaler) {
-            if (!product.wholesalePrice) {
-                throw new ApiError(400, `${product.name} does not have a wholesale price.`);
-            }
-            if (item.quantity < (product.minWholesaleQty || 1)) {
-                throw new ApiError(400, `Minimum quantity for wholesale price on ${product.name} is ${product.minWholesaleQty || 1}.`);
-            }
-        }
-
         // Always trust server-side product pricing; never trust client-sent item.price.
-        const { price: itemPrice, variantKey, hasVariantAxes } = resolveVariantSelection(product, item.variant, isWholesaler);
-        
+        const { price: listPrice, variantKey, hasVariantAxes } = resolveVariantSelection(product, item.variant);
+        // A live campaign lowers the price actually charged (and the commission base).
+        const campaign = liveDiscounts.get(String(product._id));
+        const itemPrice = campaign ? discountedPrice(listPrice, campaign) : listPrice;
+
         // Robust variant stock check
         const variantStockValue = getVariantStock(product, variantKey);
-        
+
         // If variant stock is explicitly defined (even 0), we respect it.
         // Otherwise, we fallback to main stockQuantity.
         if (hasVariantAxes && variantKey && variantStockValue !== null && !isNaN(variantStockValue)) {
             if (variantStockValue < quantity) {
-                console.log(`[DEBUG] Variant stock insufficient: ${variantStockValue} < ${quantity}`);
                 throw new ApiError(400, `Only ${variantStockValue} units available for selected variant of ${product.name}.`);
             }
         } else {
             // Fallback to main stock check
             if ((product.stockQuantity || 0) < quantity) {
-                console.log(`[DEBUG] Main stock insufficient: ${product.stockQuantity} < ${quantity}`);
                 throw new ApiError(400, `Only ${product.stockQuantity || 0} units of ${product.name} available.`);
             }
         }
-        
+
         const itemSubtotal = itemPrice * item.quantity;
         subtotal += itemSubtotal;
 
@@ -365,6 +284,8 @@ export const placeOrder = asyncHandler(async (req, res) => {
             quantity: item.quantity,
             variant: item.variant,
             variantKey: variantKey || undefined,
+            taxRate: productTaxRate(product, storeSettings.tax),
+            ...(campaign ? { campaignId: campaign._id, listPrice } : {}),
         };
         enrichedItems.push(enriched);
 
@@ -374,16 +295,21 @@ export const placeOrder = asyncHandler(async (req, res) => {
             vendorMap[vid] = {
                 vendorId: product.vendorId._id,
                 vendorName: product.vendorId.storeName,
-                commissionRate: product.vendorId.commissionRate || 10,
-                shippingEnabled: product.vendorId.shippingEnabled !== false,
-                defaultShippingRate: product.vendorId.defaultShippingRate,
-                freeShippingThreshold: product.vendorId.freeShippingThreshold,
+                commissionRate: Number(product.vendorId.commissionRate ?? storeSettings.general?.defaultCommissionRate ?? 10),
+                vendor: product.vendorId,
+                shippingItems: [],
                 items: [],
                 subtotal: 0,
             };
         }
+        vendorMap[vid].shippingItems.push({ product, quantity });
         vendorMap[vid].items.push(enriched);
         vendorMap[vid].subtotal += itemSubtotal;
+    }
+
+    const minimumOrderValue = Number(storeSettings.orders.minimumOrderValue || 0);
+    if (minimumOrderValue > 0 && subtotal < minimumOrderValue) {
+        throw new ApiError(400, `Minimum order value is Rs.${minimumOrderValue}. Add Rs.${Math.ceil(minimumOrderValue - subtotal)} more to place this order.`);
     }
 
     // 2. Validate coupon
@@ -395,6 +321,12 @@ export const placeOrder = asyncHandler(async (req, res) => {
         if (coupon.startsAt && coupon.startsAt > Date.now()) throw new ApiError(400, 'Coupon is not active yet.');
         if (coupon.expiresAt && coupon.expiresAt < Date.now()) throw new ApiError(400, 'Coupon has expired.');
         if (coupon.usageLimit && coupon.usedCount >= coupon.usageLimit) throw new ApiError(400, 'Coupon usage limit reached.');
+        if (coupon.perUserLimit && userId) {
+            const userUsage = (coupon.usedBy || []).find((u) => String(u.userId) === String(userId));
+            if (userUsage && userUsage.count >= coupon.perUserLimit) {
+                throw new ApiError(400, 'You have reached the usage limit for this coupon.');
+            }
+        }
         if (subtotal < coupon.minOrderValue) throw new ApiError(400, `Minimum order value for this coupon is Rs.${coupon.minOrderValue}.`);
 
         if (coupon.type === 'percentage') {
@@ -403,27 +335,38 @@ export const placeOrder = asyncHandler(async (req, res) => {
         } else if (coupon.type === 'fixed') {
             couponDiscount = coupon.value;
         }
+        couponDiscount = parseFloat(Math.max(0, Math.min(couponDiscount, subtotal)).toFixed(2));
         appliedCoupon = coupon;
     }
 
     // 3. Calculate shipping
-    const vendorShippingInput = Object.values(vendorMap).map((vendorGroup) => ({
-        vendorId: vendorGroup.vendorId,
-        subtotal: vendorGroup.subtotal,
-        shippingEnabled: vendorGroup.shippingEnabled,
-        defaultShippingRate: vendorGroup.defaultShippingRate,
-        freeShippingThreshold: vendorGroup.freeShippingThreshold,
-    }));
-    const { totalShipping: shipping, shippingByVendor } = await calculateVendorShippingForGroups({
-        vendorGroups: vendorShippingInput,
-        shippingAddress,
-        shippingOption,
+    const shippingQuote = await quoteShipping({
+        groups: Object.values(vendorMap).map((v) => ({
+            vendorId: v.vendorId,
+            vendor: v.vendor,
+            subtotal: v.subtotal,
+            items: v.shippingItems,
+        })),
+        address: shippingAddress,
+        method: String(shippingOption || 'standard'),
+        paymentMethod: normalizedPaymentMethod,
         couponType: appliedCoupon?.type || null,
     });
+    if (!shippingQuote.deliverable) {
+        throw new ApiError(400, shippingQuote.undeliverable[0] || 'Some items cannot be delivered to this address.');
+    }
+    if (normalizedPaymentMethod === 'cod' && !shippingQuote.codAllowed) {
+        throw new ApiError(400, shippingQuote.codReasons[0] || 'Cash on delivery is not available for this order.');
+    }
+    const { totalShipping: shipping, byVendor: shippingDetails } = shippingQuote;
+    const codCharge = shippingQuote.codCharge;
 
-    // 4. Calculate tax (18%)
-    const tax = parseFloat(((subtotal - couponDiscount) * 0.18).toFixed(2));
-    const total = parseFloat((subtotal - couponDiscount + shipping + tax).toFixed(2));
+    // 4. GST line by line at each product's own rate (Admin → Settings → Tax decides
+    // inclusive vs added on top). Inclusive prices already contain it, so it is not added again.
+    const lineTax = computeLineTax(enrichedItems, { couponDiscount, taxSettings: storeSettings.tax });
+    const tax = lineTax.total;
+    const taxAdded = storeSettings.tax.taxCalculationMethod === 'inclusive' ? 0 : tax;
+    const total = parseFloat((subtotal - couponDiscount + shipping + codCharge + taxAdded).toFixed(2));
 
     // 5. Build vendor item groups
     const vendorItems = Object.values(vendorMap).map((v) => ({
@@ -431,8 +374,13 @@ export const placeOrder = asyncHandler(async (req, res) => {
         vendorName: v.vendorName,
         items: v.items,
         subtotal: v.subtotal,
-        shipping: Number(shippingByVendor[String(v.vendorId)] || 0),
-        tax: parseFloat((v.subtotal * 0.18).toFixed(2)),
+        shipping: Number(shippingDetails[String(v.vendorId)]?.amount || 0),
+        shippingMethod: shippingDetails[String(v.vendorId)]?.method || 'standard',
+        shippingZone: shippingDetails[String(v.vendorId)]?.zone || undefined,
+        codCharge: normalizedPaymentMethod === 'cod' ? Number(shippingDetails[String(v.vendorId)]?.codCharge || 0) : 0,
+        estimatedDeliveryFrom: shippingDetails[String(v.vendorId)]?.eta?.from || undefined,
+        estimatedDeliveryTo: shippingDetails[String(v.vendorId)]?.eta?.to || undefined,
+        tax: lineTax.byVendor[String(v.vendorId)] || 0,
         discount: 0,
         status: 'pending',
     }));
@@ -460,12 +408,13 @@ export const placeOrder = asyncHandler(async (req, res) => {
     // 6-9. Transactional order creation to avoid partial writes.
     let order = null;
     let idempotentReplay = false;
-    
-    // Check if session/transaction is supported (Standalone Mongo fix)
+    const stockAlerts = []; // products this order pushed into low stock / sold out
+
     const session = await mongoose.startSession();
     try {
-        console.log("Starting order transaction...");
         await session.withTransaction(async () => {
+            stockAlerts.length = 0;
+
             if (idempotencyKey) {
                 const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey })
                     .select('orderId total trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails')
@@ -496,73 +445,72 @@ export const placeOrder = asyncHandler(async (req, res) => {
                 couponCode: couponCode?.toUpperCase(),
                 couponDiscount,
                 trackingNumber: generateTrackingNumber(),
-                estimatedDelivery: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000), // +5 days
+                shippingMethod: shippingQuote.method,
+                codCharge,
+                estimatedDeliveryFrom: shippingQuote.eta?.from || undefined,
+                estimatedDelivery: shippingQuote.eta?.to || new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
                 idempotencyKey: idempotencyKey || undefined,
                 idempotencyScope: idempotencyKey ? idempotencyScope : undefined,
+                paymentExpiresAt: ONLINE_METHODS.includes(normalizedPaymentMethod)
+                    ? new Date(Date.now() + PAYMENT_WINDOW_MS)
+                    : undefined,
+                statusHistory: [{
+                    scope: 'order',
+                    to: 'pending',
+                    actorRole: userId ? 'user' : 'guest',
+                    actorId: userId || undefined,
+                    note: ONLINE_METHODS.includes(normalizedPaymentMethod) ? 'Order placed, waiting for payment' : 'Order placed (cash on delivery)',
+                    at: new Date(),
+                }],
             }], { session });
             order = createdOrder;
 
             // 7. Deduct stock atomically to prevent oversell under concurrent checkout.
-            const deductedItems = [];
-            try {
-                for (const item of enrichedItems) {
-                    const product = await Product.findById(item.productId).session(session);
-                    if (!product) throw new ApiError(404, `Product context missing for ${item.name}.`);
-                    
-                    const actualStockKey = getActualStockKey(product, item.variantKey);
-                    const variantPath = actualStockKey ? `variants.stockMap.${actualStockKey}` : null;
-                    
-                    const baseFilter = {
-                        _id: item.productId,
-                        stock: { $ne: 'out_of_stock' },
-                        stockQuantity: { $gte: Number(item.quantity || 0) },
-                    };
-                    
-                    if (variantPath) {
-                        // Only add variant filter if variant stock was used and found
-                        const vStock = getVariantStock(product, item.variantKey);
-                        if (vStock !== null && !isNaN(vStock)) {
-                            baseFilter[variantPath] = { $gte: Number(item.quantity || 0) };
-                        }
-                    }
+            for (const item of enrichedItems) {
+                const product = await Product.findById(item.productId).session(session);
+                if (!product) throw new ApiError(404, `Product context missing for ${item.name}.`);
 
-                    const updatePayload = { $inc: { stockQuantity: -Number(item.quantity || 0) } };
-                    if (variantPath) {
-                        // If variantPath is set, ensure we update the CORRECT case-sensitive key
-                        updatePayload.$inc[variantPath] = -Number(item.quantity || 0);
-                    }
+                const qty = Number(item.quantity || 0);
+                const actualStockKey = getActualStockKey(product, item.variantKey);
+                const vStock = actualStockKey ? getVariantStock(product, item.variantKey) : null;
+                const hasExplicitVariantStock = Boolean(actualStockKey && vStock !== null && !isNaN(vStock));
+                const variantPath = hasExplicitVariantStock ? `variants.stockMap.${actualStockKey}` : null;
 
-                    const updatedProduct = await Product.findOneAndUpdate(
-                        baseFilter,
-                        updatePayload,
-                        { new: true, session }
-                    );
-
-                    if (!updatedProduct) {
-                        throw new ApiError(409, `Insufficient stock while processing ${item.name}. Please refresh and try again.`);
-                    }
-
-                    // Track for potential rollback in non-transactional fallback
-                    deductedItems.push({ 
-                        productId: item.productId, 
-                        quantity: item.quantity, 
-                        variantKey: item.variantKey 
-                    });
-
-                    const nextStockState =
-                        updatedProduct.stockQuantity <= 0
-                            ? 'out_of_stock'
-                            : (updatedProduct.stockQuantity <= updatedProduct.lowStockThreshold ? 'low_stock' : 'in_stock');
-
-                    await Product.updateOne(
-                        { _id: updatedProduct._id },
-                        { $set: { stock: nextStockState } },
-                        { session }
-                    );
+                const baseFilter = {
+                    _id: item.productId,
+                    stock: { $ne: 'out_of_stock' },
+                    stockQuantity: { $gte: qty },
+                };
+                if (variantPath) {
+                    baseFilter[variantPath] = { $gte: qty };
                 }
-            } catch (stockError) {
-                // Manual rollback if session doesn't handle it
-                throw stockError;
+
+                const updatePayload = { $inc: { stockQuantity: -qty } };
+                if (variantPath) {
+                    updatePayload.$inc[variantPath] = -qty;
+                }
+
+                const updatedProduct = await Product.findOneAndUpdate(
+                    baseFilter,
+                    updatePayload,
+                    { new: true, session }
+                );
+
+                if (!updatedProduct) {
+                    throw new ApiError(409, `Insufficient stock while processing ${item.name}. Please refresh and try again.`);
+                }
+
+                const nextStockState =
+                    updatedProduct.stockQuantity <= 0
+                        ? 'out_of_stock'
+                        : (updatedProduct.stockQuantity <= updatedProduct.lowStockThreshold ? 'low_stock' : 'in_stock');
+
+                await Product.updateOne(
+                    { _id: updatedProduct._id },
+                    { $set: { stock: nextStockState } },
+                    { session }
+                );
+                if (nextStockState !== 'in_stock' && nextStockState !== product.stock) stockAlerts.push(updatedProduct);
             }
 
             // 8. Record commissions
@@ -576,131 +524,73 @@ export const placeOrder = asyncHandler(async (req, res) => {
                 vendorEarnings: parseFloat((v.subtotal - (v.subtotal * v.commissionRate) / 100).toFixed(2)),
             }));
             await Commission.insertMany(commissionDocs, { session });
-            
-            // 8.5 Create Razorpay Order if not COD
-            if (['card', 'emi', 'upi', 'wallet', 'bank', 'online'].includes(normalizedPaymentMethod)) {
-                // If there's a down payment, the online payment amount is the down payment
-                const paymentAmount = (order.downPaymentAmount > 0) ? order.downPaymentAmount : total;
-                
-                const razorpayOrder = await razorpayInstance.orders.create({
-                    amount: Math.round(paymentAmount * 100), // Razorpay expects amount in paise
-                    currency: 'INR',
-                    receipt: order.orderId,
-                    notes: {
-                        userId: String(userId),
-                        orderId: String(order._id),
-                        paymentType: normalizedPaymentMethod,
-                        isEMI: String(normalizedPaymentMethod === 'emi')
-                    }
-                });
-                
-                order.razorpayOrderId = razorpayOrder.id;
-                await order.save({ session });
-            }
 
-
-            // 9. Increment coupon usage
+            // 9. Increment coupon usage inside transaction before creating external gateway order
             if (appliedCoupon) {
-                if (appliedCoupon.usageLimit) {
-                    const usageResult = await Coupon.updateOne(
-                        {
-                            _id: appliedCoupon._id,
-                            usedCount: { $lt: appliedCoupon.usageLimit },
-                        },
-                        { $inc: { usedCount: 1 } },
+                const usageFilter = {
+                    _id: appliedCoupon._id,
+                    ...(appliedCoupon.usageLimit ? { usedCount: { $lt: appliedCoupon.usageLimit } } : {}),
+                };
+                const usageResult = await Coupon.updateOne(
+                    usageFilter,
+                    { $inc: { usedCount: 1 } },
+                    { session }
+                );
+                if (appliedCoupon.usageLimit && !usageResult?.modifiedCount) {
+                    throw new ApiError(409, 'Coupon usage limit reached.');
+                }
+                if (userId) {
+                    const updatedPerUser = await Coupon.updateOne(
+                        { _id: appliedCoupon._id, 'usedBy.userId': userId },
+                        { $inc: { 'usedBy.$.count': 1 } },
                         { session }
                     );
-                    if (!usageResult?.modifiedCount) {
-                        throw new ApiError(409, 'Coupon usage limit reached.');
+                    if (!updatedPerUser?.modifiedCount) {
+                        await Coupon.updateOne(
+                            { _id: appliedCoupon._id },
+                            { $push: { usedBy: { userId, count: 1 } } },
+                            { session }
+                        );
                     }
-                } else {
-                    await Coupon.updateOne(
-                        { _id: appliedCoupon._id },
-                        { $inc: { usedCount: 1 } },
-                        { session }
-                    );
                 }
             }
         });
-    } catch (err) {
-        console.error("CRITICAL_ORDER_ERROR:", err);
-        
-        // Manual rollback helper for non-transactional or failed transactional states
-        const rollbackStock = async (itemsList) => {
-            if (!itemsList || itemsList.length === 0) return;
-            try {
-                console.log("Rolling back stock for:", itemsList.length, "items");
-                for (const dItem of itemsList) {
-                    const vPath = dItem.variantKey ? `variants.stockMap.${dItem.variantKey}` : null;
-                    const rollbackPayload = { $inc: { stockQuantity: Number(dItem.quantity) } };
-                    if (vPath) rollbackPayload.$inc[vPath] = Number(dItem.quantity);
-                    
-                    await Product.updateOne({ _id: dItem.productId }, rollbackPayload);
-                    // Also reset status to in_stock if it was out_of_stock
-                    await Product.updateOne(
-                        { _id: dItem.productId, stock: 'out_of_stock' }, 
-                        { $set: { stock: 'in_stock' } }
-                    );
-                }
-            } catch (revertErr) {
-                console.error("CRITICAL_INVENTORY_RESTORE_FAILURE:", revertErr);
-            }
-        };
-
-        // Fallback for standalone MongoDB where transactions fail
-        if (err.message?.includes('transaction') || err.codeName === 'CommandNotSupported') {
-            console.warn("Transactions not supported. Using manual rollback strategy...");
-            const deductedItemsForManual = [];
-            try {
-                // Non-transactional creation
-                const [createdOrder] = await Order.create([{
-                    orderId: generateOrderId(),
-                    userId,
-                    items: enrichedItems,
-                    vendorItems,
-                    shippingAddress,
-                    paymentMethod: normalizedPaymentMethod,
-                    paymentStatus: 'pending',
-                    subtotal,
-                    shipping,
-                    tax,
-                    discount: couponDiscount,
-                    total,
-                    downPaymentAmount: calculatedDownPayment,
-                    emiDetails: emiDetails || undefined,
-                    couponCode: couponCode?.toUpperCase(),
-                    couponDiscount,
-                    trackingNumber: generateTrackingNumber(),
-                    estimatedDelivery: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
-                    idempotencyKey: idempotencyKey || undefined,
-                    idempotencyScope: idempotencyKey ? idempotencyScope : undefined,
-                }]); 
-                order = createdOrder;
-
-                // Manual Stock Deduction in Fallback mode
-                for (const item of enrichedItems) {
-                    const product = await Product.findById(item.productId);
-                    const variantPath = item.variantKey ? `variants.stockMap.${item.variantKey}` : null;
-                    const updPayload = { $inc: { stockQuantity: -Number(item.quantity) } };
-                    if (variantPath) updPayload.$inc[variantPath] = -Number(item.quantity);
-                    
-                    const updProduct = await Product.findOneAndUpdate(
-                        { _id: item.productId, stockQuantity: { $gte: Number(item.quantity) } },
-                        updPayload,
-                        { new: true }
-                    );
-                    if (!updProduct) throw new ApiError(409, `Stock unavailable for ${item.name}`);
-                    deductedItemsForManual.push({ productId: item.productId, quantity: item.quantity, variantKey: item.variantKey });
-                }
-            } catch (fallbackErr) {
-                await rollbackStock(deductedItemsForManual);
-                throw fallbackErr;
-            }
-        } else {
-            throw err;
-        }
     } finally {
         await session.endSession();
+    }
+
+    // Create Razorpay order outside DB transaction so retries never leak duplicate gateway orders
+    if (!idempotentReplay && order && ONLINE_METHODS.includes(normalizedPaymentMethod)) {
+        const paymentAmount = order.downPaymentAmount > 0 ? order.downPaymentAmount : total;
+        try {
+            const razorpayOrder = await razorpayInstance.orders.create({
+                amount: Math.round(paymentAmount * 100),
+                currency: 'INR',
+                receipt: order.orderId,
+                notes: {
+                    userId: String(userId),
+                    orderId: String(order._id),
+                    paymentType: normalizedPaymentMethod,
+                    isEMI: String(normalizedPaymentMethod === 'emi'),
+                },
+            });
+            order.razorpayOrderId = razorpayOrder.id;
+            await Order.updateOne({ _id: order._id }, { $set: { razorpayOrderId: razorpayOrder.id } });
+        } catch (gwErr) {
+            await cancelOrderLifecycle(order._id, {
+                role: 'system',
+                reason: 'Payment gateway order initialization failed',
+                notify: false,
+            }).catch(() => {});
+            throw new ApiError(502, 'Unable to initiate payment gateway. Your order was not charged.');
+        }
+    }
+
+    if (!idempotentReplay && order) {
+        clearResponseCache();
+        alertLowStock(stockAlerts);
+        // Online orders are announced once the payment is captured.
+        if (!ONLINE_METHODS.includes(order.paymentMethod)) announceNewOrder(order);
     }
 
     const responseStatus = idempotentReplay ? 200 : 201;
@@ -728,112 +618,94 @@ export const placeOrder = asyncHandler(async (req, res) => {
 // GET /api/user/orders
 export const getUserOrders = asyncHandler(async (req, res) => {
     const { page = 1, limit = 10 } = req.query;
-    const skip = (page - 1) * limit;
-    const orders = await Order.find({ userId: req.user.id }).sort({ createdAt: -1 }).skip(skip).limit(Number(limit));
+    const numericPage = Math.max(1, Number(page) || 1);
+    const numericLimit = Math.min(100, Math.max(1, Number(limit) || 10));
+    const skip = (numericPage - 1) * numericLimit;
+    const orders = await Order.find({ userId: req.user.id }).sort({ createdAt: -1 }).skip(skip).limit(numericLimit);
     const total = await Order.countDocuments({ userId: req.user.id });
-    res.status(200).json(new ApiResponse(200, { orders, total, page: Number(page), pages: Math.ceil(total / limit) }, 'Orders fetched.'));
+    res.status(200).json(new ApiResponse(200, { orders, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Orders fetched.'));
 });
 
 // GET /api/user/orders/:id
 export const getOrderDetail = asyncHandler(async (req, res) => {
     const order = await Order.findOne({ orderId: req.params.id, userId: req.user.id })
+        .select('+deliveryCode')
         .populate({
             path: 'deliveryBoyId',
             select: 'name phone avatar currentLocation status vehicleType vehicleNumber'
         })
         .populate({
-            path: 'userId',
-            select: 'deliveryOtp'
+            path: 'vendorItems.deliveryBoyId',
+            select: 'name phone avatar currentLocation status vehicleType vehicleNumber'
         });
 
     if (!order) throw new ApiError(404, 'Order not found.');
-    res.status(200).json(new ApiResponse(200, order, 'Order detail fetched.'));
+    const data = order.toObject();
+    // The handover code is only useful (and only shown) while the parcel is on its way.
+    if (order.status !== 'shipped') delete data.deliveryCode;
+    res.status(200).json(new ApiResponse(200, data, 'Order detail fetched.'));
 });
 
 // PATCH /api/user/orders/:id/cancel
 export const cancelOrder = asyncHandler(async (req, res) => {
-    const session = await mongoose.startSession();
-    try {
-        await session.withTransaction(async () => {
-            const order = await Order.findOne({ orderId: req.params.id, userId: req.user.id }).session(session);
-            if (!order) throw new ApiError(404, 'Order not found.');
-            if (!['pending', 'processing'].includes(order.status)) throw new ApiError(400, 'Order cannot be cancelled at this stage.');
-
-            order.status = 'cancelled';
-            order.cancelledAt = new Date();
-            order.cancellationReason = req.body.reason || 'Cancelled by customer';
-            if (Array.isArray(order.vendorItems)) {
-                order.vendorItems = order.vendorItems.map((vendorGroup) => ({
-                    ...vendorGroup.toObject(),
-                    status: 'cancelled',
-                }));
-            }
-            await order.save({ session });
-
-            // Restore stock and status
-            for (const item of order.items) {
-                const quantity = Number(item.quantity || 0);
-                if (quantity <= 0) continue;
-
-                const productSnapshot = await Product.findById(item.productId)
-                    .select('variants.stockMap variants.prices')
-                    .session(session)
-                    .lean();
-                const variantKey = resolveOrderItemVariantKey(productSnapshot, item);
-
-                const incUpdate = { stockQuantity: quantity };
-                if (variantKey) {
-                    incUpdate[`variants.stockMap.${variantKey}`] = quantity;
-                }
-
-                const product = await Product.findByIdAndUpdate(item.productId, { $inc: incUpdate }, { new: true, session });
-                if (!product) continue;
-
-                const nextStockState =
-                    product.stockQuantity <= 0
-                        ? 'out_of_stock'
-                        : (product.stockQuantity <= product.lowStockThreshold ? 'low_stock' : 'in_stock');
-
-                await Product.updateOne(
-                    { _id: product._id },
-                    { $set: { stock: nextStockState } },
-                    { session }
-                );
-            }
-
-            // Reverse vendor earnings visibility for this order.
-            await Commission.updateMany(
-                {
-                    orderId: order._id,
-                    status: { $ne: 'cancelled' },
-                },
-                {
-                    $set: {
-                        status: 'cancelled',
-                        paidAt: null,
-                        settlementId: null,
-                    },
-                },
-                { session }
-            );
-        });
-    } finally {
-        await session.endSession();
+    const order = await Order.findOne({ orderId: req.params.id, userId: req.user.id }).select('_id status createdAt items vendorItems');
+    if (!order) throw new ApiError(404, 'Order not found.');
+    if (!['pending', 'processing'].includes(order.status)) {
+        throw new ApiError(400, 'Order cannot be cancelled once it has been handed to the delivery partner.');
+    }
+    const hasDispatchedPart = (order.vendorItems || []).some((vi) =>
+        ['shipped', 'out_for_delivery', 'delivered', 'returned'].includes(String(vi?.status || ''))
+    );
+    if (hasDispatchedPart) {
+        throw new ApiError(400, 'Part of this order has already been shipped or delivered and cannot be cancelled.');
     }
 
-    res.status(200).json(new ApiResponse(200, null, 'Order cancelled successfully.'));
+    const activeProductIds = [...new Set((order.items || []).map((i) => String(i.productId)).filter(Boolean))];
+    if (activeProductIds.length > 0) {
+        const nonCancelable = await Product.findOne({ _id: { $in: activeProductIds }, cancelable: false })
+            .select('name')
+            .lean();
+        if (nonCancelable) {
+            throw new ApiError(400, `${nonCancelable.name} is marked non-cancelable and cannot be cancelled.`);
+        }
+    }
+
+    const windowHours = Number((await getSettings()).orders.cancellationTimeLimit || 0);
+    if (windowHours > 0 && Date.now() - new Date(order.createdAt).getTime() > windowHours * 3600 * 1000) {
+        throw new ApiError(400, `Orders can only be cancelled within ${windowHours} hours of placing them. Please contact support.`);
+    }
+
+    const updated = await cancelOrderLifecycle(order._id, {
+        role: 'user',
+        actorId: req.user.id,
+        reason: req.body?.reason,
+    });
+    const refund = (updated.refunds || [])[updated.refunds.length - 1];
+    const message = refund
+        ? `Order cancelled. A refund of Rs.${refund.amount} has been ${refund.status === 'processed' ? 'started' : 'requested'}.`
+        : 'Order cancelled successfully.';
+    res.status(200).json(new ApiResponse(200, { status: updated.status, paymentStatus: updated.paymentStatus, refund: refund || null }, message));
 });
 
 const normalizeReturnRequest = (requestDoc) => {
-    const request = typeof requestDoc?.toObject === 'function' ? requestDoc.toObject() : requestDoc;
+    const request = typeof requestDoc?.toObject === 'function' ? requestDoc.toObject() : { ...requestDoc };
     const orderOrderId = request?.orderId?.orderId || '';
     const orderRefId = request?.orderId?._id || request?.orderId || null;
+    const pickupCode = request?.status === 'pickup_assigned' && request?.pickupOtpDebug
+        ? String(request.pickupOtpDebug)
+        : undefined;
+    delete request.pickupOtpDebug;
+    delete request.pickupOtpHash;
+    delete request.pickupOtpExpiry;
+    delete request.pickupOtpSentAt;
+    delete request.pickupOtpAttempts;
     return {
         ...request,
         id: String(request?._id || ''),
         orderId: orderOrderId || String(orderRefId || ''),
         orderRefId: orderRefId ? String(orderRefId) : null,
         requestDate: request?.createdAt,
+        ...(pickupCode ? { pickupCode } : {}),
     };
 };
 
@@ -843,6 +715,12 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
     if (!order) throw new ApiError(404, 'Order not found.');
     if (order.status !== 'delivered') {
         throw new ApiError(400, 'Return can only be requested for delivered orders.');
+    }
+    const returnWindowDays = Number((await getSettings()).orders.returnWindowDays ?? 7);
+    const deliveredAt = order.deliveredAt ? new Date(order.deliveredAt) : null;
+    if (deliveredAt && Date.now() > deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000) {
+        const closed = new Date(deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000);
+        throw new ApiError(400, `Returns for this order closed on ${closed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} (${returnWindowDays} days after delivery).`);
     }
 
     const requestedVendorId = String(req.body.vendorId || '').trim();
@@ -866,12 +744,21 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
     }
 
     const requestedItems = Array.isArray(req.body.items) ? req.body.items : [];
+    const storeSettings = await getSettings();
+    const isTaxExclusive = storeSettings.tax?.taxCalculationMethod !== 'inclusive';
+    const matchOrderLine = (it, inputItem) => {
+        if (String(it?.productId || '') !== String(inputItem?.productId || '')) return false;
+        if (inputItem?.variantKey && String(it?.variantKey || '') !== String(inputItem.variantKey)) return false;
+        return true;
+    };
+
     let normalizedItems = [];
 
     if (requestedItems.length > 0) {
         normalizedItems = requestedItems.map((inputItem) => {
             const productId = String(inputItem?.productId || '');
-            const orderItem = vendorScopedItems.find((it) => String(it?.productId || '') === productId);
+            const orderItem = vendorScopedItems.find((it) => matchOrderLine(it, inputItem))
+                || vendorScopedItems.find((it) => String(it?.productId || '') === productId);
             if (!orderItem) {
                 throw new ApiError(400, `Product ${productId} is not valid for this return request.`);
             }
@@ -887,6 +774,8 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
                 name: orderItem.name,
                 quantity: requestedQty,
                 reason: String(inputItem?.reason || req.body.reason || '').trim(),
+                ...(orderItem.variant !== undefined ? { variant: orderItem.variant } : {}),
+                ...(orderItem.variantKey ? { variantKey: orderItem.variantKey } : {}),
             };
         });
     } else {
@@ -895,36 +784,66 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
             name: item.name,
             quantity: Number(item.quantity || 1),
             reason: String(req.body.reason || '').trim(),
+            ...(item.variant !== undefined ? { variant: item.variant } : {}),
+            ...(item.variantKey ? { variantKey: item.variantKey } : {}),
         }));
+    }
+
+    const returnProductIds = [...new Set(normalizedItems.map((i) => String(i.productId)).filter(Boolean))];
+    if (returnProductIds.length > 0) {
+        const nonReturnable = await Product.findOne({ _id: { $in: returnProductIds }, returnable: false })
+            .select('name')
+            .lean();
+        if (nonReturnable) {
+            throw new ApiError(400, `${nonReturnable.name} is marked non-returnable.`);
+        }
     }
 
     const existingOpen = await ReturnRequest.findOne({
         orderId: order._id,
         userId: req.user.id,
         vendorId,
-        status: { $in: ['pending', 'approved', 'processing'] },
+        status: { $in: ['pending', 'approved', 'pickup_assigned', 'picked_up', 'processing', 'completed'] },
     });
     if (existingOpen) {
-        throw new ApiError(409, 'An active return request already exists for this vendor in the selected order.');
+        throw new ApiError(409, 'A return request already exists for this seller in the selected order.');
     }
 
-    const refundAmount = normalizedItems.reduce((sum, item) => {
-        const orderItem = vendorScopedItems.find((it) => String(it?.productId || '') === String(item.productId || ''));
-        const unitPrice = Number(orderItem?.price || 0);
-        return sum + unitPrice * Number(item.quantity || 0);
-    }, 0);
+    const orderSubtotal = Math.max(0, Number(order.subtotal || 0));
+    const couponRatio = orderSubtotal > 0
+        ? Math.max(0, 1 - Math.min(Number(order.discount || 0), orderSubtotal) / orderSubtotal)
+        : 1;
 
-    const request = await ReturnRequest.create({
-        orderId: order._id,
-        userId: req.user.id,
-        vendorId,
-        items: normalizedItems,
-        reason: String(req.body.reason || '').trim(),
-        status: 'pending',
-        refundAmount: Number(refundAmount.toFixed(2)),
-        refundStatus: 'pending',
-        images: Array.isArray(req.body.images) ? req.body.images : [],
-    });
+    const rawRefundAmount = normalizedItems.reduce((sum, item) => {
+        const orderItem = vendorScopedItems.find((it) => matchOrderLine(it, item))
+            || vendorScopedItems.find((it) => String(it?.productId || '') === String(item.productId || ''));
+        const unitPrice = Number(orderItem?.price || 0);
+        const lineNet = unitPrice * Number(item.quantity || 0) * couponRatio;
+        const taxRate = Number(orderItem?.taxRate ?? storeSettings.tax?.defaultTaxRate ?? 0);
+        const lineTax = isTaxExclusive ? (lineNet * Math.max(0, taxRate)) / 100 : 0;
+        return sum + lineNet + lineTax;
+    }, 0);
+    const refundAmount = Math.min(Number(order.total || rawRefundAmount), rawRefundAmount);
+
+    let request;
+    try {
+        request = await ReturnRequest.create({
+            orderId: order._id,
+            userId: req.user.id,
+            vendorId,
+            items: normalizedItems,
+            reason: String(req.body.reason || '').trim(),
+            status: 'pending',
+            refundAmount: Number(refundAmount.toFixed(2)),
+            refundStatus: 'pending',
+            images: Array.isArray(req.body.images) ? req.body.images : [],
+        });
+    } catch (createErr) {
+        if (createErr?.code === 11000) {
+            throw new ApiError(409, 'A return request already exists for this seller in the selected order.');
+        }
+        throw createErr;
+    }
 
     const admins = await Admin.find({ isActive: true }).select('_id').lean();
     await Promise.all(
@@ -965,16 +884,26 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
 
 // GET /api/user/returns
 export const getUserReturnRequests = asyncHandler(async (req, res) => {
-    const { page = 1, limit = 20, status } = req.query;
+    const { page = 1, limit = 20, status, orderId } = req.query;
     const numericPage = Math.max(1, Number(page) || 1);
-    const numericLimit = Math.max(1, Number(limit) || 20);
+    const numericLimit = Math.min(100, Math.max(1, Number(limit) || 20));
     const filter = { userId: req.user.id };
     if (status && status !== 'all') filter.status = status;
+    if (orderId) {
+        if (mongoose.isValidObjectId(orderId)) {
+            filter.orderId = orderId;
+        } else {
+            const matchedOrder = await Order.findOne({ orderId: String(orderId).trim(), userId: req.user.id }).select('_id').lean();
+            filter.orderId = matchedOrder ? matchedOrder._id : null;
+        }
+    }
 
     const [requests, total] = await Promise.all([
         ReturnRequest.find(filter)
+            .select('+pickupOtpDebug')
             .populate('orderId', 'orderId total createdAt')
             .populate('vendorId', 'storeName email')
+            .populate('deliveryBoyId', 'name phone avatar vehicleType vehicleNumber')
             .sort({ createdAt: -1 })
             .skip((numericPage - 1) * numericLimit)
             .limit(numericLimit),
@@ -995,8 +924,10 @@ export const getUserReturnRequests = asyncHandler(async (req, res) => {
 // GET /api/user/returns/:id
 export const getUserReturnRequestById = asyncHandler(async (req, res) => {
     const request = await ReturnRequest.findOne({ _id: req.params.id, userId: req.user.id })
+        .select('+pickupOtpDebug')
         .populate('orderId', 'orderId total createdAt')
-        .populate('vendorId', 'storeName email');
+        .populate('vendorId', 'storeName email')
+        .populate('deliveryBoyId', 'name phone avatar vehicleType vehicleNumber');
     if (!request) throw new ApiError(404, 'Return request not found.');
     res.status(200).json(new ApiResponse(200, normalizeReturnRequest(request), 'Return request fetched.'));
 });
@@ -1007,10 +938,11 @@ export const getUserReturnRequestById = asyncHandler(async (req, res) => {
  * @access  Private (Customer)
  */
 export const rateDeliveryBoy = asyncHandler(async (req, res) => {
-    const { rating, comment = '' } = req.body;
+    const numericRating = Number(req.body?.rating);
+    const comment = String(req.body?.comment || '').trim().slice(0, 500);
     const orderId = req.params.id;
 
-    if (!rating || rating < 1 || rating > 5) {
+    if (!Number.isFinite(numericRating) || numericRating < 1 || numericRating > 5) {
         throw new ApiError(400, 'Rating must be between 1 and 5.');
     }
 
@@ -1023,27 +955,27 @@ export const rateDeliveryBoy = asyncHandler(async (req, res) => {
     if (order.status !== 'delivered') {
         throw new ApiError(400, 'Can only rate delivery for delivered orders.');
     }
-    if (!order.deliveryBoyId) {
+    const assignedRiderId = order.deliveryBoyId
+        || (order.vendorItems || []).find((vi) => vi.deliveryBoyId)?.deliveryBoyId;
+    if (!assignedRiderId) {
         throw new ApiError(400, 'No delivery partner assigned to this order.');
     }
     if (order.deliveryRating?.rating) {
         throw new ApiError(400, 'You have already rated the delivery for this order.');
     }
 
-    const boy = await DeliveryBoy.findById(order.deliveryBoyId);
+    const boy = await DeliveryBoy.findById(assignedRiderId);
     if (!boy) throw new ApiError(404, 'Delivery partner not found.');
 
-    const currentRating = boy.rating || 0;
-    const totalDeliveries = boy.totalDeliveries || 0;
-
-    // Rolling average calculation
-    const newRating = ((currentRating * totalDeliveries) + rating) / (totalDeliveries + 1);
+    const currentRating = Number(boy.rating || 0);
+    const prevCount = Math.max(0, Number(boy.totalDeliveries || 1) - 1);
+    const newRating = ((currentRating * prevCount) + numericRating) / (prevCount + 1);
 
     boy.rating = Number(newRating.toFixed(2));
     await boy.save();
 
     order.deliveryRating = {
-        rating,
+        rating: numericRating,
         comment,
         ratedAt: new Date()
     };

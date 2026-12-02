@@ -6,6 +6,8 @@ import * as reviewController from '../controllers/review.controller.js';
 import * as orderController from '../controllers/order.controller.js';
 import * as notificationController from '../controllers/notification.controller.js';
 import * as paymentController from '../controllers/payment.controller.js';
+import * as chatController from '../controllers/chat.controller.js';
+import * as supportController from '../controllers/support.controller.js';
 import { authenticate } from '../../../middlewares/authenticate.js';
 import { authorize, enforceAccountStatus } from '../../../middlewares/authorize.js';
 import { authLimiter, otpLimiter, paymentLimiter } from '../../../middlewares/rateLimiter.js';
@@ -29,14 +31,14 @@ import {
     createAddressSchema,
     updateAddressSchema,
 } from '../validators/address.validator.js';
-import { placeOrderSchema, createReturnRequestSchema } from '../validators/order.validator.js';
+import { placeOrderSchema, createReturnRequestSchema, verifyPaymentSchema, cancelOrderSchema, rateDeliverySchema } from '../validators/order.validator.js';
 
 const router = Router();
 const customerAuth = [authenticate, authorize('customer'), enforceAccountStatus];
 
 // Auth routes
 router.post('/auth/register', authLimiter, validate(registerSchema), authController.register);
-router.post('/auth/verify-otp', validate(otpSchema), authController.verifyOTP);
+router.post('/auth/verify-otp', authLimiter, validate(otpSchema), authController.verifyOTP);
 router.post('/auth/resend-otp', otpLimiter, validate(resendOtpSchema), authController.resendOTP);
 router.post('/auth/forgot-password', authLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
 router.post('/auth/verify-reset-otp', authLimiter, validate(verifyResetOtpSchema), authController.verifyResetOTP);
@@ -64,20 +66,31 @@ router.delete('/wishlist/:productId', ...customerAuth, wishlistController.remove
 // Review routes
 router.get('/reviews/product/:productId', reviewController.getProductReviews);
 router.post('/reviews', ...customerAuth, reviewController.addReview);
-router.post('/reviews/:id/helpful', reviewController.voteHelpful);
+router.get('/reviews/eligibility/:productId', ...customerAuth, reviewController.getReviewEligibility);
+router.post('/reviews/:id/helpful', ...customerAuth, reviewController.voteHelpful);
 
 // Order routes
 router.post('/orders', ...customerAuth, validate(placeOrderSchema), orderController.placeOrder);
 router.get('/orders', ...customerAuth, orderController.getUserOrders);
 router.get('/orders/:id', ...customerAuth, orderController.getOrderDetail);
-router.patch('/orders/:id/cancel', ...customerAuth, orderController.cancelOrder);
+router.patch('/orders/:id/cancel', ...customerAuth, validate(cancelOrderSchema), orderController.cancelOrder);
 router.post('/orders/:id/returns', ...customerAuth, validate(createReturnRequestSchema), orderController.createReturnRequest);
-router.post('/orders/:id/rate-delivery', ...customerAuth, orderController.rateDeliveryBoy);
+router.post('/orders/:id/rate-delivery', ...customerAuth, validate(rateDeliverySchema), orderController.rateDeliveryBoy);
+router.get('/orders/:id/chat', ...customerAuth, chatController.getOrderChat);
+router.post('/orders/:id/chat', ...customerAuth, chatController.sendOrderChatMessage);
+
+// Support tickets (customer -> admin)
+router.get('/support/ticket-types', ...customerAuth, supportController.getTicketTypes);
+router.get('/support/tickets', ...customerAuth, supportController.getMyTickets);
+router.post('/support/tickets', ...customerAuth, supportController.createTicket);
+router.get('/support/tickets/:id', ...customerAuth, supportController.getMyTicket);
+router.post('/support/tickets/:id/messages', ...customerAuth, supportController.replyToTicket);
+router.patch('/support/tickets/:id/resolve', ...customerAuth, supportController.resolveTicket);
 router.get('/returns', ...customerAuth, orderController.getUserReturnRequests);
 router.get('/returns/:id', ...customerAuth, orderController.getUserReturnRequestById);
  
 // Payment routes
-router.post('/payments/verify', ...customerAuth, paymentLimiter, paymentController.verifyPayment);
+router.post('/payments/verify', ...customerAuth, paymentLimiter, validate(verifyPaymentSchema), paymentController.verifyPayment);
 
 
 

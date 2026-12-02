@@ -77,6 +77,8 @@ const ReturnRequests = () => {
     const statusMap = {
       pending: 'pending',
       approved: 'approved',
+      pickup_assigned: 'processing',
+      picked_up: 'processing',
       rejected: 'rejected',
       processing: 'processing',
       completed: 'completed',
@@ -189,7 +191,7 @@ const ReturnRequests = () => {
               </button>
             </>
           )}
-          {row.status === 'approved' && row.refundStatus === 'pending' && (
+          {['approved', 'picked_up', 'processing'].includes(row.status) && row.refundStatus === 'pending' && (
             <button
               onClick={() => {
                 if (window.confirm('Process refund for this return request?')) {
@@ -213,7 +215,7 @@ const ReturnRequests = () => {
       all: filteredRequests.length,
       pending: filteredRequests.filter((r) => r.status === 'pending').length,
       approved: filteredRequests.filter((r) => r.status === 'approved').length,
-      processing: filteredRequests.filter((r) => r.status === 'processing').length,
+      processing: filteredRequests.filter((r) => ['pickup_assigned', 'picked_up', 'processing'].includes(r.status)).length,
       completed: filteredRequests.filter((r) => r.status === 'completed').length,
       rejected: filteredRequests.filter((r) => r.status === 'rejected').length,
     };
@@ -226,7 +228,7 @@ const ReturnRequests = () => {
       className="space-y-6"
     >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">Return Requests</h1>
           <p className="text-sm sm:text-base text-gray-600">Manage and process customer return requests</p>
@@ -284,6 +286,8 @@ const ReturnRequests = () => {
               { value: 'all', label: 'All Status' },
               { value: 'pending', label: 'Pending' },
               { value: 'approved', label: 'Approved' },
+              { value: 'pickup_assigned', label: 'Pickup Assigned' },
+              { value: 'picked_up', label: 'Picked Up' },
               { value: 'processing', label: 'Processing' },
               { value: 'completed', label: 'Completed' },
               { value: 'rejected', label: 'Rejected' },
@@ -305,7 +309,7 @@ const ReturnRequests = () => {
           />
 
           {/* Export Button */}
-          <div className="w-full sm:w-auto">
+          <div className="w-full sm:w-auto sm:ml-auto">
             <ExportButton
               data={filteredRequests}
               headers={[

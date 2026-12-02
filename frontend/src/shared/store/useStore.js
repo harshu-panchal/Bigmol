@@ -12,6 +12,15 @@ const getCurrentAuthUserId = () => {
   return String(authState?.user?.id || authState?.user?._id || "").trim();
 };
 
+const isCartValidForCurrentAuth = (state) => {
+  const authState = useAuthStore.getState();
+  if (!authState?.isAuthenticated) return false;
+  const currentUserId = getCurrentAuthUserId();
+  const ownerUserId = String(state?.ownerUserId || "").trim();
+  if (ownerUserId && currentUserId && ownerUserId !== currentUserId) return false;
+  return true;
+};
+
 const redirectToLogin = () => {
   if (typeof window === "undefined") return;
   const currentPath = window.location.pathname || "/home";
@@ -125,8 +134,8 @@ export const useCartStore = create(
           };
         });
 
-        if (Number.isFinite(availableStock) && newQuantity >= availableStock * 0.8) {
-          toast.warning(`Only ${availableStock} left in stock!`);
+        if (Number.isFinite(availableStock) && availableStock > 0 && newQuantity >= availableStock * 0.8) {
+          toast(`Only ${availableStock} left in stock`, { id: `low-stock:${item.id}` });
         }
 
         // Trigger cart animation
@@ -177,59 +186,38 @@ export const useCartStore = create(
         }));
       },
       clearCart: () => set((state) => ({ items: [], ownerUserId: state.ownerUserId })),
-      getTotal: () => {
+      reconcileWithAuth: () => {
+        const state = get();
         const authState = useAuthStore.getState();
         if (!authState?.isAuthenticated) {
-          if (get().items.length > 0 || get().ownerUserId) {
+          if (state.items.length > 0 || state.ownerUserId) {
             set({ items: [], ownerUserId: null });
           }
-          return 0;
+          return;
         }
         const currentUserId = getCurrentAuthUserId();
-        const ownerUserId = String(get().ownerUserId || "").trim();
+        const ownerUserId = String(state.ownerUserId || "").trim();
         if (ownerUserId && currentUserId && ownerUserId !== currentUserId) {
           set({ items: [], ownerUserId: currentUserId });
-          return 0;
         }
-        const state = useCartStore.getState();
+      },
+      getTotal: () => {
+        const state = get();
+        if (!isCartValidForCurrentAuth(state)) return 0;
         return state.items.reduce(
           (total, item) => total + item.price * item.quantity,
           0
         );
       },
       getItemCount: () => {
-        const authState = useAuthStore.getState();
-        if (!authState?.isAuthenticated) {
-          if (get().items.length > 0 || get().ownerUserId) {
-            set({ items: [], ownerUserId: null });
-          }
-          return 0;
-        }
-        const currentUserId = getCurrentAuthUserId();
-        const ownerUserId = String(get().ownerUserId || "").trim();
-        if (ownerUserId && currentUserId && ownerUserId !== currentUserId) {
-          set({ items: [], ownerUserId: currentUserId });
-          return 0;
-        }
-        const state = useCartStore.getState();
+        const state = get();
+        if (!isCartValidForCurrentAuth(state)) return 0;
         return state.items.reduce((count, item) => count + item.quantity, 0);
       },
       // Group items by vendor
       getItemsByVendor: () => {
-        const authState = useAuthStore.getState();
-        if (!authState?.isAuthenticated) {
-          if (get().items.length > 0 || get().ownerUserId) {
-            set({ items: [], ownerUserId: null });
-          }
-          return [];
-        }
-        const currentUserId = getCurrentAuthUserId();
-        const ownerUserId = String(get().ownerUserId || "").trim();
-        if (ownerUserId && currentUserId && ownerUserId !== currentUserId) {
-          set({ items: [], ownerUserId: currentUserId });
-          return [];
-        }
-        const state = useCartStore.getState();
+        const state = get();
+        if (!isCartValidForCurrentAuth(state)) return [];
         const vendorGroups = {};
 
         state.items.forEach((item) => {

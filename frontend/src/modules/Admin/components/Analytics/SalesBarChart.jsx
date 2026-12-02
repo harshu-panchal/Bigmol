@@ -53,7 +53,7 @@ const SalesBarChart = ({ data, period = 'month' }) => {
           <p className="text-xs sm:text-sm text-gray-500 mt-1">Daily order statistics</p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500"></div>
+          <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
           <span className="text-xs text-gray-600">Orders</span>
         </div>
       </div>

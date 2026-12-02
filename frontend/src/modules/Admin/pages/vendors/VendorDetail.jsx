@@ -18,7 +18,7 @@ import {
 } from "react-icons/fi";
 import { motion } from "framer-motion";
 import { useVendorStore } from "../../store/vendorStore";
-import { getAllOrders, getVendorCommissions } from "../../services/adminService";
+import { getAllOrders, getVendorCommissions, verifyVendorDocuments } from "../../services/adminService";
 import Badge from "../../../../shared/components/Badge";
 import DataTable from "../../components/DataTable";
 import { formatPrice } from "../../../../shared/utils/helpers";
@@ -38,6 +38,23 @@ const VendorDetail = () => {
   const [activeTab, setActiveTab] = useState("overview");
   const [isEditingCommission, setIsEditingCommission] = useState(false);
   const [commissionRate, setCommissionRate] = useState("");
+  const [orderTotal, setOrderTotal] = useState(0);
+  const [verifying, setVerifying] = useState(false);
+
+  const toggleDocumentsChecked = async () => {
+    const next = vendor?.taxDetails?.status !== "verified";
+    setVerifying(true);
+    try {
+      const res = await verifyVendorDocuments(vendor.id, next);
+      const updated = res?.data;
+      if (updated) setVendor((v) => ({ ...v, taxDetails: updated.taxDetails }));
+      toast.success(res?.message || "Saved");
+    } catch {
+      // api.js shows the error
+    } finally {
+      setVerifying(false);
+    }
+  };
   const isSameVendorId = (a, b) => String(a) === String(b);
 
   useEffect(() => {
@@ -48,23 +65,14 @@ const VendorDetail = () => {
         setVendor(data);
         setCommissionRate(((data.commissionRate || 0) * 100).toFixed(1));
 
-        // 2. Fetch Vendor Orders (all pages)
+        // 2. Fetch the latest orders
         try {
           const fetchedOrders = [];
-          let page = 1;
-          let pages = 1;
-          do {
-            const ordersResponse = await getAllOrders({
-              vendorId: id,
-              page,
-              limit: 200,
-            });
-            const payload = ordersResponse?.data ?? ordersResponse;
-            const orderPage = Array.isArray(payload?.orders) ? payload.orders : [];
-            fetchedOrders.push(...orderPage);
-            pages = Math.max(Number(payload?.pages) || 1, 1);
-            page += 1;
-          } while (page <= pages);
+          // Latest orders only; totals come from the server (vendor.stats).
+          const ordersResponse = await getAllOrders({ vendorId: id, page: 1, limit: 50 });
+          const ordersPayload = ordersResponse?.data ?? ordersResponse;
+          fetchedOrders.push(...(Array.isArray(ordersPayload?.orders) ? ordersPayload.orders : []));
+          setOrderTotal(Number(ordersPayload?.total || fetchedOrders.length));
 
           const normalizedOrders = fetchedOrders.map((order) => ({
             ...order,
@@ -131,18 +139,16 @@ const VendorDetail = () => {
   };
 
   const handleCommissionUpdate = async () => {
-    const rate = parseFloat(commissionRate) / 100;
-    if (isNaN(rate) || rate < 0 || rate > 1) {
-      toast.error("Please enter a valid commission rate (0-100%)");
+    const percent = parseFloat(commissionRate);
+    if (isNaN(percent) || percent < 0 || percent > 100) {
+      toast.error("Enter a commission between 0 and 100%");
       return;
     }
-    const success = await updateCommissionRate(vendor.id, rate);
+    const success = await updateCommissionRate(vendor.id, percent);
     if (success) {
-      setVendor({ ...vendor, commissionRate: rate });
+      setVendor({ ...vendor, commissionRate: percent / 100 });
       setIsEditingCommission(false);
-      toast.success("Commission rate updated successfully");
-    } else {
-      toast.error("Failed to update commission rate");
+      toast.success(typeof success === "string" ? success : "Commission updated for new orders");
     }
   };
 
@@ -340,6 +346,38 @@ const VendorDetail = () => {
         <div className="p-6">
           {/* Overview Tab */}
           {activeTab === "overview" && (
+            <div className={`mb-6 rounded-xl border p-4 ${vendor.taxDetails?.status === "verified" ? "border-green-200 bg-green-50" : vendor.taxDetails?.status === "unverified" ? "border-amber-200 bg-amber-50" : "border-red-200 bg-red-50"}`}>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-gray-800">Tax details (KYC)</h2>
+                  {vendor.taxDetails?.status === "missing" ? (
+                    <p className="text-sm text-red-800 mt-1">No PAN on file. The seller can add it in Store Settings → Tax details. A seller can&apos;t be approved without one.</p>
+                  ) : (
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm mt-2">
+                      <dt className="text-gray-600">PAN</dt><dd className="font-mono font-semibold">{vendor.taxDetails?.pan}</dd>
+                      <dt className="text-gray-600">GSTIN</dt><dd className="font-mono font-semibold">{vendor.taxDetails?.gstin || <span className="font-sans font-normal text-gray-500">Not registered for GST</span>}</dd>
+                      <dt className="text-gray-600">Status</dt>
+                      <dd>{vendor.taxDetails?.status === "verified"
+                        ? `Checked on ${new Date(vendor.taxDetails.verifiedAt).toLocaleDateString("en-IN")}`
+                        : "Not checked yet"}</dd>
+                    </dl>
+                  )}
+                </div>
+                {vendor.taxDetails?.status !== "missing" && (
+                  <button
+                    type="button"
+                    onClick={toggleDocumentsChecked}
+                    disabled={verifying}
+                    className={`px-3 py-1.5 rounded-lg text-sm font-semibold disabled:opacity-50 ${vendor.taxDetails?.status === "verified" ? "border border-gray-300 bg-white text-gray-700" : "bg-green-600 text-white"}`}
+                  >
+                    {vendor.taxDetails?.status === "verified" ? "Mark as not checked" : "I've checked these"}
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-gray-500 mt-2">Check the PAN on the Income Tax e-filing portal and the GSTIN on the GST portal before marking them checked.</p>
+            </div>
+          )}
+          {activeTab === "overview" && (
             <div className="space-y-6">
               {/* Vendor Info */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -410,10 +448,13 @@ const VendorDetail = () => {
                   </h2>
                   <div className="grid grid-cols-2 gap-4">
                     <div className="bg-blue-50 rounded-lg p-4">
-                      <p className="text-xs text-blue-600 mb-1">Total Orders</p>
+                      <p className="text-xs text-blue-600 mb-1">Orders</p>
                       <p className="text-2xl font-bold text-blue-800">
-                        {vendorOrders.length}
+                        {vendor.stats?.orders ?? vendorOrders.length}
                       </p>
+                      {vendor.stats?.openOrders > 0 && (
+                        <p className="text-xs text-blue-700">{vendor.stats.openOrders} waiting for the seller</p>
+                      )}
                     </div>
                     <div className="bg-green-50 rounded-lg p-4">
                       <p className="text-xs text-green-600 mb-1">
@@ -460,9 +501,12 @@ const VendorDetail = () => {
           {/* Orders Tab */}
           {activeTab === "orders" && (
             <div>
-              <h2 className="text-lg font-bold text-gray-800 mb-4">
-                Vendor Orders
+              <h2 className="text-lg font-bold text-gray-800 mb-1">
+                Orders
               </h2>
+              {orderTotal > vendorOrders.length && (
+                <p className="text-xs text-gray-500 mb-4">Showing the latest {vendorOrders.length} of {orderTotal} orders.</p>
+              )}
               {vendorOrders.length > 0 ? (
                 <DataTable
                   data={vendorOrders}
@@ -503,9 +547,10 @@ const VendorDetail = () => {
           {activeTab === "settings" && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-bold text-gray-800 mb-4">
+                <h2 className="text-lg font-bold text-gray-800 mb-1">
                   Commission Rate
                 </h2>
+                <p className="text-sm text-gray-500 mb-4">A new rate applies to new orders only. Orders already placed keep the rate they were placed at.</p>
                 <div className="flex items-center gap-4">
                   {isEditingCommission ? (
                     <>

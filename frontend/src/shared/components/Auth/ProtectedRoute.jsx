@@ -13,31 +13,37 @@ const decodeJwtPayload = (token) => {
   }
 };
 
+const isTokenValid = (token) => {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload !== 'object') return false;
+  if (typeof payload.exp !== 'number') return false;
+  return Date.now() < payload.exp * 1000;
+};
+
 const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, user, token } = useAuthStore();
+  const { user } = useAuthStore();
   const location = useLocation();
-  const accessToken = token || localStorage.getItem('token');
-  const tokenPayload = decodeJwtPayload(accessToken);
-  const resolvedRole = String(user?.role || tokenPayload?.role || '').toLowerCase();
-  const tokenExpiryMs =
-    typeof tokenPayload?.exp === 'number' ? tokenPayload.exp * 1000 : null;
-  const isExpired = tokenExpiryMs ? Date.now() >= tokenExpiryMs : false;
+  const accessToken = localStorage.getItem('token');
+  const refreshToken = localStorage.getItem('refresh-token');
+  const accessPayload = decodeJwtPayload(accessToken);
+  const hasValidAccess = Boolean(accessToken && isTokenValid(accessToken));
+  const hasValidRefresh = Boolean(refreshToken && isTokenValid(refreshToken));
+  const resolvedRole = String(accessPayload?.role || (hasValidRefresh ? user?.role : '') || '').toLowerCase();
 
-  if (!isAuthenticated || !accessToken) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
-  }
-
-  if (isExpired) {
+  const clearCustomerAuth = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('refresh-token');
     localStorage.removeItem('auth-storage');
+    useAuthStore.setState({ user: null, token: null, refreshToken: null, isAuthenticated: false });
+  };
+
+  if ((!hasValidAccess && !hasValidRefresh) || (accessToken && !accessPayload)) {
+    clearCustomerAuth();
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (resolvedRole && resolvedRole !== 'customer') {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refresh-token');
-    localStorage.removeItem('auth-storage');
+  if (resolvedRole !== 'customer') {
+    clearCustomerAuth();
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 

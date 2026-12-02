@@ -39,3 +39,18 @@ export const resetPasswordSchema = Joi.object({
         'any.only': 'Confirm password must match password.',
     }),
 });
+
+export const updateProfileSchema = Joi.object({
+    name: Joi.string().trim().min(2).max(80).optional(),
+    email: Joi.string().email().lowercase().optional(),
+    phone: Joi.string().trim().min(6).max(20).optional(),
+    address: Joi.string().trim().max(300).allow('').optional(),
+    vehicleType: Joi.string().trim().max(50).allow('').optional(),
+    vehicleNumber: Joi.string().trim().max(40).allow('').optional(),
+    status: Joi.string().valid('available', 'busy', 'offline').optional(),
+    isAvailable: Joi.boolean().optional(),
+    currentLocation: Joi.object({
+        lat: Joi.number().min(-90).max(90),
+        lng: Joi.number().min(-180).max(180),
+    }).optional(),
+}).min(1);

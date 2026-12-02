@@ -12,7 +12,7 @@ const MultiVendorBadge = ({ vendorCount = 50, size = 'sm' }) => {
     <motion.div
       initial={{ opacity: 0, scale: 0.8 }}
       animate={{ opacity: 1, scale: 1 }}
-      className={`inline-flex items-center gap-1 bg-gradient-to-r from-primary-500 to-secondary-500 text-white rounded-full font-semibold ${sizeClasses[size]}`}
+      className={`inline-flex items-center gap-1 bg-primary-500 text-white rounded-full font-semibold ${sizeClasses[size]}`}
     >
       <FiShoppingBag className="text-[10px]" />
       <span>{vendorCount}+ Vendors</span>

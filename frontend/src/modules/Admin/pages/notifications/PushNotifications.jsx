@@ -3,23 +3,35 @@ import { FiSend, FiBell, FiUsers, FiTarget } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import AnimatedSelect from '../../components/AnimatedSelect';
 import toast from 'react-hot-toast';
+import { sendPushNotification } from '../../services/adminService';
 
 const PushNotifications = () => {
   const [formData, setFormData] = useState({
     title: '',
     message: '',
     target: 'all',
-    schedule: 'now',
-    scheduledDate: '',
+    link: '',
   });
+  const [sending, setSending] = useState(false);
+  const [lastResult, setLastResult] = useState(null);
 
-  const handleSend = () => {
-    if (!formData.title || !formData.message) {
+  const handleSend = async () => {
+    if (!formData.title.trim() || !formData.message.trim()) {
       toast.error('Please fill in all required fields');
       return;
     }
-    toast.success('Push notification sent successfully');
-    setFormData({ title: '', message: '', target: 'all', schedule: 'now', scheduledDate: '' });
+    setSending(true);
+    try {
+      const res = await sendPushNotification(formData);
+      const result = res?.data ?? res;
+      setLastResult(result);
+      toast.success(`Sent to ${result?.sent ?? 0} recipients`);
+      setFormData({ title: '', message: '', target: 'all', link: '' });
+    } catch {
+      // api.js shows the error toast
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -73,52 +85,46 @@ const PushNotifications = () => {
               value={formData.target}
               onChange={(e) => setFormData({ ...formData, target: e.target.value })}
               options={[
-                { value: 'all', label: 'All Users' },
-                { value: 'customers', label: 'Customers Only' },
-                { value: 'vip', label: 'VIP Customers' },
-                { value: 'segment', label: 'Custom Segment' },
-                { value: 'delivery-boy', label: 'Delivery boy' },
+                { value: 'all', label: 'Everyone (customers, sellers, delivery partners)' },
+                { value: 'customers', label: 'Customers' },
+                { value: 'vendors', label: 'Sellers' },
+                { value: 'delivery', label: 'Delivery partners' },
               ]}
             />
           </div>
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
-              Schedule
+              Link (optional)
             </label>
-            <AnimatedSelect
-              value={formData.schedule}
-              onChange={(e) => setFormData({ ...formData, schedule: e.target.value })}
-              options={[
-                { value: 'now', label: 'Send Now' },
-                { value: 'scheduled', label: 'Schedule Later' },
-              ]}
+            <input
+              type="text"
+              value={formData.link}
+              onChange={(e) => setFormData({ ...formData, link: e.target.value })}
+              placeholder="/products or /offers — opened when the notification is tapped"
+              className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
             />
+            <p className="mt-1 text-xs text-gray-500">
+              Everyone gets it in their notification list; people who allowed browser/phone notifications also get a push.
+            </p>
           </div>
-
-          {formData.schedule === 'scheduled' && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Scheduled Date & Time
-              </label>
-              <input
-                type="datetime-local"
-                value={formData.scheduledDate}
-                onChange={(e) => setFormData({ ...formData, scheduledDate: e.target.value })}
-                required={formData.schedule === 'scheduled'}
-                className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-              />
-            </div>
-          )}
 
           <button
             type="submit"
-            className="w-full flex items-center justify-center gap-2 px-6 py-3 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold"
+            disabled={sending}
+            className="w-full disabled:opacity-60 flex items-center justify-center gap-2 px-6 py-3 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold"
           >
             <FiSend />
-            <span>Send Notification</span>
+            <span>{sending ? 'Sending…' : 'Send Notification'}</span>
           </button>
         </form>
+        {lastResult && (
+          <p className="mt-4 text-sm text-gray-600">
+            <FiUsers className="inline mr-1" />
+            Last send: {lastResult.sent} recipients
+            {lastResult.counts && ` (${Object.entries(lastResult.counts).map(([k, v]) => `${v} ${k === 'user' ? 'customers' : k === 'vendor' ? 'sellers' : 'delivery partners'}`).join(', ')})`}
+          </p>
+        )}
       </div>
     </motion.div>
   );

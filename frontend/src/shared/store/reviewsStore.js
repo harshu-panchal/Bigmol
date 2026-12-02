@@ -7,7 +7,9 @@ const isMongoObjectId = (value) => typeof value === 'string' && /^[a-fA-F0-9]{24
 const normalizeReview = (review) => ({
   ...review,
   id: review?.id || review?._id || Date.now().toString(),
-  user: review?.user || review?.userId?.name || 'User',
+  user: review?.userId?.name || (typeof review?.user === 'string' ? review.user : review?.user?.name) || 'Shopper',
+  title: String(review?.title || '').trim(),
+  verified: Boolean(review?.isVerifiedPurchase ?? review?.verified),
   date: review?.date || review?.createdAt || new Date().toISOString(),
   helpfulCount: review?.helpfulCount || 0,
   notHelpfulCount: review?.notHelpfulCount || 0,
@@ -53,47 +55,22 @@ export const useReviewsStore = create(
       },
 
       // Add review for a product
+      // Returns the created review, or null (the API layer already toasts the reason).
       addReview: async (productId, review) => {
         const normalizedProductId = String(productId);
-
-        if (!isMongoObjectId(normalizedProductId)) {
-          set((state) => {
-            const productReviews = state.reviews[normalizedProductId] || [];
-            const newReview = normalizeReview({
-              ...review,
-              id: Date.now().toString(),
-            });
-            return {
-              reviews: {
-                ...state.reviews,
-                [normalizedProductId]: [...productReviews, newReview],
-              },
-            };
-          });
-          return true;
-        }
-
+        if (!isMongoObjectId(normalizedProductId)) return null;
         try {
           const response = await api.post('/user/reviews', {
             productId: normalizedProductId,
-            orderId: review?.orderId,
+            orderId: review?.orderId || undefined,
             rating: review?.rating,
+            title: review?.title,
             comment: review?.comment,
             images: review?.images || [],
           });
-          const payload = response?.data;
-          if (payload) {
-            const added = normalizeReview(payload);
-            set((state) => ({
-              reviews: {
-                ...state.reviews,
-                [normalizedProductId]: [...(state.reviews[normalizedProductId] || []), added],
-              },
-            }));
-          }
-          return true;
+          return response?.data || {};
         } catch {
-          return false;
+          return null;
         }
       },
 
@@ -238,6 +215,8 @@ export const useReviewsStore = create(
     {
       name: 'reviews-storage',
       storage: createJSONStorage(() => localStorage),
+      // Only remember this browser's helpful votes; reviews always come fresh from the server.
+      partialize: (state) => ({ votes: state.votes }),
     }
   )
 );

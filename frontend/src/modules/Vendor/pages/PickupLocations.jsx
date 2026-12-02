@@ -1,160 +1,123 @@
-import { useState, useEffect } from "react";
-import {
-  FiMapPin,
-  FiPlus,
-  FiEdit,
-  FiTrash2,
-  FiSearch,
-  FiCheckCircle,
-  FiX,
-} from "react-icons/fi";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState, useEffect, useCallback } from "react";
+import { FiMapPin, FiPlus, FiEdit, FiTrash2, FiSearch, FiX, FiStar, FiAlertTriangle } from "react-icons/fi";
+import { motion } from "framer-motion";
 import DataTable from "../../Admin/components/DataTable";
 import ConfirmModal from "../../Admin/components/ConfirmModal";
 import { useVendorAuthStore } from "../store/vendorAuthStore";
+import api from "../../../shared/utils/api";
 import toast from "react-hot-toast";
+import {
+  getPickupLocations,
+  createPickupLocation,
+  updatePickupLocation,
+  deletePickupLocation,
+  setDefaultPickupLocation,
+  getVendorProfile,
+} from "../services/vendorService";
+
+const input = "w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500";
+const label = "block text-sm font-semibold text-gray-700 mb-2";
+const EMPTY = { name: "", address: "", city: "", state: "", zipCode: "", phone: "", email: "", isActive: true, isDefault: false };
+
+const fromApi = (l) => ({
+  id: l._id,
+  name: l.name || "",
+  address: l.address || "",
+  city: l.city || "",
+  state: l.state || "",
+  zipCode: l.zipCode || "",
+  phone: l.phone || "",
+  email: l.email || "",
+  isActive: l.isActive !== false,
+  isDefault: Boolean(l.isDefault),
+});
 
 const PickupLocations = () => {
   const { vendor } = useVendorAuthStore();
   const [locations, setLocations] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [states, setStates] = useState([]);
+  const [profile, setProfile] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [locationModal, setLocationModal] = useState({
-    isOpen: false,
-    location: null,
-  });
-  const [deleteModal, setDeleteModal] = useState({
-    isOpen: false,
-    locationId: null,
-  });
-
+  const [modal, setModal] = useState({ isOpen: false, location: null });
+  const [toDelete, setToDelete] = useState(null);
   const vendorId = vendor?.id;
+
+  const load = useCallback(async () => {
+    try {
+      const res = await getPickupLocations();
+      const list = res?.data ?? res;
+      setLocations(Array.isArray(list) ? list.map(fromApi) : []);
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
 
   useEffect(() => {
     if (!vendorId) return;
+    load().catch(() => {});
+    api.get("/states").then((res) => setStates(res?.data || [])).catch(() => {});
+    getVendorProfile().then((res) => setProfile(res?.data ?? res)).catch(() => {});
+  }, [vendorId, load]);
 
-    // Load locations from localStorage
-    const savedLocations = localStorage.getItem(
-      `vendor-${vendorId}-pickup-locations`
-    );
-    if (savedLocations) {
-      setLocations(JSON.parse(savedLocations));
-    } else {
-      // Initialize with default location if vendor has address
-      if (vendor.address) {
-        const defaultLocation = {
-          id: 1,
-          name: "Main Store",
-          address: {
-            street: vendor.address.street || "",
-            city: vendor.address.city || "",
-            state: vendor.address.state || "",
-            zipCode: vendor.address.zipCode || "",
-            country: vendor.address.country || "USA",
-          },
-          phone: vendor.phone || "",
-          email: vendor.email || "",
-          isActive: true,
-          isDefault: true,
-          operatingHours: {
-            monday: { open: "09:00", close: "18:00", closed: false },
-            tuesday: { open: "09:00", close: "18:00", closed: false },
-            wednesday: { open: "09:00", close: "18:00", closed: false },
-            thursday: { open: "09:00", close: "18:00", closed: false },
-            friday: { open: "09:00", close: "18:00", closed: false },
-            saturday: { open: "10:00", close: "16:00", closed: false },
-            sunday: { open: "10:00", close: "16:00", closed: true },
-          },
-        };
-        setLocations([defaultLocation]);
-        localStorage.setItem(
-          `vendor-${vendorId}-pickup-locations`,
-          JSON.stringify([defaultLocation])
-        );
-      }
-    }
-  }, [vendorId, vendor]);
-
-  const filteredLocations = locations.filter(
-    (loc) =>
-      !searchQuery ||
-      loc.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      loc.address.street.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      loc.address.city.toLowerCase().includes(searchQuery.toLowerCase())
+  const q = searchQuery.toLowerCase();
+  const filtered = locations.filter(
+    (l) => !q || [l.name, l.address, l.city, l.state, l.zipCode].some((v) => v.toLowerCase().includes(q))
   );
+  const activeDefault = locations.find((l) => l.isDefault && l.isActive);
 
-  const handleSave = (locationData) => {
-    const updatedLocations = locationModal.location?.id
-      ? locations.map((l) =>
-        l.id === locationModal.location.id
-          ? { ...locationData, id: locationModal.location.id }
-          : l
-      )
-      : [...locations, { ...locationData, id: Date.now() }];
+  // The store address from the seller profile, ready to confirm as a pickup address.
+  const storeAddress = (() => {
+    const a = profile?.address || {};
+    if (!a.street || !a.city || !a.zipCode) return null;
+    const state = states.find((st) => st.toLowerCase() === String(a.state || "").trim().toLowerCase()) || "";
+    return { ...EMPTY, name: "Store", address: a.street, city: a.city, state, zipCode: String(a.zipCode), phone: profile?.phone || "", email: profile?.email || "", isDefault: true };
+  })();
 
-    setLocations(updatedLocations);
-    localStorage.setItem(
-      `vendor-${vendorId}-pickup-locations`,
-      JSON.stringify(updatedLocations)
-    );
-    setLocationModal({ isOpen: false, location: null });
-    toast.success(
-      locationModal.location?.id ? "Location updated" : "Location added"
-    );
+  const handleSave = async (form) => {
+    const editingId = modal.location?.id;
+    const res = editingId ? await updatePickupLocation(editingId, form) : await createPickupLocation(form);
+    const warning = (res?.data ?? res)?.warning;
+    await load();
+    setModal({ isOpen: false, location: null });
+    toast.success(editingId ? "Location updated" : "Location added");
+    if (warning) toast(warning, { icon: "⚠️", duration: 6000 });
   };
 
-  const handleDelete = () => {
-    const updatedLocations = locations.filter(
-      (l) => l.id !== deleteModal.locationId
-    );
-    setLocations(updatedLocations);
-    localStorage.setItem(
-      `vendor-${vendorId}-pickup-locations`,
-      JSON.stringify(updatedLocations)
-    );
-    setDeleteModal({ isOpen: false, locationId: null });
-    toast.success("Location deleted");
+  const makeDefault = async (row) => {
+    try {
+      await setDefaultPickupLocation(row.id);
+      await load();
+      toast.success(`${row.name} is now your default pickup address`);
+    } catch {
+      // api.js shows the reason
+    }
   };
 
-  const toggleActive = (locationId) => {
-    const updatedLocations = locations.map((l) =>
-      l.id === locationId ? { ...l, isActive: !l.isActive } : l
-    );
-    setLocations(updatedLocations);
-    localStorage.setItem(
-      `vendor-${vendorId}-pickup-locations`,
-      JSON.stringify(updatedLocations)
-    );
-    toast.success("Location status updated");
-  };
-
-  const setDefault = (locationId) => {
-    const updatedLocations = locations.map((l) => ({
-      ...l,
-      isDefault: l.id === locationId,
-    }));
-    setLocations(updatedLocations);
-    localStorage.setItem(
-      `vendor-${vendorId}-pickup-locations`,
-      JSON.stringify(updatedLocations)
-    );
-    toast.success("Default location updated");
+  const handleDelete = async () => {
+    if (!toDelete) return;
+    try {
+      await deletePickupLocation(toDelete.id);
+      await load();
+      toast.success("Location deleted");
+    } catch {
+      // api.js shows the reason
+    } finally {
+      setToDelete(null);
+    }
   };
 
   const columns = [
     {
       key: "name",
-      label: "Location Name",
+      label: "Location",
       sortable: true,
       render: (value, row) => (
         <div className="flex items-center gap-3">
-          <FiMapPin className="text-primary-600" />
+          <FiMapPin className="text-primary-600 flex-shrink-0" />
           <div>
             <span className="font-medium">{value}</span>
-            {row.isDefault && (
-              <span className="ml-2 text-xs px-2 py-0.5 bg-primary-100 text-primary-700 rounded">
-                Default
-              </span>
-            )}
+            {row.isDefault && <span className="ml-2 text-xs px-2 py-0.5 bg-primary-100 text-primary-700 rounded">Default</span>}
           </div>
         </div>
       ),
@@ -163,12 +126,10 @@ const PickupLocations = () => {
       key: "address",
       label: "Address",
       sortable: false,
-      render: (value) => (
+      render: (value, row) => (
         <div className="text-sm">
-          <p>{value.street}</p>
-          <p className="text-gray-500">
-            {value.city}, {value.state} {value.zipCode}
-          </p>
+          <p>{value}</p>
+          <p className="text-gray-500">{row.city}, {row.state} {row.zipCode}</p>
         </div>
       ),
     },
@@ -179,7 +140,7 @@ const PickupLocations = () => {
       render: (value, row) => (
         <div className="text-sm">
           <p>{value}</p>
-          <p className="text-gray-500">{row.email}</p>
+          {row.email && <p className="text-gray-500">{row.email}</p>}
         </div>
       ),
     },
@@ -188,10 +149,8 @@ const PickupLocations = () => {
       label: "Status",
       sortable: true,
       render: (value) => (
-        <span
-          className={`px-2 py-1 rounded-full text-xs font-semibold ${value ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-700"
-            }`}>
-          {value ? "Active" : "Inactive"}
+        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${value ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-700"}`}>
+          {value ? "Active" : "Off"}
         </span>
       ),
     },
@@ -200,15 +159,16 @@ const PickupLocations = () => {
       label: "Actions",
       sortable: false,
       render: (_, row) => (
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setLocationModal({ isOpen: true, location: row })}
-            className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors">
+        <div className="flex items-center gap-1">
+          {!row.isDefault && row.isActive && (
+            <button onClick={() => makeDefault(row)} className="flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-primary-700 hover:bg-primary-50 rounded-lg" title="Make default">
+              <FiStar /> Make default
+            </button>
+          )}
+          <button onClick={() => setModal({ isOpen: true, location: row })} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg" title="Edit">
             <FiEdit />
           </button>
-          <button
-            onClick={() => setDeleteModal({ isOpen: true, locationId: row.id })}
-            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors">
+          <button onClick={() => setToDelete(row)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg" title="Delete">
             <FiTrash2 />
           </button>
         </div>
@@ -217,87 +177,111 @@ const PickupLocations = () => {
   ];
 
   if (!vendorId) {
-    return (
-      <div className="text-center py-12">
-        <p className="text-gray-500">
-          Please log in to manage pickup locations
-        </p>
-      </div>
-    );
+    return <div className="text-center py-12 text-gray-500">Please log in to manage pickup locations</div>;
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="space-y-6">
+    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="lg:hidden">
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
-            Pickup Locations
-          </h1>
-          <p className="text-sm sm:text-base text-gray-600">
-            Manage your store pickup locations
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-1">Pickup Locations</h1>
+          <p className="text-sm text-gray-600">
+            The courier collects parcels from your <strong>default</strong> address. It is also where your Local and Same-state delivery zones are measured from.
           </p>
         </div>
         <button
-          onClick={() => setLocationModal({ isOpen: true, location: null })}
-          className="flex items-center gap-2 px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold">
-          <FiPlus />
-          <span>Add Location</span>
+          onClick={() => setModal({ isOpen: true, location: null })}
+          className="flex items-center gap-2 px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold whitespace-nowrap"
+        >
+          <FiPlus /> Add Location
         </button>
       </div>
 
-      {/* Search */}
-      <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-200">
-        <div className="relative">
-          <FiSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search locations..."
-            className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-          />
+      {loaded && !activeDefault && (
+        <div className="flex gap-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 text-sm">
+          <FiAlertTriangle className="flex-shrink-0 mt-0.5" />
+          <p>
+            {locations.length
+              ? "None of your locations is switched on. Turn one on so couriers can collect parcels."
+              : "Add a pickup address. Without it you can't book couriers, and Local / Same-state delivery charges can't be worked out."}
+          </p>
         </div>
-      </div>
+      )}
 
-      {/* Locations Table */}
+      {locations.length > 1 && (
+        <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-200">
+          <div className="relative">
+            <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by name, city, state or PIN"
+              className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
+            />
+          </div>
+        </div>
+      )}
+
       <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-        {filteredLocations.length > 0 ? (
-          <DataTable
-            data={filteredLocations}
-            columns={columns}
-            pagination={true}
-            itemsPerPage={10}
-          />
+        {filtered.length > 0 ? (
+          <DataTable data={filtered} columns={columns} pagination itemsPerPage={10} />
         ) : (
           <div className="text-center py-12">
             <FiMapPin className="mx-auto text-4xl text-gray-400 mb-4" />
-            <p className="text-gray-500 mb-4">No pickup locations found</p>
-            <button
-              onClick={() => setLocationModal({ isOpen: true, location: null })}
-              className="px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold">
-              Add Your First Location
-            </button>
+            {locations.length ? (
+              <p className="text-gray-500">No locations match "{searchQuery}"</p>
+            ) : (
+              <>
+                <p className="text-gray-500 mb-4">No pickup locations yet</p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {storeAddress && (
+                    <button
+                      onClick={() => setModal({ isOpen: true, location: null, prefill: storeAddress })}
+                      className="px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold"
+                    >
+                      Use my store address
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setModal({ isOpen: true, location: null })}
+                    className={storeAddress ? "px-4 py-2 border border-gray-300 rounded-lg font-semibold hover:bg-gray-50" : "px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold"}
+                  >
+                    {storeAddress ? "Enter a different address" : "Add Your First Location"}
+                  </button>
+                </div>
+                {storeAddress && (
+                  <p className="mt-3 text-xs text-gray-500">
+                    {storeAddress.address}, {storeAddress.city} {storeAddress.zipCode}. You can check and edit it before saving.
+                  </p>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
 
-      {/* Location Modal */}
-      <LocationModal
-        isOpen={locationModal.isOpen}
-        location={locationModal.location}
-        onClose={() => setLocationModal({ isOpen: false, location: null })}
-        onSave={handleSave}
-      />
+      {modal.isOpen && (
+        <LocationModal
+          location={modal.location}
+          prefill={modal.prefill}
+          states={states}
+          isOnlyLocation={!locations.some((l) => l.id !== modal.location?.id)}
+          onClose={() => setModal({ isOpen: false, location: null })}
+          onSave={handleSave}
+        />
+      )}
 
       <ConfirmModal
-        isOpen={deleteModal.isOpen}
-        onClose={() => setDeleteModal({ isOpen: false, locationId: null })}
+        isOpen={Boolean(toDelete)}
+        onClose={() => setToDelete(null)}
         onConfirm={handleDelete}
-        title="Delete Location?"
-        message="Are you sure you want to delete this pickup location? This action cannot be undone."
+        title="Delete location?"
+        message={
+          toDelete?.isDefault
+            ? `"${toDelete?.name}" is your default pickup address. Your oldest other active location becomes the default. Parcels already booked are not affected.`
+            : `Delete "${toDelete?.name}"? Parcels already booked are not affected.`
+        }
         confirmText="Delete"
         cancelText="Cancel"
         type="danger"
@@ -306,279 +290,124 @@ const PickupLocations = () => {
   );
 };
 
-// Location Modal Component
-const LocationModal = ({ isOpen, location, onClose, onSave }) => {
-  const [formData, setFormData] = useState({
-    name: "",
-    address: {
-      street: "",
-      city: "",
-      state: "",
-      zipCode: "",
-      country: "USA",
-    },
-    phone: "",
-    email: "",
-    isActive: true,
-    isDefault: false,
-    operatingHours: {
-      monday: { open: "09:00", close: "18:00", closed: false },
-      tuesday: { open: "09:00", close: "18:00", closed: false },
-      wednesday: { open: "09:00", close: "18:00", closed: false },
-      thursday: { open: "09:00", close: "18:00", closed: false },
-      friday: { open: "09:00", close: "18:00", closed: false },
-      saturday: { open: "10:00", close: "16:00", closed: false },
-      sunday: { open: "10:00", close: "16:00", closed: true },
-    },
-  });
+const LocationModal = ({ location, prefill, states, isOnlyLocation, onClose, onSave }) => {
+  const [form, setForm] = useState(location ? { ...location } : { ...EMPTY, ...(prefill || {}), isDefault: isOnlyLocation || Boolean(prefill?.isDefault) });
+  const [saving, setSaving] = useState(false);
+  const [pinHint, setPinHint] = useState("");
 
-  useEffect(() => {
-    if (location) {
-      setFormData(location);
-    } else {
-      setFormData({
-        name: "",
-        address: {
-          street: "",
-          city: "",
-          state: "",
-          zipCode: "",
-          country: "USA",
-        },
-        phone: "",
-        email: "",
-        isActive: true,
-        isDefault: false,
-        operatingHours: {
-          monday: { open: "09:00", close: "18:00", closed: false },
-          tuesday: { open: "09:00", close: "18:00", closed: false },
-          wednesday: { open: "09:00", close: "18:00", closed: false },
-          thursday: { open: "09:00", close: "18:00", closed: false },
-          friday: { open: "09:00", close: "18:00", closed: false },
-          saturday: { open: "10:00", close: "16:00", closed: false },
-          sunday: { open: "10:00", close: "16:00", closed: true },
-        },
-      });
-    }
-  }, [location, isOpen]);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    if (name.startsWith("address.")) {
-      const field = name.split(".")[1];
-      setFormData({
-        ...formData,
-        address: { ...formData.address, [field]: value },
-      });
-    } else {
-      setFormData({ ...formData, [name]: value });
+  // Fill the state from the PIN code (the seller can still change it).
+  const onPin = async (e) => {
+    const zipCode = e.target.value.replace(/\D/g, "").slice(0, 6);
+    setForm((f) => ({ ...f, zipCode }));
+    setPinHint("");
+    if (zipCode.length !== 6) return;
+    try {
+      const res = await api.get(`/pincode/${zipCode}`);
+      const info = res?.data;
+      const match = states.find((s) => s.toLowerCase() === String(info?.state || "").toLowerCase());
+      if (match) {
+        setForm((f) => (f.state ? f : { ...f, state: match }));
+        setPinHint(`${zipCode} is in ${match}${info?.metro ? ` (${info.metro})` : ""}.`);
+      }
+    } catch {
+      setPinHint("That doesn't look like a valid PIN code.");
     }
   };
 
-  const handleSubmit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (!formData.name || !formData.address.street || !formData.address.city) {
-      toast.error("Please fill in all required fields");
-      return;
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave(form);
+    } catch {
+      // api.js shows the reason; keep the form open
+    } finally {
+      setSaving(false);
     }
-    onSave(formData);
   };
-
-  if (!isOpen) return null;
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/50 z-50"
-          />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-              <div className="p-6 border-b border-gray-200">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xl font-bold text-gray-800">
-                    {location ? "Edit Location" : "Add Pickup Location"}
-                  </h2>
-                  <button
-                    onClick={onClose}
-                    className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-                    <FiX className="text-gray-500" />
-                  </button>
-                </div>
-              </div>
+    <>
+      <div onClick={onClose} className="fixed inset-0 bg-black/50 z-50" />
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
+        <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto pointer-events-auto">
+          <div className="p-6 border-b border-gray-200 flex items-center justify-between">
+            <h2 className="text-xl font-bold text-gray-800">{location ? "Edit Location" : "Add Pickup Location"}</h2>
+            <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-lg" aria-label="Close"><FiX className="text-gray-500" /></button>
+          </div>
 
-              <form onSubmit={handleSubmit} className="p-6 space-y-4">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Location Name <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="name"
-                    value={formData.name}
-                    onChange={handleChange}
-                    required
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    placeholder="e.g., Main Store, Warehouse"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Street Address <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="address.street"
-                    value={formData.address.street}
-                    onChange={handleChange}
-                    required
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      City <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      name="address.city"
-                      value={formData.address.city}
-                      onChange={handleChange}
-                      required
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      State
-                    </label>
-                    <input
-                      type="text"
-                      name="address.state"
-                      value={formData.address.state}
-                      onChange={handleChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Zip Code
-                    </label>
-                    <input
-                      type="text"
-                      name="address.zipCode"
-                      value={formData.address.zipCode}
-                      onChange={handleChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Country
-                    </label>
-                    <input
-                      type="text"
-                      name="address.country"
-                      value={formData.address.country}
-                      onChange={handleChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Phone
-                    </label>
-                    <input
-                      type="tel"
-                      name="phone"
-                      value={formData.phone}
-                      onChange={handleChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      name="email"
-                      value={formData.email}
-                      onChange={handleChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={formData.isActive}
-                      onChange={(e) =>
-                        setFormData({ ...formData, isActive: e.target.checked })
-                      }
-                      className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                    />
-                    <span className="text-sm text-gray-700">
-                      Active Location
-                    </span>
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={formData.isDefault}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          isDefault: e.target.checked,
-                        })
-                      }
-                      className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
-                    />
-                    <span className="text-sm text-gray-700">
-                      Set as Default
-                    </span>
-                  </label>
-                </div>
-
-                <div className="flex gap-3 pt-4">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors font-semibold">
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold">
-                    {location ? "Update Location" : "Add Location"}
-                  </button>
-                </div>
-              </form>
+          <form onSubmit={submit} className="p-6 space-y-4">
+            <div>
+              <label className={label}>Location name <span className="text-red-500">*</span></label>
+              <input className={input} value={form.name} onChange={set("name")} required maxLength={60} placeholder="e.g. Main store, Warehouse" />
             </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+            <div>
+              <label className={label}>Address <span className="text-red-500">*</span></label>
+              <textarea className={input} rows={2} value={form.address} onChange={set("address")} required minLength={10} maxLength={200} placeholder="Shop / house no., building, street, area" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className={label}>PIN code <span className="text-red-500">*</span></label>
+                <input className={input} value={form.zipCode} onChange={onPin} required inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} />
+              </div>
+              <div>
+                <label className={label}>City <span className="text-red-500">*</span></label>
+                <input className={input} value={form.city} onChange={set("city")} required />
+              </div>
+              <div>
+                <label className={label}>State <span className="text-red-500">*</span></label>
+                <select className={input} value={form.state} onChange={set("state")} required>
+                  <option value="">Choose state</option>
+                  {states.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </div>
+            </div>
+            {pinHint && <p className="-mt-2 text-xs text-gray-500">{pinHint}</p>}
+            <p className="-mt-2 text-xs text-gray-500">Country: India (couriers deliver within India only).</p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={label}>Mobile for courier pickup <span className="text-red-500">*</span></label>
+                <input className={input} type="tel" value={form.phone} onChange={set("phone")} required placeholder="10-digit mobile" />
+              </div>
+              <div>
+                <label className={label}>Email</label>
+                <input className={input} type="email" value={form.email} onChange={set("email")} />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={form.isActive} onChange={set("isActive")} className="w-4 h-4" />
+                Switched on (couriers can collect from here)
+              </label>
+              {!(location?.isDefault) && (
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" checked={form.isDefault} onChange={set("isDefault")} disabled={!form.isActive} className="w-4 h-4" />
+                  Make this my default pickup address
+                </label>
+              )}
+              {location?.isDefault && (
+                <p className="text-xs text-gray-500">This is your default. To change it, use "Make default" on another location.</p>
+              )}
+              {location && (
+                <p className="text-xs text-gray-500">Changing the address registers it again with the courier; parcels already booked keep the old address.</p>
+              )}
+            </div>
+
+            <div className="flex gap-3 pt-4">
+              <button type="button" onClick={onClose} className="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 font-semibold">Cancel</button>
+              <button type="submit" disabled={saving} className="flex-1 px-4 py-2 gradient-green text-white rounded-lg font-semibold disabled:opacity-60">
+                {saving ? "Saving..." : location ? "Update Location" : "Add Location"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </>
   );
 };
 

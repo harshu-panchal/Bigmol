@@ -33,6 +33,7 @@ const AssignDelivery = () => {
       limit: 100,
       status: "active",
       applicationStatus: "approved",
+      scope: "platform",
     });
     const firstRows = first?.data?.deliveryBoys || [];
     const totalPages = Number(first?.data?.pagination?.pages || 1);
@@ -46,6 +47,7 @@ const AssignDelivery = () => {
           limit: 100,
           status: "active",
           applicationStatus: "approved",
+          scope: "platform",
         })
       );
     }
@@ -98,12 +100,23 @@ const AssignDelivery = () => {
   const assignableOrders = useMemo(() => {
     return orders.filter((order) =>
       ASSIGNABLE_STATUSES.includes(String(order.status || "").toLowerCase())
+      && !(order?.vendorItems || []).some((g) => g?.deliveryMethod === "manual" || g?.deliveryBoyId)
     );
   }, [orders]);
 
+  const onlineRiders = useMemo(
+    () => deliveryBoys
+      .filter((b) => (b.onlineStatus || "offline") !== "offline")
+      .sort((a, b) => (a.onlineStatus === "busy") - (b.onlineStatus === "busy") || (a.stats?.pendingDeliveries || 0) - (b.stats?.pendingDeliveries || 0)),
+    [deliveryBoys],
+  );
+  const offlineCount = deliveryBoys.length - onlineRiders.length;
+
   const handleOpenAssign = (order) => {
     setSelectedOrder(order);
-    setSelectedDeliveryBoyId(String(order?.deliveryBoyId?._id || order?.deliveryBoyId || ""));
+    const current = String(order?.deliveryBoyId?._id || order?.deliveryBoyId || "");
+    // Pre-select the current rider only if they can still take it.
+    setSelectedDeliveryBoyId(deliveryBoys.some((b) => String(b.id || b._id) === current && (b.onlineStatus || "offline") !== "offline") ? current : "");
   };
 
   const handleAssign = async () => {
@@ -126,7 +139,12 @@ const AssignDelivery = () => {
       sortable: true,
       render: (value, row) => (
         <div>
-          <p className="font-semibold text-gray-800">{value || row._id}</p>
+          <p className="font-semibold text-gray-800">
+            {value || row._id}
+            {(row?.shippingMethod === "same_day" || (row?.vendorItems || []).some((g) => g?.shippingMethod === "same_day")) && (
+              <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">Same-day</span>
+            )}
+          </p>
           <p className="text-xs text-gray-500">{row?.shippingAddress?.name || "N/A"}</p>
         </div>
       ),
@@ -262,13 +280,19 @@ const AssignDelivery = () => {
                   value={selectedDeliveryBoyId}
                   onChange={(e) => setSelectedDeliveryBoyId(e.target.value)}
                   options={[
-                    { value: "", label: "Select Delivery Boy" },
-                    ...deliveryBoys.map((boy) => ({
+                    { value: "", label: onlineRiders.length ? "Select a rider" : "No rider is online" },
+                    // Only riders who are online can take an order; free riders first.
+                    ...onlineRiders.map((boy) => ({
                       value: String(boy.id || boy._id),
-                      label: `${boy.name} (${boy.status || 'offline'}) - ${boy.phone || "N/A"}`,
+                      label: `${boy.name}${boy.onlineStatus === "busy" ? " · busy" : ""} · ${boy.stats?.pendingDeliveries || 0} open · ${boy.phone || "no phone"}`,
                     })),
                   ]}
                 />
+                {offlineCount > 0 && (
+                  <p className="mt-2 text-xs text-gray-500">
+                    {offlineCount} rider{offlineCount === 1 ? " is" : "s are"} offline and not listed.
+                  </p>
+                )}
                 <div className="mt-5 flex items-center justify-end gap-2">
                   <button
                     type="button"

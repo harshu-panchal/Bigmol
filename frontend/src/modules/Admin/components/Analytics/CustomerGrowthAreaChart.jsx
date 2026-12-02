@@ -55,7 +55,7 @@ const CustomerGrowthAreaChart = ({ data = [], period = 'month' }) => {
           <p className="text-xs sm:text-sm text-gray-500 mt-1">Total customer base over time</p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-full bg-gradient-to-r from-pink-500 to-rose-500"></div>
+          <div className="w-3 h-3 rounded-full bg-pink-500"></div>
           <span className="text-xs text-gray-600">Customers</span>
         </div>
       </div>

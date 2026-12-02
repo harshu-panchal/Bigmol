@@ -22,6 +22,7 @@ const seedDelivery = async () => {
       existing.phone = existing.phone || '+1234567000';
       existing.password = 'delivery123';
       existing.isActive = true;
+      existing.applicationStatus = 'approved';
       existing.isAvailable = true;
       existing.status = 'available';
       existing.vehicleType = existing.vehicleType || 'Bike';
@@ -35,6 +36,7 @@ const seedDelivery = async () => {
         password: 'delivery123',
         phone: '+1234567000',
         isActive: true,
+        applicationStatus: 'approved',
         isAvailable: true,
         status: 'available',
         vehicleType: 'Bike',

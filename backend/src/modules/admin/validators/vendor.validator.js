@@ -16,11 +16,19 @@ export const vendorIdParamSchema = Joi.object({
 export const vendorStatusUpdateSchema = Joi.object({
     status: Joi.string().valid('approved', 'suspended', 'rejected').required(),
     reason: Joi.string().trim().allow('').max(500).optional(),
+    documentsChecked: Joi.boolean().optional(),
+    cancelOpenOrders: Joi.boolean().optional(),
 });
 
-export const vendorCommissionUpdateSchema = Joi.object({
-    commissionRate: Joi.number().min(0).max(100).required(),
+export const vendorDocumentsVerifySchema = Joi.object({
+    verified: Joi.boolean().required(),
 });
+
+// commissionPercent (12 = 12%) is preferred; commissionRate is the older fraction (0.12).
+export const vendorCommissionUpdateSchema = Joi.object({
+    commissionPercent: Joi.number().min(0).max(100).optional(),
+    commissionRate: Joi.number().min(0).max(1).optional(),
+}).or('commissionPercent', 'commissionRate');
 
 export const vendorCommissionsQuerySchema = Joi.object({
     page: Joi.number().integer().min(1).optional(),

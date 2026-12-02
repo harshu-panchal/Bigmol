@@ -95,7 +95,7 @@ const VendorBadge = ({
   );
 
   const className =
-    "inline-flex items-center gap-1.5 bg-gradient-to-r from-primary-50 to-primary-100 hover:from-primary-100 hover:to-primary-200 text-primary-700 rounded-lg transition-all duration-300 border border-primary-200/50 shadow-sm hover:shadow-md";
+    "inline-flex items-center gap-1.5 bg-primary-50 hover:from-primary-100 hover:to-primary-200 text-primary-700 rounded-lg transition-all duration-300 border border-primary-200/50 shadow-sm hover:shadow-md";
 
   if (disableLink) {
     return (

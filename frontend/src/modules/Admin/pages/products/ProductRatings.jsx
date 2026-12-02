@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { FiStar, FiSearch, FiEye, FiX, FiTrash2 } from "react-icons/fi";
+import { FiStar, FiSearch, FiEye, FiX, FiTrash2, FiChevronLeft, FiChevronRight } from "react-icons/fi";
 import { motion } from "framer-motion";
 import DataTable from "../../components/DataTable";
 import Badge from "../../../../shared/components/Badge";
@@ -18,6 +18,18 @@ const ProductRatings = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  // Search only after typing pauses, not on every key.
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageInfo, setPageInfo] = useState({ total: 0, pages: 1 });
+  const PAGE_SIZE = 20;
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => { setPage(1); }, [debouncedSearch, statusFilter]);
   const [selectedRating, setSelectedRating] = useState(null);
   const [deleteModal, setDeleteModal] = useState({
     isOpen: false,
@@ -28,9 +40,10 @@ const ProductRatings = () => {
     setIsLoading(true);
     try {
       const params = {
-        search: searchQuery || undefined,
+        search: debouncedSearch || undefined,
         status: statusFilter === "all" ? undefined : statusFilter,
-        limit: 200,
+        page,
+        limit: PAGE_SIZE,
       };
       const response = await getAllReviews(params);
       const reviewRows = response.data?.reviews || [];
@@ -39,6 +52,8 @@ const ProductRatings = () => {
         date: row.createdAt || row.date,
       }));
       setRatings(normalizedRows);
+      const p = response.data?.pagination || {};
+      setPageInfo({ total: Number(p.total) || normalizedRows.length, pages: Math.max(1, Number(p.pages) || 1) });
     } catch (error) {
       setRatings([]);
     } finally {
@@ -48,7 +63,8 @@ const ProductRatings = () => {
 
   useEffect(() => {
     loadRatings();
-  }, [searchQuery, statusFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, statusFilter, page]);
 
   const filteredRatings = ratings;
 
@@ -224,12 +240,25 @@ const ProductRatings = () => {
         {isLoading ? (
           <div className="p-8 text-center text-gray-500">Loading ratings...</div>
         ) : (
-          <DataTable
-            data={filteredRatings}
-            columns={columns}
-            pagination={true}
-            itemsPerPage={10}
-          />
+          <>
+            <DataTable
+              data={filteredRatings}
+              columns={columns}
+              pagination={false}
+            />
+            {pageInfo.total > 0 && (
+              <div className="flex items-center justify-between gap-3 mt-4 text-sm">
+                <p className="text-gray-600 tabular-nums">
+                  {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, pageInfo.total)} of {pageInfo.total.toLocaleString("en-IN")} reviews
+                </p>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setPage((p) => p - 1)} disabled={page <= 1 || isLoading} className="p-2 rounded-lg border border-gray-300 disabled:opacity-40" aria-label="Previous page"><FiChevronLeft /></button>
+                  <span className="tabular-nums text-gray-700">Page {page} of {pageInfo.pages}</span>
+                  <button type="button" onClick={() => setPage((p) => p + 1)} disabled={page >= pageInfo.pages || isLoading} className="p-2 rounded-lg border border-gray-300 disabled:opacity-40" aria-label="Next page"><FiChevronRight /></button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 

@@ -20,7 +20,7 @@ const CustomerCard = ({ customer, onView }) => {
           )}
         </div>
         <Badge variant={customer.status === 'active' ? 'success' : 'error'}>
-          {customer.status}
+          {customer.status === 'active' ? 'Active' : 'Blocked'}
         </Badge>
       </div>
 

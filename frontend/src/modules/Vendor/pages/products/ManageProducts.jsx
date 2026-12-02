@@ -1,13 +1,13 @@
 import { useState, useMemo, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { FiSearch, FiEdit, FiTrash2 } from "react-icons/fi";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { FiSearch, FiEdit, FiTrash2, FiPlus } from "react-icons/fi";
 import { motion } from "framer-motion";
 import DataTable from "../../../Admin/components/DataTable";
 import ExportButton from "../../../Admin/components/ExportButton";
 import Badge from "../../../../shared/components/Badge";
 import ConfirmModal from "../../../Admin/components/ConfirmModal";
 import AnimatedSelect from "../../../Admin/components/AnimatedSelect";
-import { formatPrice } from "../../../../shared/utils/helpers";
+import { formatPrice, getPlaceholderImage } from "../../../../shared/utils/helpers";
 import { useVendorAuthStore } from "../../store/vendorAuthStore";
 import { useVendorProductStore } from "../../store/vendorProductStore";
 import { useCategoryStore } from "../../../../shared/store/categoryStore";
@@ -19,7 +19,9 @@ const ManageProducts = () => {
   const { categories, initialize: initCategories } = useCategoryStore();
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedStatus, setSelectedStatus] = useState("all");
+  const [searchParams] = useSearchParams();
+  // ?stock=low_stock lets the dashboard open a pre-filtered list.
+  const [selectedStatus, setSelectedStatus] = useState(searchParams.get("stock") || "all");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [deleteModal, setDeleteModal] = useState({
     isOpen: false,
@@ -77,7 +79,7 @@ const ManageProducts = () => {
             alt={value}
             className="w-10 h-10 object-cover rounded-lg"
             onError={(e) => {
-              e.target.src = "https://via.placeholder.com/50x50?text=Product";
+              e.target.src = getPlaceholderImage(50, 50, "Product");
             }}
           />
           <span className="font-medium">{value}</span>
@@ -86,15 +88,9 @@ const ManageProducts = () => {
     },
     {
       key: "price",
-      label: "Retail Price",
+      label: "Price",
       sortable: true,
       render: (value) => formatPrice(value),
-    },
-    {
-      key: "wholesalePrice",
-      label: "Wholesale Price",
-      sortable: true,
-      render: (value) => value ? formatPrice(value) : "N/A",
     },
     {
       key: "stockQuantity",
@@ -166,7 +162,7 @@ const ManageProducts = () => {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between lg:justify-end gap-4">
         <div className="lg:hidden">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
             Manage Products
@@ -175,6 +171,12 @@ const ManageProducts = () => {
             View, edit, and manage your product catalog
           </p>
         </div>
+        <button
+          onClick={() => navigate("/vendor/products/add-product")}
+          className="flex items-center gap-2 px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold text-sm self-end sm:self-auto">
+          <FiPlus />
+          <span>Add Product</span>
+        </button>
       </div>
 
       <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
@@ -222,14 +224,13 @@ const ManageProducts = () => {
               <span>Add New Product</span>
             </button>
 
-            <div className="w-full sm:w-auto">
+            <div className="w-full sm:w-auto sm:ml-auto">
               <ExportButton
                 data={filteredProducts}
                 headers={[
                   { label: "ID", accessor: (row) => String(row._id ?? row.id) },
                   { label: "Name", accessor: (row) => row.name },
-                  { label: "Retail Price", accessor: (row) => formatPrice(row.price) },
-                  { label: "Wholesale Price", accessor: (row) => row.wholesalePrice ? formatPrice(row.wholesalePrice) : "N/A" },
+                  { label: "Price", accessor: (row) => formatPrice(row.price) },
                   { label: "Stock", accessor: (row) => row.stockQuantity || 0 },
                   { label: "Status", accessor: (row) => row.stock || "N/A" },
                 ]}

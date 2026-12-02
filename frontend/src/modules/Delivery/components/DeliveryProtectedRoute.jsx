@@ -13,31 +13,37 @@ const decodeJwtPayload = (token) => {
   }
 };
 
+const isTokenValid = (token) => {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload !== 'object') return false;
+  if (typeof payload.exp !== 'number') return false;
+  return Date.now() < payload.exp * 1000;
+};
+
 const DeliveryProtectedRoute = ({ children }) => {
-  const { isAuthenticated, token } = useDeliveryAuthStore();
+  const { deliveryBoy } = useDeliveryAuthStore();
   const location = useLocation();
-  const accessToken = token || localStorage.getItem('delivery-token');
+  const accessToken = localStorage.getItem('delivery-token');
+  const refreshToken = localStorage.getItem('delivery-refresh-token');
   const payload = decodeJwtPayload(accessToken);
-  const role = String(payload?.role || '').toLowerCase();
-  const tokenExpiryMs =
-    typeof payload?.exp === 'number' ? payload.exp * 1000 : null;
-  const isExpired = tokenExpiryMs ? Date.now() >= tokenExpiryMs : false;
+  const hasValidAccess = Boolean(accessToken && isTokenValid(accessToken));
+  const hasValidRefresh = Boolean(refreshToken && isTokenValid(refreshToken));
+  const role = String(payload?.role || (hasValidRefresh && deliveryBoy ? 'delivery' : '')).toLowerCase();
 
-  if (!isAuthenticated || !accessToken) {
-    return <Navigate to="/delivery/login" state={{ from: location }} replace />;
-  }
-
-  if (isExpired) {
+  const clearDeliveryAuth = () => {
     localStorage.removeItem('delivery-token');
     localStorage.removeItem('delivery-refresh-token');
     localStorage.removeItem('delivery-auth-storage');
+    useDeliveryAuthStore.setState({ deliveryBoy: null, token: null, refreshToken: null, isAuthenticated: false });
+  };
+
+  if ((!hasValidAccess && !hasValidRefresh) || (accessToken && !payload)) {
+    clearDeliveryAuth();
     return <Navigate to="/delivery/login" state={{ from: location }} replace />;
   }
 
-  if (role && role !== 'delivery') {
-    localStorage.removeItem('delivery-token');
-    localStorage.removeItem('delivery-refresh-token');
-    localStorage.removeItem('delivery-auth-storage');
+  if (role !== 'delivery') {
+    clearDeliveryAuth();
     return <Navigate to="/delivery/login" state={{ from: location }} replace />;
   }
 

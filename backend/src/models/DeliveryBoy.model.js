@@ -17,6 +17,8 @@ const deliveryBoySchema = new mongoose.Schema(
         vehicleType: { type: String, trim: true },
         vehicleNumber: { type: String, trim: true },
         avatar: { type: String },
+        vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', default: null, index: true },
+        createdByRole: { type: String, enum: ['admin', 'vendor', 'self'], default: 'self' },
         applicationStatus: {
             type: String,
             enum: ['pending', 'approved', 'rejected'],
@@ -31,6 +33,8 @@ const deliveryBoySchema = new mongoose.Schema(
         resetOtp: { type: String, select: false },
         resetOtpExpiry: { type: Date, select: false },
         resetOtpVerified: { type: Boolean, default: false, select: false },
+        resetOtpAttempts: { type: Number, default: 0, select: false },
+        passwordChangedAt: { type: Date },
         refreshTokenHash: { type: String, select: false },
         refreshTokenExpiresAt: { type: Date, select: false },
         isActive: { type: Boolean, default: true },
@@ -54,6 +58,9 @@ const deliveryBoySchema = new mongoose.Schema(
 deliveryBoySchema.pre('save', async function (next) {
     if (!this.isModified('password')) return next();
     this.password = await bcrypt.hash(this.password, 12);
+    if (!this.isNew && !this.isModified('passwordChangedAt')) {
+        this.passwordChangedAt = new Date(Date.now() - 1000);
+    }
     next();
 });
 
@@ -61,8 +68,9 @@ deliveryBoySchema.methods.comparePassword = async function (candidatePassword) {
     return bcrypt.compare(candidatePassword, this.password);
 };
 
-deliveryBoySchema.index({ email: 1 });
 deliveryBoySchema.index({ isActive: 1, status: 1 });
+deliveryBoySchema.index({ vendorId: 1, createdAt: -1 });
+deliveryBoySchema.index({ phone: 1 });
 
 const DeliveryBoy = mongoose.model('DeliveryBoy', deliveryBoySchema);
 export default DeliveryBoy;

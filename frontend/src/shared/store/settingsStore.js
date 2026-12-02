@@ -97,6 +97,7 @@ const defaultSettings = {
   },
   homepage: {
     heroBannerEnabled: true,
+    heroImage: "",
     sections: {
       mostPopular: { enabled: true, order: 1 },
       trending: { enabled: true, order: 2 },
@@ -152,6 +153,7 @@ const defaultSettings = {
 export const useSettingsStore = create((set, get) => ({
   settings: defaultSettings,
   isLoading: false,
+  hasLoaded: false,
   error: null,
 
   // Initialize settings (fetch from backend)
@@ -163,15 +165,16 @@ export const useSettingsStore = create((set, get) => ({
         // Merge fetched settings into default settings
         set({ 
           settings: { ...defaultSettings, ...response.data }, 
-          isLoading: false 
+          isLoading: false,
+          hasLoaded: true,
         });
       } else {
-        set({ settings: defaultSettings, isLoading: false });
+        set({ settings: defaultSettings, isLoading: false, hasLoaded: true });
       }
     } catch (error) {
       console.error("Failed to load settings from server:", error);
       // Fallback to default but set error
-      set({ settings: defaultSettings, isLoading: false, error: error.message });
+      set({ settings: defaultSettings, isLoading: false, hasLoaded: true, error: error.message });
     }
   },
 

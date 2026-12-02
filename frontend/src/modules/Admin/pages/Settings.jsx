@@ -41,10 +41,10 @@ const Settings = () => {
   const tabs = [
     { id: 'general', label: 'General', icon: FiSettings, component: GeneralSettings, route: '/admin/settings/general' },
     { id: 'payment-shipping', label: 'Payment & Shipping', icon: FiCreditCard, component: PaymentShippingSettings, route: '/admin/settings/payment-shipping' },
-    { id: 'orders-customers', label: 'Orders & Customers', icon: FiShoppingBag, component: OrdersCustomersSettings, route: '/admin/settings/orders-customers' },
+    { id: 'orders-customers', label: 'Orders', icon: FiShoppingBag, component: OrdersCustomersSettings, route: '/admin/settings/orders-customers' },
     { id: 'products-inventory', label: 'Products & Inventory', icon: FiPackage, component: ProductsInventorySettings, route: '/admin/settings/products-inventory' },
     { id: 'content-features', label: 'Content & Features', icon: FiFileText, component: ContentFeaturesSettings, route: '/admin/settings/content-features' },
-    { id: 'notifications-seo', label: 'Notifications & SEO', icon: FiBell, component: NotificationsSEOSettings, route: '/admin/settings/notifications-seo' },
+    { id: 'notifications-seo', label: 'Emails, Alerts & SEO', icon: FiBell, component: NotificationsSEOSettings, route: '/admin/settings/notifications-seo' },
   ];
 
   const ActiveComponent = tabs.find((tab) => tab.id === activeTab)?.component || GeneralSettings;

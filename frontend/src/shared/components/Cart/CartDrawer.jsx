@@ -85,6 +85,7 @@ const CartDrawer = () => {
               <h2 className="text-xl font-bold text-gray-800">Shopping Cart</h2>
               <button
                 onClick={toggleCart}
+                aria-label="Close cart"
                 className="p-2 hover:bg-gray-100 rounded-full transition-colors">
                 <FiX className="text-xl text-gray-600" />
               </button>
@@ -108,8 +109,8 @@ const CartDrawer = () => {
                     {itemsByVendor.map((vendorGroup, vendorIndex) => (
                       <div key={vendorGroup.vendorId} className="space-y-3">
                         {/* Vendor Header */}
-                        <div className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-primary-50 to-primary-100 rounded-lg border border-primary-200/50 shadow-sm">
-                          <div className="w-6 h-6 rounded-full bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center flex-shrink-0">
+                        <div className="flex items-center gap-2 px-3 py-2 bg-primary-50 rounded-lg border border-primary-200/50 shadow-sm">
+                          <div className="w-6 h-6 rounded-full bg-primary-400 flex items-center justify-center flex-shrink-0">
                             <FiShoppingBag className="text-white text-xs" />
                           </div>
                           <span className="text-sm font-bold text-primary-700 flex-1">

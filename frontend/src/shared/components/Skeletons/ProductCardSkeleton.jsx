@@ -2,7 +2,7 @@ const ProductCardSkeleton = () => {
   return (
     <div className="bg-white rounded-2xl overflow-hidden h-full flex flex-col shadow-sm border border-gray-100">
       {/* Square Image Skeleton */}
-      <div className="w-full aspect-square bg-gradient-to-br from-gray-200 to-gray-300 relative overflow-hidden">
+      <div className="w-full aspect-square bg-gray-200 relative overflow-hidden">
         <div className="absolute inset-0 shimmer"></div>
       </div>
 

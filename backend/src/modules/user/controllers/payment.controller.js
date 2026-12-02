@@ -4,6 +4,14 @@ import ApiError from '../../../utils/ApiError.js';
 import Order from '../../../models/Order.model.js';
 import razorpayInstance from '../../../config/razorpay.js';
 import crypto from 'crypto';
+import { recordPaymentCaptured, recordHistory } from '../../../services/orderLifecycle.service.js';
+
+const sameHexSignature = (provided, expectedHex) => {
+    if (!provided || !expectedHex) return false;
+    const a = Buffer.from(String(provided), 'utf8');
+    const b = Buffer.from(String(expectedHex), 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
 
 // verify-payment
 export const verifyPayment = asyncHandler(async (req, res) => {
@@ -16,20 +24,16 @@ export const verifyPayment = asyncHandler(async (req, res) => {
         if (!razorpay_payment_id) missing.push('razorpay_payment_id');
         if (!razorpay_signature) missing.push('razorpay_signature');
 
-        console.error('[Payment Verification] Missing required fields:', {
-            missing,
-            received_body: req.body
-        });
-        
         throw new ApiError(400, `Missing payment fields: ${missing.join(', ')}`);
     }
 
-    // 2. Find order
-    const order = await Order.findOne({ razorpayOrderId: razorpay_order_id });
+    // 2. Find order owned by authenticated customer
+    const order = await Order.findOne({
+        razorpayOrderId: razorpay_order_id,
+        userId: req.user.id,
+        isDeleted: { $ne: true },
+    });
     if (!order) {
-        if (process.env.NODE_ENV !== 'production') {
-            console.error(`[Payment Verification] Order not found for Razorpay Order ID: ${razorpay_order_id}`);
-        }
         throw new ApiError(404, 'Order not found');
     }
 
@@ -47,92 +51,83 @@ export const verifyPayment = asyncHandler(async (req, res) => {
         throw new ApiError(500, 'Payment configuration error');
     }
 
-    const text = razorpay_order_id + "|" + razorpay_payment_id;
+    const text = `${razorpay_order_id}|${razorpay_payment_id}`;
     const generated_signature = crypto
         .createHmac('sha256', secret)
-        .update(text.toString())
+        .update(text)
         .digest('hex');
 
-    if (generated_signature === razorpay_signature) {
-        order.razorpayPaymentId = razorpay_payment_id;
-        order.razorpaySignature = razorpay_signature;
-
-        // For EMI, check if it was a down payment
-        if (order.downPaymentAmount > 0) {
-            order.paymentStatus = 'partially_paid';
-            if (order.emiDetails) {
-                order.emiDetails.emiStatus = 'approved';
-            }
-        } else {
-            order.paymentStatus = 'paid';
-        }
-
-        order.status = 'processing';
-        
-        // If it's an EMI payment, we might want to store more details if provided
-        if (req.body.emi_details) {
-            order.emiDetails = {
-                ...order.emiDetails,
-                ...req.body.emi_details
-            };
-        }
-
-        await order.save();
-
-        res.status(200).json(
-            new ApiResponse(200, order, 'Payment verified successfully')
-        );
-    } else {
-        // 5. Signature mismatch
+    if (!sameHexSignature(razorpay_signature, generated_signature)) {
         if (process.env.NODE_ENV !== 'production') {
-            console.error('[Payment Verification] Signature mismatch:', {
-                expected: generated_signature,
-                received: razorpay_signature
-            });
+            console.error('[Payment Verification] Signature mismatch for', razorpay_order_id);
         }
-        
-        order.paymentStatus = 'failed';
-        await order.save();
         throw new ApiError(400, 'Invalid signature');
     }
+
+    const updated = await recordPaymentCaptured(order, {
+        paymentId: razorpay_payment_id,
+        signature: razorpay_signature,
+        source: 'checkout',
+    });
+
+    if (updated.status === 'cancelled') {
+        throw new ApiError(409, 'This order had already expired, so your payment is being refunded. Please place the order again.');
+    }
+    res.status(200).json(new ApiResponse(200, updated, 'Payment verified successfully'));
 });
 
 // Razorpay Webhook
 export const handleWebhook = asyncHandler(async (req, res) => {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
     const signature = req.headers['x-razorpay-signature'];
+    if (!secret || !signature) {
+        return res.status(400).send('Webhook not configured');
+    }
 
+    const payloadBuffer = Buffer.isBuffer(req.rawBody)
+        ? req.rawBody
+        : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
     const expectedSignature = crypto
         .createHmac('sha256', secret)
-        .update(JSON.stringify(req.body))
+        .update(payloadBuffer)
         .digest('hex');
 
-    if (signature !== expectedSignature) {
+    if (!sameHexSignature(signature, expectedSignature)) {
         return res.status(400).send('Invalid signature');
     }
 
     const event = req.body.event;
-    const payment = req.body.payload.payment.entity;
-    const orderId = payment.order_id;
+    const payment = req.body?.payload?.payment?.entity;
+    if (!payment?.order_id) return res.status(200).json({ status: 'ignored' });
 
-    const order = await Order.findOne({ razorpayOrderId: orderId });
+    const order = await Order.findOne({ razorpayOrderId: payment.order_id, isDeleted: { $ne: true } });
     if (!order) return res.status(200).send('Order not found');
 
     if (event === 'payment.captured' || event === 'order.paid') {
-        order.paymentStatus = 'paid';
-        order.status = 'processing';
-        order.razorpayPaymentId = payment.id;
-        
-        // Handle EMI details from metadata/payload if available
-        if (payment.method === 'emi') {
-            order.paymentMethod = 'emi';
-            // Razorpay payment entity might have emi details
-            // order.emiDetails = ...
+        const expectedCharge =
+            order.paymentMethod === 'emi' && Number(order.downPaymentAmount) > 0
+                ? Number(order.downPaymentAmount)
+                : Number(order.total || 0);
+        const expectedPaise = Math.round(expectedCharge * 100);
+        const capturedPaise = Number(payment.amount);
+        const currency = String(payment.currency || 'INR').toUpperCase();
+        if (currency !== 'INR' || !Number.isFinite(capturedPaise) || Math.abs(capturedPaise - expectedPaise) > 1) {
+            console.error('[Razorpay Webhook] Amount/currency mismatch:', {
+                orderId: order.orderId,
+                expectedPaise,
+                capturedPaise,
+                currency,
+            });
+            return res.status(200).json({ status: 'amount_mismatch' });
         }
-    } else if (event === 'payment.failed') {
+        if (payment.method === 'emi') order.paymentMethod = 'emi';
+        await recordPaymentCaptured(order, { paymentId: payment.id, source: 'webhook' });
+    } else if (event === 'payment.failed' && order.paymentStatus === 'pending') {
+        // The customer can retry in the popup; the expiry job cancels the order if they never do.
+        recordHistory(order, { scope: 'payment', from: 'pending', to: 'failed', role: 'system', note: payment.error_description || 'Payment failed' });
         order.paymentStatus = 'failed';
+        await order.save();
     }
 
-    await order.save();
     res.status(200).json({ status: 'ok' });
 });

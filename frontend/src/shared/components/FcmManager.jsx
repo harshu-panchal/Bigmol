@@ -1,35 +1,62 @@
 import { useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { toast } from 'react-hot-toast';
-import {
-  ensureFcmToken,
-  startForegroundMessageListener,
-} from '../firebase/messaging';
+import { useLocation, useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
+
+const AUTH_PATHS = [
+  '/login',
+  '/register',
+  '/verification',
+  '/forgot-password',
+  '/reset-password',
+];
+
+const hasSessionForPath = (pathname = '/') => {
+  if (AUTH_PATHS.some((p) => pathname.endsWith(p))) return false;
+  if (pathname.startsWith('/vendor')) return Boolean(localStorage.getItem('vendor-token'));
+  if (pathname.startsWith('/delivery')) return Boolean(localStorage.getItem('delivery-token'));
+  if (pathname.startsWith('/admin')) return false;
+  return Boolean(localStorage.getItem('token'));
+};
 
 const FcmManager = () => {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const activeSession = hasSessionForPath(pathname);
 
   useEffect(() => {
+    if (!activeSession) return undefined;
     let unsubscribe = () => {};
     let unmounted = false;
 
     const boot = async () => {
       try {
-        // If permission already granted, save immediately (no prompt).
+        if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') return;
+        const { ensureFcmToken, startForegroundMessageListener } = await import('../firebase/messaging');
         await ensureFcmToken({ forcePrompt: false });
         if (unmounted) return;
         unsubscribe = await startForegroundMessageListener(
           (link) => navigate(link),
           ({ title, body, link }) => {
             const message = title + (body ? `: ${body}` : '');
-            toast(message, {
-              duration: 4500,
-              ...(link
-                ? {
-                    onClick: () => navigate(link),
-                  }
-                : {}),
-            });
+            if (link && String(link).startsWith('/')) {
+              toast(
+                (t) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toast.dismiss(t.id);
+                      navigate(link);
+                    }}
+                    className="text-left text-sm font-medium text-gray-900 hover:underline focus:outline-none"
+                  >
+                    {message}
+                  </button>
+                ),
+                { duration: 4500 }
+              );
+            } else {
+              toast(message, { duration: 4500 });
+            }
           }
         );
       } catch {
@@ -43,46 +70,7 @@ const FcmManager = () => {
       unmounted = true;
       unsubscribe?.();
     };
-  }, [navigate]);
-
-  useEffect(() => {
-    const showEnableToast = () => {
-      if (typeof Notification === 'undefined') return;
-      if (Notification.permission !== 'default') return;
-
-      toast((t) => (
-        <div className="flex items-center gap-3">
-          <div className="text-sm">
-            <div className="font-semibold">Enable notifications?</div>
-            <div className="opacity-80">Get order and account updates instantly.</div>
-          </div>
-          <button
-            className="ml-auto rounded bg-white/10 px-3 py-2 text-sm hover:bg-white/15"
-            onClick={() => {
-              toast.dismiss(t.id);
-              ensureFcmToken({ forcePrompt: true }).catch(() => {});
-            }}
-            type="button"
-          >
-            Enable
-          </button>
-        </div>
-      ), { duration: 10000 });
-    };
-
-    const onPromptRequest = () => showEnableToast();
-
-    // Called explicitly after successful login/verify to guarantee a real user click.
-    window.addEventListener('fcm:prompt', onPromptRequest);
-
-    // Backward compatible fallback: first user click after app load.
-    window.addEventListener('click', showEnableToast, { once: true });
-
-    return () => {
-      window.removeEventListener('fcm:prompt', onPromptRequest);
-      window.removeEventListener('click', showEnableToast);
-    };
-  }, []);
+  }, [navigate, activeSession]);
 
   return null;
 };

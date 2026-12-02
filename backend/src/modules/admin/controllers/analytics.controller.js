@@ -4,6 +4,27 @@ import Order from '../../../models/Order.model.js';
 import User from '../../../models/User.model.js';
 import Vendor from '../../../models/Vendor.model.js';
 import Product from '../../../models/Product.model.js';
+import { PAYMENT_CLEARED_FILTER } from '../../../services/orderLifecycle.service.js';
+
+const REVENUE_MATCH_BASE = {
+    isDeleted: { $ne: true },
+    status: { $nin: ['cancelled', 'returned'] },
+    ...PAYMENT_CLEARED_FILTER,
+};
+
+const parseCreatedAtRange = (startDate, endDate) => {
+    if (!startDate && !endDate) return null;
+    const range = {};
+    if (startDate) {
+        const sd = new Date(startDate);
+        if (!Number.isNaN(sd.getTime())) range.$gte = sd;
+    }
+    if (endDate) {
+        const ed = new Date(endDate);
+        if (!Number.isNaN(ed.getTime())) range.$lte = new Date(ed.setHours(23, 59, 59, 999));
+    }
+    return Object.keys(range).length > 0 ? range : null;
+};
 
 // Simple memory cache for analytics
 const analyticsCache = new Map();
@@ -64,13 +85,13 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
             Vendor.countDocuments({ status: 'approved' }),
             Product.countDocuments({ isActive: true }),
             Order.aggregate([
-                { $match: { ...activeOrderFilter, status: { $ne: 'cancelled' }, createdAt: { $gte: startDate } } }, 
+                { $match: { ...REVENUE_MATCH_BASE, createdAt: { $gte: startDate } } }, 
                 { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } }
             ]),
             Order.countDocuments({ ...activeOrderFilter, status: 'pending' }),
             // Previous period for comparison
             Order.aggregate([
-                { $match: { ...activeOrderFilter, status: { $ne: 'cancelled' }, createdAt: { $gte: prevStartDate, $lt: startDate } } }, 
+                { $match: { ...REVENUE_MATCH_BASE, createdAt: { $gte: prevStartDate, $lt: startDate } } }, 
                 { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } }
             ]),
             Order.countDocuments({ ...activeOrderFilter, createdAt: { $gte: prevStartDate, $lt: startDate } }),
@@ -116,12 +137,9 @@ export const getRevenueData = asyncHandler(async (req, res) => {
 
     const revenue = await withCache(cacheKey, async () => {
         const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-        const match = { isDeleted: { $ne: true }, status: { $ne: 'cancelled' } };
-        if (startDate || endDate) {
-            match.createdAt = {};
-            if (startDate) match.createdAt.$gte = new Date(startDate);
-            if (endDate) match.createdAt.$lte = new Date(new Date(endDate).setHours(23, 59, 59, 999));
-        }
+        const match = { ...REVENUE_MATCH_BASE };
+        const createdAt = parseCreatedAtRange(startDate, endDate);
+        if (createdAt) match.createdAt = createdAt;
 
         const pipeline = [
             { $match: match },
@@ -158,7 +176,7 @@ export const getOrderStatusBreakdown = asyncHandler(async (req, res) => {
 // GET /api/admin/analytics/top-products
 export const getTopProducts = asyncHandler(async (req, res) => {
     const topProducts = await Order.aggregate([
-        { $match: { isDeleted: { $ne: true }, status: { $ne: 'cancelled' } } },
+        { $match: { ...REVENUE_MATCH_BASE } },
         { $unwind: '$items' },
         { $group: { _id: '$items.productId', totalSold: { $sum: '$items.quantity' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },
         { $sort: { totalSold: -1 } },
@@ -211,12 +229,9 @@ export const getRecentOrders = asyncHandler(async (req, res) => {
 export const getSalesData = asyncHandler(async (req, res) => {
     const { period = 'monthly', startDate, endDate } = req.query;
     const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-    const match = { isDeleted: { $ne: true }, status: { $ne: 'cancelled' } };
-    if (startDate || endDate) {
-        match.createdAt = {};
-        if (startDate) match.createdAt.$gte = new Date(startDate);
-        if (endDate) match.createdAt.$lte = new Date(new Date(endDate).setHours(23, 59, 59, 999));
-    }
+    const match = { ...REVENUE_MATCH_BASE };
+    const createdAt = parseCreatedAtRange(startDate, endDate);
+    if (createdAt) match.createdAt = createdAt;
 
     const pipeline = [
         { $match: match },
@@ -235,7 +250,7 @@ export const getSalesData = asyncHandler(async (req, res) => {
 // GET /api/admin/analytics/payment-breakdown
 export const getPaymentBreakdown = asyncHandler(async (req, res) => {
     const breakdown = await Order.aggregate([
-        { $match: { isDeleted: { $ne: true }, status: { $ne: 'cancelled' } } },
+        { $match: { ...REVENUE_MATCH_BASE } },
         {
             $group: {
                 _id: '$paymentMethod',
@@ -259,12 +274,9 @@ export const getPaymentBreakdown = asyncHandler(async (req, res) => {
 export const getFinancialSummary = asyncHandler(async (req, res) => {
     const { period = 'monthly', startDate, endDate } = req.query;
     const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-    const match = { isDeleted: { $ne: true }, status: { $ne: 'cancelled' } };
-    if (startDate || endDate) {
-        match.createdAt = {};
-        if (startDate) match.createdAt.$gte = new Date(startDate);
-        if (endDate) match.createdAt.$lte = new Date(new Date(endDate).setHours(23, 59, 59, 999));
-    }
+    const match = { ...REVENUE_MATCH_BASE };
+    const createdAt = parseCreatedAtRange(startDate, endDate);
+    if (createdAt) match.createdAt = createdAt;
 
     const pipeline = [
         { $match: match },
@@ -316,12 +328,9 @@ export const getProfitLoss = asyncHandler(async (req, res) => {
     const { period = 'monthly', startDate, endDate } = req.query;
     const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
     
-    const match = { isDeleted: { $ne: true }, status: 'delivered' };
-    if (startDate || endDate) {
-        match.createdAt = {};
-        if (startDate) match.createdAt.$gte = new Date(startDate);
-        if (endDate) match.createdAt.$lte = new Date(new Date(endDate).setHours(23, 59, 59, 999));
-    }
+    const match = { isDeleted: { $ne: true }, status: 'delivered', ...PAYMENT_CLEARED_FILTER };
+    const createdAt = parseCreatedAtRange(startDate, endDate);
+    if (createdAt) match.createdAt = createdAt;
 
     const report = await Order.aggregate([
         { $match: match },

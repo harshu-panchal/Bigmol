@@ -22,13 +22,28 @@ export const placeOrderSchema = Joi.object({
     paymentMethod: Joi.string().valid('card', 'cash', 'cod', 'bank', 'wallet', 'upi', 'emi', 'online').required(),
     totalAmount: Joi.number().optional().default(0),
     couponCode: Joi.string().optional().allow(''),
-    shippingOption: Joi.string().valid('standard', 'express').default('standard'),
+    shippingOption: Joi.string().valid('standard', 'express', 'same_day').default('standard'),
     emiDetails: Joi.object({
         provider: Joi.string().valid('snapmint', 'bajaj', 'tvs').required(),
-        tenure: Joi.number().integer().required(),
-        installment: Joi.number().required(),
+        tenure: Joi.number().integer().min(1).max(60).required(),
+        installment: Joi.number().positive().required(),
     }).optional(),
     downPaymentAmount: Joi.number().optional().default(0),
+});
+
+export const verifyPaymentSchema = Joi.object({
+    razorpay_order_id: Joi.string().trim().min(1).max(120).required(),
+    razorpay_payment_id: Joi.string().trim().min(1).max(120).required(),
+    razorpay_signature: Joi.string().trim().min(16).max(256).required(),
+});
+
+export const cancelOrderSchema = Joi.object({
+    reason: Joi.string().trim().max(500).allow('').optional(),
+});
+
+export const rateDeliverySchema = Joi.object({
+    rating: Joi.number().min(1).max(5).required(),
+    comment: Joi.string().trim().max(500).allow('').optional(),
 });
 
 export const createReturnRequestSchema = Joi.object({
@@ -40,6 +55,8 @@ export const createReturnRequestSchema = Joi.object({
                 productId: Joi.string().required(),
                 quantity: Joi.number().integer().min(1).required(),
                 reason: Joi.string().trim().max(300).allow('').optional(),
+                variantKey: Joi.string().trim().max(120).allow('', null).optional(),
+                variant: Joi.object().optional(),
             })
         )
         .min(1)

@@ -3,7 +3,6 @@ import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import Review from '../../../models/Review.model.js';
 import Product from '../../../models/Product.model.js';
-import { syncProductAndVendorReviewStats } from '../../../services/reviewAggregate.service.js';
 
 const normalizeReview = (reviewDoc) => {
     const review = reviewDoc.toObject ? reviewDoc.toObject() : reviewDoc;
@@ -14,8 +13,8 @@ const normalizeReview = (reviewDoc) => {
         id: String(review._id),
         productId: String(review.productId?._id ?? review.productId ?? ''),
         productName: review.productId?.name ?? 'Unknown Product',
-        customerName: review.userId?.name ?? 'Unknown',
-        customerEmail: review.userId?.email ?? 'N/A',
+        // Sellers see who wrote it, not their contact details.
+        customerName: review.userId?.name ?? 'Customer',
         status,
     };
 };
@@ -54,7 +53,7 @@ export const getVendorReviews = asyncHandler(async (req, res) => {
 
     const [reviews, total] = await Promise.all([
         Review.find(filter)
-            .populate('userId', 'name email')
+            .populate('userId', 'name')
             .populate('productId', 'name')
             .sort({ createdAt: -1 })
             .skip((numericPage - 1) * numericLimit)
@@ -80,38 +79,6 @@ export const getVendorReviews = asyncHandler(async (req, res) => {
     );
 });
 
-// PATCH /api/vendor/reviews/:id/status
-export const updateVendorReviewStatus = asyncHandler(async (req, res) => {
-    const { status } = req.body;
-    const allowed = ['approved', 'pending', 'hidden'];
-    if (!allowed.includes(status)) {
-        throw new ApiError(400, `Status must be one of: ${allowed.join(', ')}`);
-    }
-
-    const review = await Review.findById(req.params.id).populate('productId', 'vendorId name');
-    if (!review) throw new ApiError(404, 'Review not found.');
-    if (String(review.productId?.vendorId) !== String(req.user.id)) {
-        throw new ApiError(404, 'Review not found.');
-    }
-
-    if (status === 'approved') {
-        review.isApproved = true;
-        review.isHidden = false;
-    } else if (status === 'hidden') {
-        review.isApproved = false;
-        review.isHidden = true;
-    } else {
-        review.isApproved = false;
-        review.isHidden = false;
-    }
-
-    await review.save();
-    await review.populate('userId', 'name email');
-    await syncProductAndVendorReviewStats(review.productId?._id || review.productId);
-
-    res.status(200).json(new ApiResponse(200, normalizeReview(review), 'Review status updated.'));
-});
-
 // PATCH /api/vendor/reviews/:id/response
 export const addVendorReviewResponse = asyncHandler(async (req, res) => {
     const { response } = req.body;
@@ -127,7 +94,7 @@ export const addVendorReviewResponse = asyncHandler(async (req, res) => {
     review.vendorResponse = cleanResponse;
     review.responseDate = new Date();
     await review.save();
-    await review.populate('userId', 'name email');
+    await review.populate('userId', 'name');
 
     res.status(200).json(new ApiResponse(200, normalizeReview(review), 'Response added.'));
 });

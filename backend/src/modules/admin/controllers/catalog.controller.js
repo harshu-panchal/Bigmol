@@ -1,11 +1,13 @@
+import { getSettings } from '../../../services/settings.service.js';
 import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import Product from '../../../models/Product.model.js';
 import Category from '../../../models/Category.model.js';
 import Brand from '../../../models/Brand.model.js';
-import Settings from '../../../models/Settings.model.js';
+import Vendor from '../../../models/Vendor.model.js';
 import { slugify } from '../../../utils/slugify.js';
+import { clearResponseCache } from '../../../middlewares/responseCache.js';
 
 const sanitizeFaqs = (faqs) => {
     if (!Array.isArray(faqs)) return [];
@@ -88,7 +90,7 @@ const buildCombinationsFromAttributes = (attributes = []) => {
     return combos;
 };
 
-const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWholesalePrice) => {
+const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice) => {
     if (!rawVariants || typeof rawVariants !== 'object') {
         return { sizes: [], colors: [], prices: {}, stockMap: {}, imageMap: {}, defaultVariant: {} };
     }
@@ -105,9 +107,16 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
         return { sizes: [], colors: [], attributes: [], prices: {}, stockMap: {}, imageMap: {}, defaultVariant: {}, defaultSelection: {} };
     }
 
+    // Sizes/colours stay real axes when custom attributes are added too.
+    const comboAxes = [...attributes];
+    if (hasDynamicAxes) {
+        if (hasColorAxis && !comboAxes.some((a) => a.axisKey === 'color')) comboAxes.unshift({ name: 'Color', axisKey: 'color', values: colors });
+        if (hasSizeAxis && !comboAxes.some((a) => a.axisKey === 'size')) comboAxes.unshift({ name: 'Size', axisKey: 'size', values: sizes });
+    }
+
     const combinations = [];
     if (hasDynamicAxes) {
-        buildCombinationsFromAttributes(attributes).forEach((selection) => combinations.push({ selection }));
+        buildCombinationsFromAttributes(comboAxes).forEach((selection) => combinations.push({ selection }));
     } else if (hasSizeAxis && hasColorAxis) {
         sizes.forEach((size) => colors.forEach((color) => combinations.push({ selection: { size, color } })));
     } else if (hasSizeAxis) {
@@ -120,7 +129,6 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
     const stockSource = Object.fromEntries(toObjectEntries(rawVariants.stockMap));
     const imageSource = Object.fromEntries(toObjectEntries(rawVariants.imageMap));
     const prices = {};
-    const wholesalePrices = {};
     const stockMap = {};
     const imageMap = {};
 
@@ -138,24 +146,6 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
         } else {
             const fallback = toNonNegativeNumber(fallbackPrice);
             if (fallback !== null) prices[key] = fallback;
-        }
-
-        // Wholesale Price
-        const wholesaleSource = Object.fromEntries(toObjectEntries(rawVariants.wholesalePrices));
-        const parsedWholesale = toNonNegativeNumber(wholesaleSource[key]);
-        if (parsedWholesale !== null) {
-            wholesalePrices[key] = parsedWholesale;
-        } else {
-            // Priority 1: Product base wholesalePrice
-            // Priority 2: Variant retail price
-            // Priority 3: Product base retailPrice
-            const fallbackWholesale = toNonNegativeNumber(rawVariants.wholesalePrice); // Passed in rawVariants
-            const variantRetail = prices[key];
-            if (fallbackWholesale !== null) {
-                wholesalePrices[key] = fallbackWholesale;
-            } else if (variantRetail !== null) {
-                wholesalePrices[key] = variantRetail;
-            }
         }
 
         const parsedStock = toNonNegativeNumber(stockSource[key]);
@@ -195,7 +185,6 @@ const normalizeVariantsPayload = (rawVariants = {}, fallbackPrice, fallbackWhole
         colors,
         attributes: attributes.map((attr) => ({ name: attr.name, values: attr.values })),
         prices,
-        wholesalePrices,
         stockMap,
         imageMap,
         defaultVariant: {
@@ -227,6 +216,23 @@ const sanitizeCategoryPayload = (payload = {}) => {
         sanitized.parentId = sanitized.parentId || null;
     }
     return sanitized;
+};
+
+const escapeName = (v) => escapeRegex(v); // escapeRegex is defined further down
+
+// Same name under the same parent is a real duplicate; under different parents
+// ("Men" in Clothing and in Shoes) it's fine, so the slug gets the parent's name.
+const categorySlugFor = async ({ name, parentId = null, selfId = null }) => {
+    const nameRx = new RegExp(`^${escapeName(String(name).trim())}$`, 'i');
+    const twin = await Category.findOne({ name: nameRx, parentId: parentId || null, ...(selfId ? { _id: { $ne: selfId } } : {}) }).select('_id').lean();
+    if (twin) throw new ApiError(409, `A category named "${name}" already exists here.`);
+    const base = slugify(name);
+    const taken = async (slug) => Category.exists({ slug, ...(selfId ? { _id: { $ne: selfId } } : {}) });
+    if (!(await taken(base))) return base;
+    const parent = parentId ? await Category.findById(parentId).select('slug name').lean() : null;
+    const withParent = parent ? `${parent.slug || slugify(parent.name)}-${base}` : base;
+    if (!(await taken(withParent))) return withParent;
+    return `${withParent}-${Date.now().toString(36)}`;
 };
 
 const assertValidCategoryParent = async ({ categoryId = null, parentId }) => {
@@ -265,33 +271,95 @@ const sanitizeBrandPayload = (payload = {}) => {
 };
 
 // GET /api/admin/products
+const escapeRegex = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isId = (v) => /^[a-f\d]{24}$/i.test(String(v || ''));
+
+// A category and every category under it (any depth).
+const withSubcategories = async (categoryId) => {
+    const all = await Category.find().select('_id parentId').lean();
+    const ids = new Set([String(categoryId)]);
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const c of all) {
+            if (c.parentId && ids.has(String(c.parentId)) && !ids.has(String(c._id))) {
+                ids.add(String(c._id));
+                grew = true;
+            }
+        }
+    }
+    return [...ids];
+};
+
+const PRODUCT_SORTS = {
+    newest: { createdAt: -1 },
+    oldest: { createdAt: 1 },
+    name: { name: 1 },
+    price_asc: { price: 1 },
+    price_desc: { price: -1 },
+    stock_asc: { stockQuantity: 1 },
+};
+
+// GET /api/admin/products
+// ?page&limit&search&vendorId&categoryId(+sub-categories)&brandId&status(stock)&visibility(active|hidden|all)&sort
 export const getAllProducts = asyncHandler(async (req, res) => {
-    const { page = 1, limit = 20, search, vendorId, categoryId, status, includeInactive = 'false' } = req.query;
-    const numericPage = Number(page) || 1;
-    const numericLimit = Number(limit) || 20;
+    const { page = 1, limit = 20, search, vendorId, categoryId, brandId, status, sort = 'newest' } = req.query;
+    // includeInactive=true is the older way to ask for everything.
+    const visibility = req.query.visibility || (String(req.query.includeInactive) === 'true' ? 'all' : 'active');
+    const numericPage = Math.max(Number.parseInt(page, 10) || 1, 1);
+    const numericLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 20, 1), 500);
     const skip = (numericPage - 1) * numericLimit;
-    const filter = {};
-    if (search) filter.$text = { $search: search };
-    if (vendorId) filter.vendorId = vendorId;
-    if (categoryId) filter.categoryId = categoryId;
-    if (status) filter.stock = status;
-    if (String(includeInactive) !== 'true') {
-        filter.isActive = { $ne: false };
+
+    const base = {};
+    if (isId(vendorId)) base.vendorId = vendorId;
+    if (isId(brandId)) base.brandId = brandId;
+    else if (brandId === 'none') base.brandId = { $in: [null] }; // matches null and missing
+    if (isId(categoryId)) base.categoryId = { $in: await withSubcategories(categoryId) };
+    if (['in_stock', 'low_stock', 'out_of_stock'].includes(status)) base.stock = status;
+
+    const term = String(search || '').trim().slice(0, 100);
+    if (term) {
+        const rx = new RegExp(escapeRegex(term), 'i');
+        const [vendorIds, brandIds] = await Promise.all([
+            Vendor.find({ storeName: rx }).distinct('_id'),
+            Brand.find({ name: rx }).distinct('_id'),
+        ]);
+        base.$or = [
+            { name: rx },
+            { tags: rx },
+            { vendorId: { $in: vendorIds } },
+            { brandId: { $in: brandIds } },
+            ...(isId(term) ? [{ _id: term }] : []),
+        ];
     }
 
-    const [products, total] = await Promise.all([
+    // Hidden = hidden by the admin (isActive) or switched off by the seller (isVisible).
+    const SHOWN = { isActive: { $ne: false }, isVisible: { $ne: false } };
+    const HIDDEN = { $or: [{ isActive: false }, { isVisible: false }] };
+    const withVisibility = (cond) => (base.$or ? { $and: [base, cond] } : { ...base, ...cond });
+    const filter = visibility === 'hidden' ? withVisibility(HIDDEN) : visibility === 'all' ? { ...base } : withVisibility(SHOWN);
+
+    const [products, total, activeCount, hiddenCount] = await Promise.all([
         Product.find(filter)
             .select('-faqs -relatedProducts -__v')
-            .populate('vendorId', 'storeName')
+            .populate('vendorId', 'storeName status')
             .populate('categoryId', 'name')
             .populate('brandId', 'name')
-            .sort({ createdAt: -1 })
+            .sort({ ...(PRODUCT_SORTS[sort] || PRODUCT_SORTS.newest), _id: -1 })
             .skip(skip)
             .limit(numericLimit)
             .lean(),
         Product.countDocuments(filter),
+        Product.countDocuments(withVisibility(SHOWN)),
+        Product.countDocuments(withVisibility(HIDDEN)),
     ]);
-    res.status(200).json(new ApiResponse(200, { products, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Products fetched.'));
+    res.status(200).json(new ApiResponse(200, {
+        products,
+        total,
+        page: numericPage,
+        pages: Math.ceil(total / numericLimit),
+        counts: { active: activeCount, hidden: hiddenCount },
+    }, 'Products fetched.'));
 });
 
 // GET /api/admin/products/:id
@@ -310,16 +378,20 @@ export const getProductById = asyncHandler(async (req, res) => {
 export const createProduct = asyncHandler(async (req, res) => {
     const { name, stockQuantity = 0, stock, ...rest } = req.body;
     const slug = slugify(name) + '-' + Date.now();
-    const normalizedVariants = normalizeVariantsPayload(rest.variants, rest.price, rest.wholesalePrice);
+    const normalizedVariants = normalizeVariantsPayload(rest.variants, rest.price);
 
     const numericStockQuantity = Number(stockQuantity) || 0;
     const variantAggregateStock = calculateVariantAggregateStock(normalizedVariants);
     const finalStockQuantity = Number.isFinite(variantAggregateStock)
         ? variantAggregateStock
         : numericStockQuantity;
-    const normalizedStock = stock || (finalStockQuantity <= 0
+    const storeSettings = await getSettings();
+    if (rest.lowStockThreshold === undefined) rest.lowStockThreshold = storeSettings.products.lowStockThreshold;
+    if (rest.taxRate === undefined) rest.taxRate = storeSettings.tax.defaultTaxRate;
+    // Status always follows quantity and threshold; a manual value would go stale.
+    const normalizedStock = (finalStockQuantity <= 0
         ? 'out_of_stock'
-        : finalStockQuantity <= 10
+        : finalStockQuantity <= rest.lowStockThreshold
             ? 'low_stock'
             : 'in_stock');
 
@@ -332,6 +404,7 @@ export const createProduct = asyncHandler(async (req, res) => {
         variants: normalizedVariants,
         faqs: sanitizeFaqs(rest.faqs),
     });
+    clearResponseCache();
     res.status(201).json(new ApiResponse(201, product, 'Product created.'));
 });
 
@@ -340,20 +413,16 @@ export const createProduct = asyncHandler(async (req, res) => {
 // PUT /api/admin/products/:id
 export const updateProduct = asyncHandler(async (req, res) => {
     const payload = { ...req.body };
+    delete payload.stock; // worked out below from quantity + threshold
     if (payload.name) {
-        payload.slug = slugify(payload.name) + '-' + Date.now();
+        // Only a real rename gets a new slug; saving the same name keeps the old one.
+        const current = await Product.findById(req.params.id).select('name').lean();
+        if (current && current.name !== payload.name) payload.slug = slugify(payload.name) + '-' + Date.now();
     }
 
     if (payload.stockQuantity !== undefined) {
         const numericStockQuantity = Number(payload.stockQuantity) || 0;
         payload.stockQuantity = numericStockQuantity;
-        if (!payload.stock) {
-            payload.stock = numericStockQuantity <= 0
-                ? 'out_of_stock'
-                : numericStockQuantity <= 10
-                    ? 'low_stock'
-                    : 'in_stock';
-        }
     }
     if (Object.prototype.hasOwnProperty.call(payload, 'faqs')) {
         payload.faqs = sanitizeFaqs(payload.faqs);
@@ -363,26 +432,22 @@ export const updateProduct = asyncHandler(async (req, res) => {
             Object.prototype.hasOwnProperty.call(payload, 'price')
                 ? payload.price
                 : (await Product.findById(req.params.id).select('price').lean())?.price;
-        const fallbackWholesalePrice =
-            Object.prototype.hasOwnProperty.call(payload, 'wholesalePrice')
-                ? payload.wholesalePrice
-                : (await Product.findById(req.params.id).select('wholesalePrice').lean())?.wholesalePrice;
-        payload.variants = normalizeVariantsPayload(payload.variants, fallbackPrice, fallbackWholesalePrice);
+        payload.variants = normalizeVariantsPayload(payload.variants, fallbackPrice);
         const variantAggregateStock = calculateVariantAggregateStock(payload.variants);
         if (Number.isFinite(variantAggregateStock)) {
             payload.stockQuantity = variantAggregateStock;
-            if (!payload.stock) {
-                payload.stock = variantAggregateStock <= 0
-                    ? 'out_of_stock'
-                    : variantAggregateStock <= 10
-                        ? 'low_stock'
-                        : 'in_stock';
-            }
         }
     }
 
     const product = await Product.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
     if (!product) throw new ApiError(404, 'Product not found.');
+    const qty = Number(product.stockQuantity || 0);
+    const status = qty <= 0 ? 'out_of_stock' : qty <= Number(product.lowStockThreshold ?? 10) ? 'low_stock' : 'in_stock';
+    if (product.stock !== status) {
+        product.stock = status;
+        await product.save();
+    }
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, product, 'Product updated.'));
 });
 
@@ -394,40 +459,66 @@ export const deleteProduct = asyncHandler(async (req, res) => {
         { new: true, runValidators: true }
     );
     if (!product) throw new ApiError(404, 'Product not found.');
-    res.status(200).json(new ApiResponse(200, null, 'Product disabled.'));
+    clearResponseCache();
+    res.status(200).json(new ApiResponse(200, null, 'Product hidden from the store.'));
 });
 
 // GET /api/admin/products/tax-pricing-rules
-export const getTaxPricingRules = asyncHandler(async (req, res) => {
-    const settings = await Settings.findOne({ key: 'product_tax_pricing_rules' }).lean();
-    const value = settings?.value || {};
-    const taxRules = Array.isArray(value.taxRules) ? value.taxRules : [];
-    const pricingRules = Array.isArray(value.pricingRules) ? value.pricingRules : [];
+// Indian GST slabs offered in the admin; any 0–28 value is still accepted.
+export const GST_SLABS = [0, 0.25, 3, 5, 12, 18, 28];
 
-    res.status(200).json(
-        new ApiResponse(200, { taxRules, pricingRules }, 'Tax and pricing rules fetched.')
-    );
+// GET /api/admin/products/tax-summary — GST rates in use, per category.
+export const getTaxSummary = asyncHandler(async (req, res) => {
+    const [settings, categories, rows] = await Promise.all([
+        getSettings(),
+        Category.find().select('name parentId isActive order').lean(),
+        Product.aggregate([{ $group: { _id: { categoryId: '$categoryId', taxRate: '$taxRate' }, n: { $sum: 1 } } }]),
+    ]);
+    const byCategory = {};
+    for (const r of rows) {
+        const id = String(r._id.categoryId || '');
+        byCategory[id] ||= {};
+        const rate = r._id.taxRate ?? null;
+        byCategory[id][rate === null ? 'default' : String(rate)] = r.n;
+    }
+    res.status(200).json(new ApiResponse(200, {
+        defaultTaxRate: Number(settings.tax.defaultTaxRate) || 0,
+        taxCalculationMethod: settings.tax.taxCalculationMethod,
+        slabs: GST_SLABS,
+        categories: categories.map((c) => ({
+            id: String(c._id),
+            name: c.name,
+            parentId: c.parentId ? String(c.parentId) : null,
+            isActive: c.isActive !== false,
+            order: c.order ?? 0,
+            rates: byCategory[String(c._id)] || {},
+        })),
+    }, 'Tax summary fetched.'));
 });
 
-// PUT /api/admin/products/tax-pricing-rules
-export const updateTaxPricingRules = asyncHandler(async (req, res) => {
-    const { taxRules = [], pricingRules = [] } = req.body;
-
-    await Settings.findOneAndUpdate(
-        { key: 'product_tax_pricing_rules' },
-        { key: 'product_tax_pricing_rules', value: { taxRules, pricingRules } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-
-    res.status(200).json(
-        new ApiResponse(200, { taxRules, pricingRules }, 'Tax and pricing rules updated.')
-    );
+// PUT /api/admin/products/tax-rate { categoryId, taxRate, includeSubcategories = true }
+// Sets the GST rate on every product in a category in one go.
+export const setCategoryTaxRate = asyncHandler(async (req, res) => {
+    const { categoryId, includeSubcategories = true } = req.body || {};
+    const taxRate = Number(req.body?.taxRate);
+    if (!isId(categoryId)) throw new ApiError(400, 'Choose a category.');
+    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 28) throw new ApiError(400, 'GST rate must be between 0 and 28%.');
+    if (!(await Category.exists({ _id: categoryId }))) throw new ApiError(404, 'Category not found.');
+    const ids = includeSubcategories ? await withSubcategories(categoryId) : [String(categoryId)];
+    const result = await Product.updateMany({ categoryId: { $in: ids } }, { $set: { taxRate } });
+    clearResponseCache();
+    res.status(200).json(new ApiResponse(200, { matched: result.matchedCount, updated: result.modifiedCount, taxRate }, `GST set to ${taxRate}% on ${result.matchedCount} products.`));
 });
 
 // GET /api/admin/categories
+// GET /api/admin/categories — every category, with how many products sit directly in each.
 export const getAllCategories = asyncHandler(async (req, res) => {
-    const categories = await Category.find().sort({ order: 1, name: 1 });
-    res.status(200).json(new ApiResponse(200, categories, 'Categories fetched.'));
+    const [categories, counts] = await Promise.all([
+        Category.find().sort({ order: 1, name: 1 }).lean(),
+        Product.aggregate([{ $group: { _id: '$categoryId', n: { $sum: 1 } } }]),
+    ]);
+    const countBy = new Map(counts.map((c) => [String(c._id), c.n]));
+    res.status(200).json(new ApiResponse(200, categories.map((c) => ({ ...c, productCount: countBy.get(String(c._id)) || 0 })), 'Categories fetched.'));
 });
 
 // POST /api/admin/categories
@@ -435,8 +526,14 @@ export const createCategory = asyncHandler(async (req, res) => {
     const payload = sanitizeCategoryPayload(req.body);
     const { name, ...rest } = payload;
     await assertValidCategoryParent({ parentId: rest.parentId });
-    const slug = slugify(name);
+    const slug = await categorySlugFor({ name, parentId: rest.parentId });
+    // New categories go to the end of their parent's list (reorder on the Category Order page).
+    if (rest.order === undefined || rest.order === null || rest.order === '') {
+        const last = await Category.findOne({ parentId: rest.parentId || null }).sort({ order: -1 }).select('order').lean();
+        rest.order = (Number(last?.order) || 0) + 1;
+    }
     const category = await Category.create({ name, slug, ...rest });
+    clearResponseCache();
     res.status(201).json(new ApiResponse(201, category, 'Category created.'));
 });
 
@@ -451,8 +548,12 @@ export const updateCategory = asyncHandler(async (req, res) => {
         parentId: payload.parentId,
     });
 
-    if (payload.name) {
-        payload.slug = slugify(payload.name);
+    if (payload.name || Object.prototype.hasOwnProperty.call(payload, 'parentId')) {
+        payload.slug = await categorySlugFor({
+            name: payload.name || existingCategory.name,
+            parentId: Object.prototype.hasOwnProperty.call(payload, 'parentId') ? payload.parentId : existingCategory.parentId,
+            selfId: existingCategory._id,
+        });
     }
 
     const category = await Category.findByIdAndUpdate(req.params.id, payload, {
@@ -460,6 +561,7 @@ export const updateCategory = asyncHandler(async (req, res) => {
         runValidators: true,
     });
     if (!category) throw new ApiError(404, 'Category not found.');
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, category, 'Category updated.'));
 });
 
@@ -476,13 +578,14 @@ export const deleteCategory = asyncHandler(async (req, res) => {
     ]);
 
     if (subcategoriesCount > 0) {
-        throw new ApiError(409, 'Cannot delete category with existing subcategories.');
+        throw new ApiError(409, `This category has ${subcategoriesCount} sub-categor${subcategoriesCount === 1 ? 'y' : 'ies'}. Delete or move them first, or hide the category instead.`);
     }
     if (productsCount > 0) {
-        throw new ApiError(409, 'Cannot delete category with existing products.');
+        throw new ApiError(409, `This category has ${productsCount} product${productsCount === 1 ? '' : 's'}. Move them to another category first, or hide the category instead.`);
     }
 
     await Category.findByIdAndDelete(req.params.id);
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, null, 'Category deleted.'));
 });
 
@@ -511,13 +614,23 @@ export const reorderCategories = asyncHandler(async (req, res) => {
     }
 
     const categories = await Category.find().sort({ order: 1, name: 1 });
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, categories, 'Category order updated.'));
 });
 
 // GET /api/admin/brands
+// GET /api/admin/brands — every brand, with how many products use it, plus
+// how many products have no brand at all.
 export const getAllBrands = asyncHandler(async (req, res) => {
-    const brands = await Brand.find().sort({ name: 1 });
-    res.status(200).json(new ApiResponse(200, brands, 'Brands fetched.'));
+    const [brands, counts] = await Promise.all([
+        Brand.find().sort({ name: 1 }).lean(),
+        Product.aggregate([{ $group: { _id: '$brandId', n: { $sum: 1 } } }]),
+    ]);
+    const countBy = new Map(counts.map((c) => [String(c._id), c.n]));
+    const unbranded = counts.filter((c) => !c._id).reduce((sum, c) => sum + c.n, 0);
+    const body = new ApiResponse(200, brands.map((b) => ({ ...b, productCount: countBy.get(String(b._id)) || 0 })), 'Brands fetched.');
+    body.meta = { unbrandedProducts: unbranded }; // the list itself stays an array for existing callers
+    res.status(200).json(body);
 });
 
 // POST /api/admin/brands
@@ -525,7 +638,9 @@ export const createBrand = asyncHandler(async (req, res) => {
     const payload = sanitizeBrandPayload(req.body);
     const { name, ...rest } = payload;
     const slug = slugify(name);
+    if (await Brand.exists({ slug })) throw new ApiError(409, `A brand named "${name}" already exists.`);
     const brand = await Brand.create({ name, slug, ...rest });
+    clearResponseCache();
     res.status(201).json(new ApiResponse(201, brand, 'Brand created.'));
 });
 
@@ -534,10 +649,14 @@ export const updateBrand = asyncHandler(async (req, res) => {
     const payload = sanitizeBrandPayload(req.body);
     if (payload.name) {
         payload.slug = slugify(payload.name);
+        if (await Brand.exists({ slug: payload.slug, _id: { $ne: req.params.id } })) {
+            throw new ApiError(409, `A brand named "${payload.name}" already exists.`);
+        }
     }
 
     const brand = await Brand.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
     if (!brand) throw new ApiError(404, 'Brand not found.');
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, brand, 'Brand updated.'));
 });
 
@@ -548,9 +667,10 @@ export const deleteBrand = asyncHandler(async (req, res) => {
 
     const linkedProductsCount = await Product.countDocuments({ brandId: req.params.id });
     if (linkedProductsCount > 0) {
-        throw new ApiError(409, 'Cannot delete brand with existing products.');
+        throw new ApiError(409, `This brand is used by ${linkedProductsCount} product${linkedProductsCount === 1 ? '' : 's'}. Change their brand first, or make the brand inactive instead.`);
     }
 
     await Brand.findByIdAndDelete(req.params.id);
+    clearResponseCache();
     res.status(200).json(new ApiResponse(200, null, 'Brand deleted.'));
 });

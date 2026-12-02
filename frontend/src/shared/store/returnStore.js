@@ -127,5 +127,21 @@ export const useReturnStore = create((set, get) => ({
             toast.error(error.message || 'Failed to assign delivery boy');
             return false;
         }
+    },
+
+    refreshReturnTracking: async (id) => {
+        try {
+            const response = await adminService.refreshAdminReturnTracking(id);
+            const updatedReq = response.data;
+            set((state) => ({
+                returnRequests: state.returnRequests.map((req) =>
+                    req.id === id ? { ...req, ...updatedReq } : req
+                ),
+            }));
+            return updatedReq;
+        } catch (error) {
+            toast.error(error.message || 'Failed to refresh return tracking');
+            return null;
+        }
     }
 }));

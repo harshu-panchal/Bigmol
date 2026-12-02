@@ -20,10 +20,48 @@ import Badge from '../../../shared/components/Badge';
 import AnimatedSelect from '../components/AnimatedSelect';
 import { formatCurrency, formatDateTime } from '../utils/adminHelpers';
 import { getPlaceholderImage } from '../../../shared/utils/helpers';
-import { getOrderById, updateOrderStatus } from '../services/adminService';
+import { actOnOrderRefund, getOrderById, refreshOrderTracking, updateOrderStatus } from '../services/adminService';
+import ShipmentTracking, { SHIPMENT_STATUS } from '../../../shared/components/ShipmentTracking';
 import toast from 'react-hot-toast';
 
 const ORDER_PRODUCT_PLACEHOLDER = getPlaceholderImage(100, 100, 'Product');
+
+// Mirrors the server's admin transitions (backend/src/services/orderLifecycle.service.js).
+const ADMIN_NEXT = {
+  pending: ['processing', 'cancelled'],
+  processing: ['shipped', 'cancelled'],
+  shipped: ['delivered', 'cancelled', 'returned'],
+  delivered: ['returned'],
+  cancelled: [],
+  returned: [],
+};
+const NEEDS_REASON = ['cancelled', 'delivered', 'returned'];
+const STATUS_HINT = {
+  processing: 'Confirms the order on the sellers’ behalf.',
+  shipped: 'Normally set automatically when the courier picks up. Local-rider orders also email the customer a delivery code.',
+  delivered: 'Override: normally the courier (or rider with the customer’s code) confirms delivery. Say why.',
+  cancelled: 'Restocks items, cancels seller commission and refunds online payments.',
+  returned: 'Use for returns settled outside the return-request flow.',
+};
+const ROLE_LABEL = { user: 'Customer', guest: 'Guest', vendor: 'Seller', admin: 'Admin', delivery: 'Rider', system: 'System' };
+const ON_PAYMENT_METHODS = ['card', 'emi', 'upi', 'wallet', 'bank', 'online'];
+
+const DELIVERY_HISTORY_LABELS = {
+  rider_assigned: 'Rider assigned',
+  rider_reassigned: 'Rider reassigned',
+  rider_unassigned: 'Rider unassigned',
+  rider_accepted: 'Rider accepted order',
+  rider_rejected: 'Rider declined order',
+};
+
+const describeHistory = (h, vendorNames) => {
+  const seller = vendorNames[String(h.vendorId || '')] || 'Seller';
+  if (h.scope === 'payment') return `Payment ${String(h.to || '').replace(/_/g, ' ')}`;
+  if (h.scope === 'delivery') return DELIVERY_HISTORY_LABELS[h.to] || 'Rider assigned';
+  if (h.scope === 'vendor') return `${seller}: ${h.from || '—'} → ${h.to}`;
+  if (h.scope === 'shipment') return `${seller} shipment: ${SHIPMENT_STATUS[h.to]?.label || h.to}${h.note ? ` (${h.note})` : ''}`;
+  return h.from ? `Order ${h.from} → ${h.to}` : `Order ${h.to}`;
+};
 
 const OrderDetail = () => {
   const navigate = useNavigate();
@@ -34,27 +72,31 @@ const OrderDetail = () => {
 
   const [isLoading, setIsLoading] = useState(true);
 
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [refundBusy, setRefundBusy] = useState('');
+
+  const loadOrder = async () => {
+    const response = await getOrderById(id);
+    const o = response.data;
+    setOrder({
+      ...o,
+      id: o.orderId || o._id,
+      customer: {
+        name: o.userId?.name || 'Unknown',
+        email: o.userId?.email || '',
+        phone: o.userId?.phone || ''
+      },
+      date: o.createdAt
+    });
+    setStatus(o.status);
+  };
+
   useEffect(() => {
-    const fetchOrderData = async () => {
+    (async () => {
       setIsLoading(true);
       try {
-        const response = await getOrderById(id);
-        const o = response.data;
-
-        // Normalize data to match UI structure
-        const normalizedOrder = {
-          ...o,
-          id: o.orderId || o._id,
-          customer: {
-            name: o.userId?.name || 'Unknown',
-            email: o.userId?.email || '',
-            phone: o.userId?.phone || ''
-          },
-          date: o.createdAt
-        };
-
-        setOrder(normalizedOrder);
-        setStatus(o.status);
+        await loadOrder();
       } catch (error) {
         console.error("Fetch order detail error:", error);
         toast.error('Order not found');
@@ -62,19 +104,65 @@ const OrderDetail = () => {
       } finally {
         setIsLoading(false);
       }
-    };
-
-    fetchOrderData();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, navigate]);
 
   const handleStatusUpdate = async () => {
-    try {
-      await updateOrderStatus(id, status);
-      setOrder({ ...order, status });
+    if (status === order.status) {
       setIsEditing(false);
-      toast.success('Order status updated successfully');
+      return;
+    }
+    if (NEEDS_REASON.includes(status) && !reason.trim()) {
+      toast.error('Add a reason. It is saved in the order history.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateOrderStatus(id, status, reason.trim() || undefined);
+      await loadOrder();
+      setIsEditing(false);
+      setReason('');
+      toast.success('Order status updated');
     } catch (error) {
       console.error("Status update error:", error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const [syncing, setSyncing] = useState(false);
+  const syncTracking = async () => {
+    setSyncing(true);
+    try {
+      await refreshOrderTracking(id);
+      await loadOrder();
+    } catch {
+      // api.js shows the error
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // Live courier updates while any parcel is moving.
+  const hasActiveShipment = (order?.vendorItems || []).some((g) => ['booked', 'in_transit', 'out_for_delivery'].includes(g.shipment?.status));
+  useEffect(() => {
+    if (!hasActiveShipment) return undefined;
+    const t = setInterval(() => { loadOrder().catch(() => {}); }, 20000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasActiveShipment, id]);
+
+  const handleRefund = async (refundId, action) => {
+    setRefundBusy(refundId + action);
+    try {
+      await actOnOrderRefund(id, refundId, action);
+      await loadOrder();
+      toast.success(action === 'retry' ? 'Refund retried' : 'Refund marked as paid');
+    } catch {
+      // api.js shows the error
+    } finally {
+      setRefundBusy('');
     }
   };
 
@@ -86,7 +174,12 @@ const OrderDetail = () => {
     );
   }
 
-  const statusOptions = ['pending', 'processing', 'shipped', 'delivered', 'cancelled', 'returned'];
+  const statusOptions = [order.status, ...(ADMIN_NEXT[order.status] || [])];
+  const awaitingPayment =
+    ON_PAYMENT_METHODS.includes(order.paymentMethod) && ['pending', 'failed'].includes(order.paymentStatus) && order.status === 'pending';
+  const vendorNames = Object.fromEntries((order.vendorItems || []).map((g) => [String(g.vendorId), g.vendorName || 'Seller']));
+  const history = [...(order.statusHistory || [])].reverse();
+  const refunds = order.refunds || [];
 
   // Handle items - could be a number or an array
   const itemsCount = Array.isArray(order.items) ? order.items.length : (typeof order.items === 'number' ? order.items : 0);
@@ -149,7 +242,8 @@ const OrderDetail = () => {
             <>
               <button
                 onClick={handleStatusUpdate}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm"
+                disabled={saving}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm disabled:opacity-50"
               >
                 <FiCheck className="text-sm" />
                 Save
@@ -158,6 +252,7 @@ const OrderDetail = () => {
                 onClick={() => {
                   setIsEditing(false);
                   setStatus(order.status);
+                  setReason('');
                 }}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors text-sm"
               >
@@ -167,14 +262,16 @@ const OrderDetail = () => {
             </>
           ) : (
             <>
-              <Badge variant={order.status}>{order.status}</Badge>
+              <Badge variant={awaitingPayment ? 'pending' : order.status}>{awaitingPayment ? 'awaiting payment' : order.status}</Badge>
+              {(ADMIN_NEXT[order.status] || []).length > 0 && !awaitingPayment && (
               <button
                 onClick={() => setIsEditing(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm"
               >
                 <FiEdit className="text-sm" />
-                Edit
+                Change status
               </button>
+              )}
             </>
           )}
         </div>
@@ -195,9 +292,21 @@ const OrderDetail = () => {
                   onChange={(e) => setStatus(e.target.value)}
                   options={statusOptions.map((option) => ({
                     value: option,
-                    label: option.charAt(0).toUpperCase() + option.slice(1),
+                    label: option === order.status ? `${option.charAt(0).toUpperCase() + option.slice(1)} (current)` : option.charAt(0).toUpperCase() + option.slice(1),
                   }))}
                 />
+                {status !== order.status && STATUS_HINT[status] && (
+                  <p className="mt-2 text-xs text-gray-500">{STATUS_HINT[status]}</p>
+                )}
+                {NEEDS_REASON.includes(status) && status !== order.status && (
+                  <textarea
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    rows={2}
+                    placeholder="Reason (required, saved in the order history)"
+                    className="mt-3 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  />
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -253,6 +362,123 @@ const OrderDetail = () => {
                     <p className="font-bold text-sm text-gray-800">
                       {formatCurrency((item.price || 0) * (item.quantity || 1))}
                     </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {awaitingPayment && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              Waiting for online payment. Sellers and riders cannot act on it yet; it is cancelled automatically
+              {order.paymentExpiresAt ? ` at ${formatDateTime(order.paymentExpiresAt)}` : ' 30 minutes after checkout'} if unpaid.
+            </div>
+          )}
+
+          {(order.vendorItems || []).length > 0 && (
+            <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
+              <h2 className="text-sm font-bold text-gray-800 mb-3">Sellers</h2>
+              <div className="divide-y divide-gray-100">
+                {order.vendorItems.map((g) => {
+                  const manualRider = g.deliveryBoyId && typeof g.deliveryBoyId === 'object' ? g.deliveryBoyId : null;
+                  const riderState = g.riderAcceptance?.status;
+                  const isRejectedRider = riderState === 'rejected' && !manualRider && !g.deliveryBoyId;
+                  const riderName = isRejectedRider ? null : (manualRider?.name || g.manualDelivery?.deliveryBoyName);
+                  const riderPhone = isRejectedRider ? null : (manualRider?.phone || g.manualDelivery?.deliveryBoyPhone);
+                  return (
+                    <div key={String(g.vendorId)} className="py-2 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-semibold text-gray-800 truncate">{g.vendorName || 'Seller'}</p>
+                          {g.deliveryMethod && (
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              g.deliveryMethod === 'manual' ? 'bg-purple-50 text-purple-700' : 'bg-blue-50 text-blue-700'
+                            }`}>
+                              {g.deliveryMethod === 'manual' ? 'Manual Delivery' : 'Shiprocket'}
+                            </span>
+                          )}
+                          {g.deliveryMethod === 'manual' && riderState && (
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              riderState === 'accepted'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : riderState === 'rejected'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-amber-50 text-amber-700'
+                            }`}>
+                              {riderState === 'accepted' ? 'Rider Accepted' : riderState === 'rejected' ? 'Rider Declined' : 'Waiting Rider'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-gray-500">
+                          {(g.items || []).length} item(s) · {formatCurrency(g.subtotal || 0)}
+                          {g.acceptedAt ? ` · accepted ${formatDateTime(g.acceptedAt)}` : ''}
+                        </p>
+                        {riderName && (
+                          <p className="text-xs text-purple-700 mt-0.5">
+                            Seller Rider: {riderName}{riderPhone ? ` (${riderPhone})` : ''}
+                          </p>
+                        )}
+                        {isRejectedRider && g.riderAcceptance?.rejectionReason && (
+                          <p className="text-xs text-red-600 mt-0.5">
+                            Declined reason: {g.riderAcceptance.rejectionReason}
+                          </p>
+                        )}
+                        {g.cancelReason && <p className="text-xs text-red-600">Cancelled: {g.cancelReason}</p>}
+                      </div>
+                      <Badge variant={g.status}>{g.status}</Badge>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(order.vendorItems || []).filter((g) => g.shipment).map((g) => (
+            <ShipmentTracking
+              key={`ship-${String(g.vendorId)}`}
+              shipment={g.shipment}
+              title={(order.vendorItems || []).length > 1 ? `Shipment · ${g.vendorName || 'Seller'}` : 'Shipment tracking'}
+              onRefresh={syncTracking}
+              refreshing={syncing}
+            />
+          ))}
+
+          {refunds.length > 0 && (
+            <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
+              <h2 className="text-sm font-bold text-gray-800 mb-3">Refunds</h2>
+              <div className="divide-y divide-gray-100">
+                {refunds.map((r) => (
+                  <div key={r._id} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-gray-800">
+                        {formatCurrency(r.amount)} <Badge variant={r.status === 'processed' ? 'delivered' : r.status === 'failed' ? 'cancelled' : 'pending'}>{r.status}</Badge>
+                      </p>
+                      <p className="text-xs text-gray-500">{r.reason}{r.razorpayRefundId ? ` · ${r.razorpayRefundId}` : ''}</p>
+                      {r.error && <p className="text-xs text-red-600">{r.error}</p>}
+                      {r.status === 'pending' && !order.razorpayPaymentId && (
+                        <p className="text-xs text-gray-500">No gateway payment on file. Pay it back by hand, then mark it paid.</p>
+                      )}
+                    </div>
+                    {r.status !== 'processed' && (
+                      <div className="flex gap-2 flex-shrink-0">
+                        {order.razorpayPaymentId && (
+                          <button
+                            onClick={() => handleRefund(r._id, 'retry')}
+                            disabled={!!refundBusy}
+                            className="px-3 py-1.5 rounded-lg bg-primary-600 text-white text-xs font-semibold disabled:opacity-50"
+                          >
+                            Retry refund
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleRefund(r._id, 'mark_processed')}
+                          disabled={!!refundBusy}
+                          className="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 text-xs font-semibold disabled:opacity-50"
+                        >
+                          Mark as paid
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -397,63 +623,28 @@ const OrderDetail = () => {
             </div>
           </div>
 
-          {/* Order Timeline */}
+          {/* Order History (audit trail) */}
           <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
             <h2 className="text-sm font-bold text-gray-800 mb-3 flex items-center gap-1.5">
               <FiCalendar className="text-primary-600 text-base" />
-              Timeline
+              History
             </h2>
-            <div className="space-y-2">
-              <div className="flex items-start gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-green-500 mt-1.5 flex-shrink-0"></div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-gray-800">Order Placed</p>
-                  <p className="text-xs text-gray-500">{formatDateTime(order.date)}</p>
-                </div>
-              </div>
-              {order.status === 'processing' && (
-                <div className="flex items-start gap-2">
-                  <div className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-1.5 flex-shrink-0"></div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-gray-800">Processing</p>
-                    <p className="text-xs text-gray-500">Being prepared</p>
-                  </div>
-                </div>
-              )}
-              {order.status === 'shipped' && (
-                <div className="flex items-start gap-2">
-                  <div className="w-1.5 h-1.5 rounded-full bg-yellow-500 mt-1.5 flex-shrink-0"></div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-gray-800">Shipped</p>
-                    {order.shippedDate && (
-                      <p className="text-xs text-gray-500">{formatDateTime(order.shippedDate)}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-              {order.status === 'delivered' && (
-                <div className="flex items-start gap-2">
-                  <div className="w-1.5 h-1.5 rounded-full bg-green-500 mt-1.5 flex-shrink-0"></div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-gray-800">Delivered</p>
-                    {(order.deliveredDate || order.deliveredAt) && (
-                      <p className="text-xs text-gray-500">{formatDateTime(order.deliveredDate || order.deliveredAt)}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-              {order.status === 'cancelled' && (
-                <div className="flex items-start gap-2">
-                  <div className="w-1.5 h-1.5 rounded-full bg-red-500 mt-1.5 flex-shrink-0"></div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-gray-800">Cancelled</p>
-                    {(order.cancelledDate || order.cancelledAt) && (
-                      <p className="text-xs text-gray-500">{formatDateTime(order.cancelledDate || order.cancelledAt)}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            {history.length === 0 ? (
+              <p className="text-xs text-gray-500">Placed {formatDateTime(order.date)}. No history recorded (older order).</p>
+            ) : (
+              <ol className="space-y-2.5">
+                {history.map((h, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <div className={`w-1.5 h-1.5 rounded-full mt-1.5 flex-shrink-0 ${h.to === 'cancelled' || h.to === 'failed' ? 'bg-red-500' : i === 0 ? 'bg-primary-600' : 'bg-gray-300'}`}></div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold text-gray-800">{describeHistory(h, vendorNames)}</p>
+                      {h.note && <p className="text-xs text-gray-600">{h.note}</p>}
+                      <p className="text-xs text-gray-500">{ROLE_LABEL[h.actorRole] || 'System'} · {formatDateTime(h.at)}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
 
           {/* Quick Actions */}

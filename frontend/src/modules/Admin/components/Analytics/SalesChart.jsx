@@ -20,7 +20,7 @@ const SalesChart = ({ data, period = 'month' }) => {
             <div key={index} className="flex flex-col items-center gap-2">
               <div className="relative w-full h-32 bg-gray-100 rounded-lg overflow-hidden flex flex-col justify-end">
                 <div
-                  className="w-full bg-gradient-to-t from-blue-500 to-blue-400 rounded-lg transition-all duration-500"
+                  className="w-full bg-blue-500 rounded-lg transition-all duration-500"
                   style={{ height: `${percentage}%` }}
                 />
               </div>

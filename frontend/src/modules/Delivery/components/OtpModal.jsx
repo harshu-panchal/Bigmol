@@ -8,8 +8,16 @@ const OtpModal = ({ orderId, isOpen, onClose, onSuccess, mode = 'delivery' }) =>
   const [resendCooldown, setResendCooldown] = useState(0);
   const completeOrder = useDeliveryAuthStore((state) => state.completeOrder);
   const resendDeliveryOtp = useDeliveryAuthStore((state) => state.resendDeliveryOtp);
+  const verifySellerPickup = useDeliveryAuthStore((state) => state.verifySellerPickup);
+  const resendSellerPickupOtp = useDeliveryAuthStore((state) => state.resendSellerPickupOtp);
   const completePickup = useDeliveryAuthStore((state) => state.completePickup);
   const sendPickupOtp = useDeliveryAuthStore((state) => state.sendPickupOtp);
+
+  useEffect(() => {
+    if (isOpen) {
+      setOtp(['', '', '', '', '', '']);
+    }
+  }, [isOpen, orderId, mode]);
 
   useEffect(() => {
     let timer;
@@ -35,7 +43,16 @@ const OtpModal = ({ orderId, isOpen, onClose, onSuccess, mode = 'delivery' }) =>
 
   const handleKeyDown = (index, e) => {
     if (e.key === 'Backspace' && !otp[index] && index > 0) {
-      document.getElementById(`otp-${index - 1}`).focus();
+      document.getElementById(`otp-${index - 1}`)?.focus();
+    }
+  };
+
+  const handlePaste = (e) => {
+    e.preventDefault();
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (pasted.length === 6) {
+      setOtp(pasted.split(''));
+      document.getElementById('otp-5')?.focus();
     }
   };
 
@@ -51,7 +68,10 @@ const OtpModal = ({ orderId, isOpen, onClose, onSuccess, mode = 'delivery' }) =>
     try {
       if (mode === 'pickup') {
         await completePickup(orderId, otpString);
-        toast.success('Pickup completed successfully!');
+        toast.success('Return pickup completed successfully!');
+      } else if (mode === 'seller_pickup') {
+        await verifySellerPickup(orderId, otpString);
+        toast.success('Seller pickup verified! Order is now out for delivery.');
       } else {
         await completeOrder(orderId, otpString);
         toast.success('Order delivered successfully!');
@@ -59,7 +79,9 @@ const OtpModal = ({ orderId, isOpen, onClose, onSuccess, mode = 'delivery' }) =>
       onSuccess?.();
       onClose();
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Invalid OTP. Please try again.');
+      if (!error?.response) {
+        toast.error(error?.message || 'Invalid OTP. Please try again.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -70,28 +92,36 @@ const OtpModal = ({ orderId, isOpen, onClose, onSuccess, mode = 'delivery' }) =>
     try {
       if (mode === 'pickup') {
         await sendPickupOtp(orderId);
+        toast.success('OTP resent to customer!');
+      } else if (mode === 'seller_pickup') {
+        await resendSellerPickupOtp(orderId);
+        toast.success('New pickup code sent to seller!');
       } else {
         await resendDeliveryOtp(orderId);
+        toast.success('OTP resent to customer!');
       }
-      toast.success('OTP resent to customer!');
       setResendCooldown(60);
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to resend OTP');
+      if (!error?.response) {
+        toast.error(error?.message || 'Failed to resend OTP');
+      }
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-8 animate-in fade-in zoom-in duration-200">
-        <h3 className="text-2xl font-bold text-gray-900 mb-2 text-center">
-          {mode === 'pickup' ? 'Verify Pickup' : 'Verify Delivery'}
+      <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-7 animate-in fade-in zoom-in duration-200 border border-gray-200">
+        <h3 className="text-xl font-bold text-gray-900 mb-2 text-center">
+          {mode === 'seller_pickup' ? 'Verify Seller Pickup' : mode === 'pickup' ? 'Verify Return Pickup' : 'Verify Delivery'}
         </h3>
-        <p className="text-gray-500 text-center mb-8">
-          Enter the 6-digit code provided by the customer to complete {mode === 'pickup' ? 'pickup' : 'delivery'}.
+        <p className="text-gray-500 text-sm text-center mb-6">
+          {mode === 'seller_pickup'
+            ? 'Enter the 6-digit pickup code shown by the seller to collect this parcel.'
+            : `Enter the 6-digit code provided by the customer to complete ${mode === 'pickup' ? 'pickup' : 'delivery'}.`}
         </p>
         
         <form onSubmit={handleSubmit}>
-          <div className="flex justify-between gap-2 mb-8">
+          <div className="flex justify-between gap-2 mb-6">
             {otp.map((digit, idx) => (
               <input
                 key={idx}
@@ -101,7 +131,8 @@ const OtpModal = ({ orderId, isOpen, onClose, onSuccess, mode = 'delivery' }) =>
                 value={digit}
                 onChange={(e) => handleChange(idx, e.target.value)}
                 onKeyDown={(e) => handleKeyDown(idx, e)}
-                className="w-12 h-14 text-center text-2xl font-bold border-2 border-gray-200 rounded-xl focus:border-indigo-600 focus:ring-0 transition-colors"
+                onPaste={idx === 0 ? handlePaste : undefined}
+                className="w-11 h-13 sm:w-12 sm:h-14 text-center text-2xl font-bold border-2 border-gray-200 rounded-xl focus:border-primary-600 focus:ring-0 focus:outline-none transition-colors"
                 maxLength={1}
                 required
               />
@@ -111,23 +142,33 @@ const OtpModal = ({ orderId, isOpen, onClose, onSuccess, mode = 'delivery' }) =>
           <button
             type="submit"
             disabled={isSubmitting}
-            className={`w-full py-4 rounded-xl font-bold text-white transition-all ${
-              isSubmitting ? 'bg-gray-400' : 'bg-indigo-600 hover:bg-indigo-700 shadow-lg shadow-indigo-200'
+            className={`w-full py-3.5 rounded-xl font-bold text-white transition-colors ${
+              isSubmitting ? 'bg-gray-400' : 'bg-primary-600 hover:bg-primary-700'
             }`}
           >
-            {isSubmitting ? 'Verifying...' : (mode === 'pickup' ? 'Complete Pickup' : 'Complete Delivery')}
+            {isSubmitting
+              ? 'Verifying...'
+              : mode === 'seller_pickup'
+                ? 'Verify & Pick Up'
+                : mode === 'pickup'
+                  ? 'Complete Pickup'
+                  : 'Complete Delivery'}
           </button>
         </form>
 
-        <div className="mt-6 text-center">
+        <div className="mt-5 text-center">
           <button
             onClick={handleResend}
             disabled={resendCooldown > 0}
             className={`text-sm font-medium ${
-              resendCooldown > 0 ? 'text-gray-400' : 'text-indigo-600 hover:text-indigo-700'
+              resendCooldown > 0 ? 'text-gray-400' : 'text-primary-600 hover:text-primary-700'
             }`}
           >
-            {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP to customer'}
+            {resendCooldown > 0
+              ? `Resend OTP in ${resendCooldown}s`
+              : mode === 'seller_pickup'
+                ? 'Resend pickup code to seller'
+                : 'Resend OTP to customer'}
           </button>
         </div>
 

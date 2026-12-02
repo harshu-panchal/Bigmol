@@ -7,7 +7,7 @@ const notificationLogSchema = new mongoose.Schema(
     recipientType: { type: String, enum: ['user', 'vendor', 'delivery', 'admin'], required: true, index: true },
     status: { type: String, enum: ['sent', 'failed'], default: 'sent' },
     meta: { type: Map, of: String },
-    expiresAt: { type: Date, default: () => new Date(Date.now() + 1000 * 60 * 60 * 24 * 30), index: true },
+    expiresAt: { type: Date, default: () => new Date(Date.now() + 1000 * 60 * 60 * 24 * 30) },
   },
   { timestamps: true }
 );

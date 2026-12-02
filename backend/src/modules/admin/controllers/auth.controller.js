@@ -4,26 +4,28 @@ import ApiError from '../../../utils/ApiError.js';
 import Admin from '../../../models/Admin.model.js';
 import { generateTokens } from '../../../utils/generateToken.js';
 import {
-    clearRefreshSession,
     decodeRefreshTokenOrThrow,
     persistRefreshSession,
+    revokeMatchingRefreshSession,
     rotateRefreshSession,
 } from '../../../services/refreshToken.service.js';
 
 // POST /api/admin/auth/login
 export const login = asyncHandler(async (req, res) => {
     const { email, password } = req.body;
+    const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const admin = await Admin.findOne({ email }).select('+password');
+    const admin = await Admin.findOne({ email: normalizedEmail }).select('+password');
     if (!admin) throw new ApiError(401, 'Invalid credentials.');
-    if (!admin.isActive) throw new ApiError(403, 'Admin account is deactivated.');
 
     const isMatch = await admin.comparePassword(password);
     if (!isMatch) throw new ApiError(401, 'Invalid credentials.');
+    if (!admin.isActive) throw new ApiError(403, 'Admin account is deactivated.');
 
-    const { accessToken, refreshToken } = generateTokens({ id: admin._id, role: 'admin', email: admin.email });
+    const payloadRole = admin.role === 'superadmin' ? 'superadmin' : 'admin';
+    const { accessToken, refreshToken } = generateTokens({ id: admin._id, role: payloadRole, email: admin.email });
     await persistRefreshSession(admin, refreshToken);
-    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, admin: { id: admin._id, name: admin.name, email: admin.email, role: admin.role } }, 'Admin login successful.'));
+    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, admin: { id: admin._id, name: admin.name, email: admin.email, role: payloadRole } }, 'Admin login successful.'));
 });
 
 // POST /api/admin/auth/refresh
@@ -52,8 +54,8 @@ export const logout = asyncHandler(async (req, res) => {
         try {
             const decoded = decodeRefreshTokenOrThrow(refreshToken);
             const admin = await Admin.findById(decoded.id).select('+refreshTokenHash +refreshTokenExpiresAt');
-            if (admin?.refreshTokenHash) {
-                await clearRefreshSession(admin);
+            if (admin) {
+                await revokeMatchingRefreshSession(admin, refreshToken);
             }
         } catch {
             // Keep logout idempotent.

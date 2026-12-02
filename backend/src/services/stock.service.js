@@ -10,16 +10,25 @@ export const validateAndDeductStock = async (items) => {
     const enriched = [];
 
     for (const item of items) {
-        const product = await Product.findById(item.productId);
-        if (!product) throw new ApiError(404, `Product not found: ${item.productId}`);
-        if (product.stock === 'out_of_stock') throw new ApiError(400, `${product.name} is out of stock.`);
-        if (product.stockQuantity < item.quantity) throw new ApiError(400, `Only ${product.stockQuantity} units of ${product.name} available.`);
+        const qty = Math.max(1, Number(item.quantity || 0));
+        const product = await Product.findOneAndUpdate(
+            { _id: item.productId, stock: { $ne: 'out_of_stock' }, stockQuantity: { $gte: qty } },
+            { $inc: { stockQuantity: -qty } },
+            { new: true }
+        );
+        if (!product) {
+            const exists = await Product.findById(item.productId).select('name stockQuantity stock').lean();
+            if (!exists) throw new ApiError(404, `Product not found: ${item.productId}`);
+            throw new ApiError(400, `Only ${exists.stockQuantity || 0} units of ${exists.name} available.`);
+        }
 
-        product.stockQuantity -= item.quantity;
-        if (product.stockQuantity <= 0) product.stock = 'out_of_stock';
-        else if (product.stockQuantity <= product.lowStockThreshold) product.stock = 'low_stock';
-        else product.stock = 'in_stock';
-        await product.save();
+        const nextState = product.stockQuantity <= 0
+            ? 'out_of_stock'
+            : product.stockQuantity <= product.lowStockThreshold ? 'low_stock' : 'in_stock';
+        if (product.stock !== nextState) {
+            await Product.updateOne({ _id: product._id }, { $set: { stock: nextState } });
+            product.stock = nextState;
+        }
 
         enriched.push({ ...item, product });
     }
@@ -32,10 +41,19 @@ export const validateAndDeductStock = async (items) => {
  */
 export const restoreStock = async (items) => {
     for (const item of items) {
-        const product = await Product.findById(item.productId);
+        const qty = Number(item.quantity || 0);
+        if (qty <= 0) continue;
+        const product = await Product.findByIdAndUpdate(
+            item.productId,
+            { $inc: { stockQuantity: qty } },
+            { new: true }
+        );
         if (!product) continue;
-        product.stockQuantity += item.quantity;
-        if (product.stockQuantity > 0) product.stock = product.stockQuantity <= product.lowStockThreshold ? 'low_stock' : 'in_stock';
-        await product.save();
+        const nextState = product.stockQuantity <= 0
+            ? 'out_of_stock'
+            : product.stockQuantity <= product.lowStockThreshold ? 'low_stock' : 'in_stock';
+        if (product.stock !== nextState) {
+            await Product.updateOne({ _id: product._id }, { $set: { stock: nextState } });
+        }
     }
 };

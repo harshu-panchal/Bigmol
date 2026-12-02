@@ -67,33 +67,25 @@
       "Manage Vendors",
       "Pending Approvals",
       "Commission Rates",
+      "Seller Payouts",
       "Vendor Analytics"
     ]
   },
   {
-    "title": "Offers & Sliders",
-    "route": "/admin/offers",
+    "title": "Promotions",
+    "route": "/admin/promotions",
     "children": [
-      "Home Sliders",
-      "Festival Offers"
+      "Campaigns & Sales",
+      "Free Delivery",
+      "Banners & Sliders",
+      "Promo Codes"
     ]
-  },
-  {
-    "title": "Banners",
-    "route": "/admin/banners",
-    "children": []
-  },
-  {
-    "title": "Promo Codes",
-    "route": "/admin/promocodes",
-    "children": []
   },
   {
     "title": "Notifications",
     "route": "/admin/notifications",
     "children": [
-      "Push Notifications",
-      "Custom Messages"
+      "Push Notifications"
     ]
   },
   {
@@ -110,7 +102,8 @@
     "route": "/admin/reports",
     "children": [
       "Sales Report",
-      "Inventory Report"
+      "Inventory Report",
+      "Shipping Report"
     ]
   },
   {
@@ -131,10 +124,10 @@
     "children": [
       "General",
       "Payment & Shipping",
-      "Orders & Customers",
+      "Orders",
       "Products & Inventory",
       "Content & Features",
-      "Notifications & SEO"
+      "Emails, Alerts & SEO"
     ]
   },
   {
@@ -144,14 +137,6 @@
       "Privacy Policy",
       "Refund Policy",
       "Terms & Conditions"
-    ]
-  },
-  {
-    "title": "Firebase",
-    "route": "/admin/firebase",
-    "children": [
-      "Push Config",
-      "Authentication"
     ]
   }
 ]

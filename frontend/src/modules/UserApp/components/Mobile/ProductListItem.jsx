@@ -4,7 +4,7 @@ import { FiShoppingBag, FiHeart, FiTrash2 } from "react-icons/fi";
 import { useCartStore, useUIStore } from "../../../../shared/store/useStore";
 import { useAuthStore } from "../../../../shared/store/authStore";
 import { useWishlistStore } from "../../../../shared/store/wishlistStore";
-import { formatPrice } from "../../../../shared/utils/helpers";
+import { formatPrice, getPlaceholderImage } from "../../../../shared/utils/helpers";
 import toast from "react-hot-toast";
 import LazyImage from "../../../../shared/components/LazyImage";
 import { getVariantSignature } from "../../../../shared/utils/variant";
@@ -17,8 +17,7 @@ const ProductListItem = ({ product, index, isFlashSale = false }) => {
   const { addItem: addToWishlist, removeItem: removeFromWishlist, isInWishlist } = useWishlistStore();
 
   const { user } = useAuthStore();
-  const isWholesaler = user?.userType === 'wholesaler';
-  const displayPrice = isWholesaler && product.wholesalePrice ? product.wholesalePrice : product.price;
+  const displayPrice = product.price;
 
   const hasNoVariant = (cartItem) => !getVariantSignature(cartItem?.variant || {});
   const isFavorite = isInWishlist(product.id);
@@ -38,9 +37,8 @@ const ProductListItem = ({ product, index, isFlashSale = false }) => {
       id: product.id, 
       name: product.name, 
       price: displayPrice, 
-      isWholesale: isWholesaler && !!product.wholesalePrice,
       image: product.image, 
-      quantity: isWholesaler && product.minWholesaleQty ? Math.max(1, product.minWholesaleQty) : 1, 
+      quantity: 1, 
       stockQuantity: product.stockQuantity, 
       vendorId: product.vendorId, 
       vendorName: product.vendorName 
@@ -65,7 +63,6 @@ const ProductListItem = ({ product, index, isFlashSale = false }) => {
         id: product.id, 
         name: product.name, 
         price: displayPrice, 
-        isWholesale: isWholesaler && !!product.wholesalePrice,
         image: product.image 
       });
       if (added) toast.success("Added to wishlist");
@@ -91,7 +88,7 @@ const ProductListItem = ({ product, index, isFlashSale = false }) => {
               src={product.image}
               alt={product.name}
               className="w-full h-full object-cover"
-              onError={(e) => { e.target.src = "https://via.placeholder.com/200x200?text=Product"; }}
+              onError={(e) => { e.target.src = getPlaceholderImage(200, 200, "Product"); }}
             />
           </div>
           {/* Discount badge */}
@@ -136,7 +133,7 @@ const ProductListItem = ({ product, index, isFlashSale = false }) => {
           {isFlashSale && (
             <div className="mb-1">
               <div className="h-1 w-20 bg-gray-100 rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-red-500 to-orange-400 w-3/4" />
+                <div className="h-full bg-red-500 w-3/4" />
               </div>
             </div>
           )}
@@ -154,12 +151,6 @@ const ProductListItem = ({ product, index, isFlashSale = false }) => {
                   </span>
                 )}
               </div>
-              {isWholesaler && product.wholesalePrice && (
-                <div className="flex items-center gap-1 mt-1">
-                  <span className="text-[7px] font-black bg-blue-50 text-blue-600 px-1 py-0.5 rounded uppercase tracking-tighter border border-blue-100">Wholesale Rate</span>
-                  <span className="text-[7px] text-gray-400 font-medium">Min: {product.minWholesaleQty || 1}</span>
-                </div>
-              )}
             </div>
 
             {isInCart ? (
@@ -175,7 +166,7 @@ const ProductListItem = ({ product, index, isFlashSale = false }) => {
               <button
                 type="button"
                 onClick={handleAddToCart}
-                className={`px-2.5 py-1 rounded-lg font-bold text-[10px] flex items-center gap-1 active:scale-95 transition-all ${isFlashSale ? "bg-gradient-to-r from-red-500 to-orange-500 text-white" : "gradient-green text-white"}`}
+                className={`px-2.5 py-1 rounded-lg font-bold text-[10px] flex items-center gap-1 active:scale-95 transition-all ${isFlashSale ? "bg-red-500 text-white" : "gradient-green text-white"}`}
               >
                 <FiShoppingBag style={{ fontSize: 9 }} />
                 Add

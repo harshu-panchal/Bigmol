@@ -1,5 +1,7 @@
 import cloudinary from '../config/cloudinary.js';
 import fs from 'fs/promises';
+import mongoose from 'mongoose';
+import Media from '../models/Media.model.js';
 
 /**
  * Upload a local image file to Cloudinary
@@ -99,4 +101,65 @@ export const cleanupLocalFile = async (localFilePath) => {
 export const cleanupLocalFiles = async (paths = []) => {
     const uniquePaths = [...new Set((paths || []).filter(Boolean))];
     await Promise.allSettled(uniquePaths.map((filePath) => cleanupLocalFile(filePath)));
+};
+
+/**
+ * Extracts a Cloudinary public_id from a res.cloudinary.com delivery URL.
+ */
+export const extractCloudinaryPublicId = (url) => {
+    const raw = String(url || '').trim();
+    if (!/^https?:\/\/res\.cloudinary\.com\//i.test(raw)) return '';
+    const marker = '/upload/';
+    const idx = raw.indexOf(marker);
+    if (idx < 0) return '';
+    let rest = raw.slice(idx + marker.length).split(/[?#]/)[0];
+    const versionMatch = rest.match(/(?:^|\/)v\d+\/(.+)$/);
+    if (versionMatch) {
+        rest = versionMatch[1];
+    } else {
+        const parts = rest.split('/').filter(Boolean);
+        while (parts.length > 1 && /^[a-z]{1,3}_[^/]+(?:,[a-z]{1,3}_[^/]+)*$/i.test(parts[0])) {
+            parts.shift();
+        }
+        rest = parts.join('/');
+    }
+    return rest.replace(/\.[^/.]+$/, '');
+};
+
+/**
+ * Best-effort deletion for a previously stored asset (Cloudinary or MongoDB Media).
+ * Leaves local bundled assets (/assets/...) untouched.
+ */
+export const deleteStoredAsset = async ({ url = '', publicId = '' } = {}) => {
+    const rawUrl = String(url || '').trim();
+    const explicitId = String(publicId || '').trim();
+    if (!rawUrl && !explicitId) return false;
+
+    if (explicitId) {
+        try {
+            await deleteFromCloudinary(explicitId);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    const mediaMatch = rawUrl.match(/^\/api\/media\/([a-fA-F0-9]{24})(?:[/?#]|$)/i);
+    if (mediaMatch && mongoose.isValidObjectId(mediaMatch[1])) {
+        try {
+            await Media.findByIdAndDelete(mediaMatch[1]);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    const parsedPublicId = extractCloudinaryPublicId(rawUrl);
+    if (!parsedPublicId) return false;
+    try {
+        await deleteFromCloudinary(parsedPublicId);
+        return true;
+    } catch {
+        return false;
+    }
 };

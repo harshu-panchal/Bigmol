@@ -5,83 +5,104 @@ import User from '../../../models/User.model.js';
 import Order from '../../../models/Order.model.js';
 import Address from '../../../models/Address.model.js';
 
+const escapeRegex = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+// What a customer has really spent: orders that weren't cancelled or returned,
+// and were either paid online or delivered as cash on delivery.
+const SPENT_CONDITION = {
+    $and: [
+        { $not: [{ $in: ['$status', ['cancelled', 'returned']] }] },
+        {
+            $or: [
+                { $in: ['$paymentStatus', ['paid', 'partially_refunded']] },
+                { $and: [{ $in: ['$paymentMethod', ['cod', 'cash']] }, { $eq: ['$status', 'delivered'] }] },
+            ],
+        },
+    ],
+};
+
+// Per-customer order stats. Orders = everything not cancelled; cancelled are counted apart.
+const customerStats = (userIds) => Order.aggregate([
+    { $match: { userId: { $in: userIds }, isDeleted: { $ne: true } } },
+    {
+        $group: {
+            _id: '$userId',
+            orders: { $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 0, 1] } },
+            cancelledOrders: { $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] } },
+            totalSpent: { $sum: { $cond: [SPENT_CONDITION, '$total', 0] } },
+            lastOrderDate: { $max: '$createdAt' },
+        },
+    },
+]);
+
+// Never send device push tokens to the admin pages.
+const publicCustomer = (doc) => {
+    const { fcmTokens, password, ...rest } = doc;
+    return rest;
+};
+
 /**
  * @desc    Get all customers with pagination and filters
  * @route   GET /api/admin/customers
  * @access  Private (Admin)
  */
 export const getAllCustomers = asyncHandler(async (req, res) => {
-    const { status, search, page = 1, limit = 10 } = req.query;
+    const { status, search, page = 1, limit = 10, sort = 'newest' } = req.query;
     const numericPage = Number(page) || 1;
     const numericLimit = Number(limit) || 10;
 
     const filter = { role: 'customer' };
+    if (status) filter.isActive = status === 'active';
 
-    if (status) {
-        filter.isActive = status === 'active';
-    }
-
-    if (search) {
-        filter.$or = [
-            { name: { $regex: search, $options: 'i' } },
-            { email: { $regex: search, $options: 'i' } },
-            { phone: { $regex: search, $options: 'i' } }
-        ];
+    const term = String(search || '').trim();
+    if (term) {
+        const rx = new RegExp(escapeRegex(term), 'i');
+        filter.$or = [{ name: rx }, { email: rx }, { phone: rx }];
     }
 
     const skip = (numericPage - 1) * numericLimit;
-
-    const customers = await User.find(filter)
-        .select('-password -otp -otpExpiry')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(numericLimit);
-
     const total = await User.countDocuments(filter);
 
-    const customerIds = customers.map((customer) => customer._id);
+    let customers;
+    if (['spent', 'orders', 'lastOrder'].includes(sort)) {
+        // Sorting by order stats needs the stats for every matching customer.
+        const ids = (await User.find(filter).select('_id').lean()).map((u) => u._id);
+        const stats = new Map((await customerStats(ids)).map((st) => [String(st._id), st]));
+        const key = sort === 'spent' ? 'totalSpent' : sort === 'orders' ? 'orders' : 'lastOrderDate';
+        const value = (id) => {
+            const v = stats.get(String(id))?.[key];
+            return key === 'lastOrderDate' ? (v ? new Date(v).getTime() : 0) : Number(v) || 0;
+        };
+        const pageIds = ids.sort((a, b) => value(b) - value(a)).slice(skip, skip + numericLimit);
+        const docs = await User.find({ _id: { $in: pageIds } }).lean();
+        const byId = new Map(docs.map((d) => [String(d._id), d]));
+        customers = pageIds.map((id) => byId.get(String(id))).filter(Boolean);
+    } else {
+        customers = await User.find(filter).sort({ createdAt: sort === 'oldest' ? 1 : -1 }).skip(skip).limit(numericLimit).lean();
+    }
 
+    const customerIds = customers.map((customer) => customer._id);
     const [statsByUser, addressesByUser] = await Promise.all([
-        Order.aggregate([
-            { $match: { userId: { $in: customerIds } } },
-            {
-                $group: {
-                    _id: '$userId',
-                    orders: { $sum: 1 },
-                    totalSpent: { $sum: '$total' },
-                    lastOrderDate: { $max: '$createdAt' },
-                },
-            },
-        ]),
-        Address.find({ userId: { $in: customerIds } })
-            .sort({ isDefault: -1, createdAt: -1 })
-            .lean(),
+        customerStats(customerIds),
+        Address.find({ userId: { $in: customerIds } }).sort({ isDefault: -1, createdAt: -1 }).lean(),
     ]);
 
-    const statsMap = new Map(
-        statsByUser.map((stats) => [String(stats._id), stats])
-    );
-
+    const statsMap = new Map(statsByUser.map((st) => [String(st._id), st]));
     const addressesMap = new Map();
     for (const address of addressesByUser) {
         const userId = String(address.userId);
-        const existing = addressesMap.get(userId) || [];
-        existing.push(address);
-        addressesMap.set(userId, existing);
+        addressesMap.set(userId, [...(addressesMap.get(userId) || []), address]);
     }
 
     const customersWithStats = customers.map((customer) => {
-        const customerStats = statsMap.get(String(customer._id)) || {
-            orders: 0,
-            totalSpent: 0,
-            lastOrderDate: null,
-        };
-
+        const st = statsMap.get(String(customer._id)) || {};
         return {
-            ...customer._doc,
-            orders: customerStats.orders,
-            totalSpent: customerStats.totalSpent,
-            lastOrderDate: customerStats.lastOrderDate,
+            ...publicCustomer(customer),
+            orders: st.orders || 0,
+            cancelledOrders: st.cancelledOrders || 0,
+            totalSpent: r2(st.totalSpent),
+            lastOrderDate: st.lastOrderDate || null,
             addresses: addressesMap.get(String(customer._id)) || [],
         };
     });
@@ -89,12 +110,7 @@ export const getAllCustomers = asyncHandler(async (req, res) => {
     res.status(200).json(
         new ApiResponse(200, {
             customers: customersWithStats,
-            pagination: {
-                total,
-                page: numericPage,
-                limit: numericLimit,
-                pages: Math.ceil(total / numericLimit)
-            }
+            pagination: { total, page: numericPage, limit: numericLimit, pages: Math.ceil(total / numericLimit) },
         }, 'Customers fetched successfully')
     );
 });
@@ -105,25 +121,14 @@ export const getAllCustomers = asyncHandler(async (req, res) => {
  * @access  Private (Admin)
  */
 export const getCustomerById = asyncHandler(async (req, res) => {
-    const customer = await User.findOne({ _id: req.params.id, role: 'customer' })
-        .select('-password -otp -otpExpiry');
+    const customer = await User.findOne({ _id: req.params.id, role: 'customer' }).lean();
 
     if (!customer) {
         throw new ApiError(404, 'Customer not found');
     }
 
     const [orderStats, addresses] = await Promise.all([
-        Order.aggregate([
-            { $match: { userId: customer._id } },
-            {
-                $group: {
-                    _id: null,
-                    totalOrders: { $sum: 1 },
-                    totalSpent: { $sum: '$total' },
-                    lastOrderDate: { $max: '$createdAt' }
-                }
-            }
-        ]),
+        customerStats([customer._id]).then((rows) => rows.map((st) => ({ ...st, totalOrders: st.orders }))),
         Address.find({ userId: customer._id })
             .sort({ isDefault: -1, createdAt: -1 })
             .lean(),
@@ -131,15 +136,17 @@ export const getCustomerById = asyncHandler(async (req, res) => {
 
     const stats = orderStats.length > 0 ? orderStats[0] : {
         totalOrders: 0,
+        cancelledOrders: 0,
         totalSpent: 0,
         lastOrderDate: null
     };
 
     res.status(200).json(
         new ApiResponse(200, {
-            ...customer._doc,
+            ...publicCustomer(customer),
             orders: stats.totalOrders,
-            totalSpent: stats.totalSpent,
+            cancelledOrders: stats.cancelledOrders || 0,
+            totalSpent: r2(stats.totalSpent),
             lastOrderDate: stats.lastOrderDate,
             addresses
         }, 'Customer details fetched successfully')
@@ -153,23 +160,24 @@ export const getCustomerById = asyncHandler(async (req, res) => {
  */
 export const updateCustomerStatus = asyncHandler(async (req, res) => {
     const { isActive } = req.body;
+    const reason = String(req.body.reason || '').trim().slice(0, 300);
 
     if (typeof isActive !== 'boolean') {
         throw new ApiError(400, 'isActive status must be a boolean');
     }
 
-    const customer = await User.findOneAndUpdate(
-        { _id: req.params.id, role: 'customer' },
-        { isActive },
-        { new: true }
-    ).select('-password');
+    const update = isActive
+        ? { $set: { isActive: true }, $unset: { blockReason: '', blockedAt: '' } }
+        // Blocking also ends their saved login, so they're signed out straight away.
+        : { $set: { isActive: false, blockReason: reason, blockedAt: new Date() }, $unset: { refreshTokenHash: '', refreshTokenExpiresAt: '' } };
+    const customer = await User.findOneAndUpdate({ _id: req.params.id, role: 'customer' }, update, { new: true }).lean();
 
     if (!customer) {
         throw new ApiError(404, 'Customer not found');
     }
 
     res.status(200).json(
-        new ApiResponse(200, customer, `Customer status updated to ${isActive ? 'active' : 'inactive'}`)
+        new ApiResponse(200, publicCustomer(customer), isActive ? 'Customer unblocked' : 'Customer blocked and signed out')
     );
 });
 
@@ -179,20 +187,22 @@ export const updateCustomerStatus = asyncHandler(async (req, res) => {
  * @access  Private (Admin)
  */
 export const updateCustomerDetail = asyncHandler(async (req, res) => {
-    const { name, phone } = req.body;
+    const update = {};
+    if (req.body.name !== undefined) update.name = String(req.body.name).trim().replace(/\s+/g, ' ');
+    if (req.body.phone !== undefined) update.phone = String(req.body.phone || '').replace(/\D/g, '').slice(-10);
 
     const customer = await User.findOneAndUpdate(
         { _id: req.params.id, role: 'customer' },
-        { name, phone },
+        update,
         { new: true, runValidators: true }
-    ).select('-password');
+    ).lean();
 
     if (!customer) {
         throw new ApiError(404, 'Customer not found');
     }
 
     res.status(200).json(
-        new ApiResponse(200, customer, 'Customer updated successfully')
+        new ApiResponse(200, publicCustomer(customer), 'Customer updated successfully')
     );
 });
 
@@ -303,7 +313,7 @@ export const getCustomerTransactions = asyncHandler(async (req, res) => {
     }
 
     if (search) {
-        const regex = new RegExp(search, 'i');
+        const regex = new RegExp(escapeRegex(String(search).trim()), 'i');
         const matchedUsers = await User.find({
             role: 'customer',
             $or: [{ name: regex }, { email: regex }, { phone: regex }],
@@ -365,10 +375,10 @@ export const getCustomerAddresses = asyncHandler(async (req, res) => {
     const matchSearch = search
         ? {
             $or: [
-                { 'customer.name': { $regex: search, $options: 'i' } },
-                { 'customer.email': { $regex: search, $options: 'i' } },
-                { address: { $regex: search, $options: 'i' } },
-                { city: { $regex: search, $options: 'i' } },
+                { 'customer.name': { $regex: escapeRegex(search), $options: 'i' } },
+                { 'customer.email': { $regex: escapeRegex(search), $options: 'i' } },
+                { address: { $regex: escapeRegex(search), $options: 'i' } },
+                { city: { $regex: escapeRegex(search), $options: 'i' } },
             ],
         }
         : null;

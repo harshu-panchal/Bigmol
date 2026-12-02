@@ -3,6 +3,8 @@ import ApiResponse from '../../../utils/ApiResponse.js';
 import Order from '../../../models/Order.model.js';
 import Product from '../../../models/Product.model.js';
 
+const escapeRegex = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // GET /api/admin/reports/sales
 export const getSalesReport = asyncHandler(async (req, res) => {
     const {
@@ -14,19 +16,26 @@ export const getSalesReport = asyncHandler(async (req, res) => {
         search
     } = req.query;
 
-    const numericPage = Number.parseInt(page, 10) || 1;
-    const numericLimit = Number.parseInt(limit, 10) || 20;
+    const numericPage = Math.max(1, Number.parseInt(page, 10) || 1);
+    const numericLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 20));
     const skip = (numericPage - 1) * numericLimit;
 
     const filter = { isDeleted: { $ne: true } };
     if (status && status !== 'all') filter.status = status;
     if (startDate || endDate) {
-        filter.createdAt = {};
-        if (startDate) filter.createdAt.$gte = new Date(startDate);
-        if (endDate) filter.createdAt.$lte = new Date(new Date(endDate).setHours(23, 59, 59, 999));
+        const createdAt = {};
+        if (startDate) {
+            const sd = new Date(startDate);
+            if (!Number.isNaN(sd.getTime())) createdAt.$gte = sd;
+        }
+        if (endDate) {
+            const ed = new Date(endDate);
+            if (!Number.isNaN(ed.getTime())) createdAt.$lte = new Date(ed.setHours(23, 59, 59, 999));
+        }
+        if (Object.keys(createdAt).length > 0) filter.createdAt = createdAt;
     }
     if (search) {
-        const regex = new RegExp(search, 'i');
+        const regex = new RegExp(escapeRegex(search), 'i');
         filter.$or = [
             { orderId: regex },
             { 'shippingAddress.name': regex },
@@ -155,4 +164,63 @@ export const getInventoryReport = asyncHandler(async (req, res) => {
             'Inventory report fetched.'
         )
     );
+});
+
+// GET /api/admin/reports/shipping?startDate=&endDate=
+// Per seller: delivery charged to customers vs. what the courier billed, for orders that went out.
+export const getShippingReport = asyncHandler(async (req, res) => {
+    const match = { status: { $ne: 'cancelled' } };
+    const { startDate, endDate } = req.query;
+    if (startDate || endDate) {
+        match.createdAt = {};
+        if (startDate && !Number.isNaN(new Date(startDate).getTime())) match.createdAt.$gte = new Date(startDate);
+        if (endDate && !Number.isNaN(new Date(endDate).getTime())) match.createdAt.$lte = new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`);
+    }
+
+    const rows = await Order.aggregate([
+        { $match: match },
+        { $unwind: '$vendorItems' },
+        { $match: { 'vendorItems.status': { $ne: 'cancelled' } } },
+        {
+            $group: {
+                _id: '$vendorItems.vendorId',
+                vendorName: { $first: '$vendorItems.vendorName' },
+                orders: { $sum: 1 },
+                charged: { $sum: { $ifNull: ['$vendorItems.shipping', 0] } },
+                codFees: { $sum: { $ifNull: ['$vendorItems.codCharge', 0] } },
+                freeOrders: { $sum: { $cond: [{ $lte: [{ $ifNull: ['$vendorItems.shipping', 0] }, 0] }, 1, 0] } },
+                booked: { $sum: { $cond: [{ $ifNull: ['$vendorItems.shipment.awb', false] }, 1, 0] } },
+                courierCost: { $sum: { $ifNull: ['$vendorItems.shipment.courierCharge', 0] } },
+                withCourierCost: { $sum: { $cond: [{ $gt: [{ $ifNull: ['$vendorItems.shipment.courierCharge', 0] }, 0] }, 1, 0] } },
+                chargedOnCosted: {
+                    $sum: { $cond: [{ $gt: [{ $ifNull: ['$vendorItems.shipment.courierCharge', 0] }, 0] }, { $ifNull: ['$vendorItems.shipping', 0] }, 0] },
+                },
+            },
+        },
+        { $sort: { orders: -1 } },
+    ]);
+
+    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    const sellers = rows.map((r) => ({
+        vendorId: r._id,
+        vendorName: r.vendorName || 'Seller',
+        orders: r.orders,
+        freeOrders: r.freeOrders,
+        charged: r2(r.charged),
+        codFees: r2(r.codFees),
+        booked: r.booked,
+        courierCost: r2(r.courierCost),
+        // Only parcels whose courier bill is known are compared, so missing bills don't look like profit.
+        comparedParcels: r.withCourierCost,
+        difference: r2(r.chargedOnCosted - r.courierCost),
+    }));
+    const totals = sellers.reduce((t, s) => ({
+        orders: t.orders + s.orders,
+        charged: r2(t.charged + s.charged),
+        codFees: r2(t.codFees + s.codFees),
+        courierCost: r2(t.courierCost + s.courierCost),
+        difference: r2(t.difference + s.difference),
+    }), { orders: 0, charged: 0, codFees: 0, courierCost: 0, difference: 0 });
+
+    res.status(200).json(new ApiResponse(200, { sellers, totals }, 'Shipping report fetched.'));
 });

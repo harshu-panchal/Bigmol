@@ -3,7 +3,7 @@ import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import User from '../../../models/User.model.js';
 import { generateTokens } from '../../../utils/generateToken.js';
-import { sendOTP } from '../../../services/otp.service.js';
+import { sendOTP, generateOtpCode, hashOtp, isValidOtpHash, OTP_MAX_ATTEMPTS } from '../../../services/otp.service.js';
 import { sendEmail } from '../../../services/email.service.js';
 import {
     uploadLocalFileToCloudinaryAndCleanup,
@@ -11,9 +11,9 @@ import {
     cleanupLocalFiles,
 } from '../../../services/upload.service.js';
 import {
-    clearRefreshSession,
     decodeRefreshTokenOrThrow,
     persistRefreshSession,
+    revokeMatchingRefreshSession,
     rotateRefreshSession,
 } from '../../../services/refreshToken.service.js';
 
@@ -33,10 +33,9 @@ const extractCloudinaryPublicId = (url = '') => {
 
 // POST /api/user/auth/register
 export const register = asyncHandler(async (req, res) => {
-    const { name, email, password, phone, userType } = req.body;
+    const { name, email, password, phone } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const normalizedPhone = String(phone || '').replace(/\D/g, '').slice(-10);
-    const validUserType = ['retailer', 'wholesaler'].includes(userType) ? userType : 'retailer';
 
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) throw new ApiError(409, 'Email already registered.');
@@ -45,7 +44,6 @@ export const register = asyncHandler(async (req, res) => {
         name: String(name || '').trim(),
         email: normalizedEmail,
         password,
-        userType: validUserType,
         ...(normalizedPhone ? { phone: normalizedPhone } : {}),
     });
     await sendOTP(user, 'email_verification');
@@ -58,20 +56,38 @@ export const verifyOTP = asyncHandler(async (req, res) => {
     const { email, otp } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const user = await User.findOne({ email: normalizedEmail }).select('+otp +otpExpiry');
-    if (!user) throw new ApiError(404, 'User not found.');
-    if (user.otp !== otp) throw new ApiError(400, 'Invalid OTP.');
-    if (user.otpExpiry < Date.now()) throw new ApiError(400, 'OTP has expired. Please request a new one.');
+    const user = await User.findOne({ email: normalizedEmail }).select('+otp +otpExpiry +otpAttempts');
+    if (!user || !user.otp || !user.otpExpiry) {
+        throw new ApiError(400, 'Invalid or expired OTP.');
+    }
+    if (user.otpExpiry < new Date()) {
+        throw new ApiError(400, 'OTP has expired. Please request a new one.');
+    }
+    if ((user.otpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+        user.otp = undefined;
+        user.otpExpiry = undefined;
+        await user.save({ validateBeforeSave: false });
+        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new OTP.');
+    }
+    if (!isValidOtpHash('verify', user._id, otp, user.otp)) {
+        user.otpAttempts = (user.otpAttempts || 0) + 1;
+        if (user.otpAttempts >= OTP_MAX_ATTEMPTS) {
+            user.otp = undefined;
+            user.otpExpiry = undefined;
+        }
+        await user.save({ validateBeforeSave: false });
+        throw new ApiError(400, 'Invalid or expired OTP.');
+    }
 
     user.isVerified = true;
     user.otp = undefined;
     user.otpExpiry = undefined;
-    user.deliveryOtp = String(Math.floor(100000 + Math.random() * 900000));
+    user.otpAttempts = 0;
     await user.save();
 
-    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email, userType: user.userType });
+    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email });
     await persistRefreshSession(user, refreshToken);
-    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, user: { id: user._id, name: user.name, email: user.email, userType: user.userType, deliveryOtp: user.deliveryOtp } }, 'Email verified successfully.'));
+    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, user: { id: user._id, name: user.name, email: user.email } }, 'Email verified successfully.'));
 });
 
 // POST /api/user/auth/login
@@ -81,21 +97,19 @@ export const login = asyncHandler(async (req, res) => {
 
     const user = await User.findOne({ email: normalizedEmail }).select('+password');
     if (!user) throw new ApiError(401, 'Invalid email or password.');
+
+    const isMatch = await user.comparePassword(password);
+    if (!isMatch) throw new ApiError(401, 'Invalid email or password.');
+
     if (!user.isActive) throw new ApiError(403, 'Your account has been deactivated.');
     if (!user.isVerified) {
         await sendOTP(user, 'email_verification');
         throw new ApiError(403, 'Email not verified. A new OTP has been sent to your email.');
     }
 
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) throw new ApiError(401, 'Invalid email or password.');
-
-    user.deliveryOtp = String(Math.floor(100000 + Math.random() * 900000));
-    await user.save();
-
-    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email, userType: user.userType });
+    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email });
     await persistRefreshSession(user, refreshToken);
-    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, user: { id: user._id, name: user.name, email: user.email, avatar: user.avatar, userType: user.userType, deliveryOtp: user.deliveryOtp } }, 'Login successful.'));
+    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, user: { id: user._id, name: user.name, email: user.email, avatar: user.avatar } }, 'Login successful.'));
 });
 
 // POST /api/user/auth/refresh
@@ -110,7 +124,7 @@ export const refresh = asyncHandler(async (req, res) => {
 
     const tokens = await rotateRefreshSession(
         user,
-        { id: user._id, role: 'customer', email: user.email, userType: user.userType },
+        { id: user._id, role: 'customer', email: user.email },
         refreshToken
     );
 
@@ -126,8 +140,8 @@ export const logout = asyncHandler(async (req, res) => {
         try {
             const decoded = decodeRefreshTokenOrThrow(refreshToken);
             const user = await User.findById(decoded.id).select('+refreshTokenHash +refreshTokenExpiresAt');
-            if (user?.refreshTokenHash) {
-                await clearRefreshSession(user);
+            if (user) {
+                await revokeMatchingRefreshSession(user, refreshToken);
             }
         } catch {
             // Keep logout idempotent.
@@ -141,11 +155,10 @@ export const resendOTP = asyncHandler(async (req, res) => {
     const { email } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const user = await User.findOne({ email: normalizedEmail });
-    if (!user) throw new ApiError(404, 'User not found.');
-    if (user.isVerified) throw new ApiError(400, 'Email already verified.');
-
-    await sendOTP(user, 'email_verification');
-    res.status(200).json(new ApiResponse(200, null, 'OTP resent successfully.'));
+    if (user && !user.isVerified) {
+        await sendOTP(user, 'email_verification');
+    }
+    res.status(200).json(new ApiResponse(200, null, 'If the account is eligible, an OTP has been sent.'));
 });
 
 // POST /api/user/auth/forgot-password
@@ -153,21 +166,18 @@ export const forgotPassword = asyncHandler(async (req, res) => {
     const { email } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const user = await User.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified');
+    const user = await User.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
 
     // Generic response to avoid account enumeration.
-    if (!user) {
+    if (!user || !user.isVerified || !user.isActive) {
         return res.status(200).json(new ApiResponse(200, null, 'If the email exists, a reset OTP has been sent.'));
     }
-    if (!user.isVerified) {
-        await sendOTP(user, 'email_verification');
-        throw new ApiError(403, 'Please verify your email first. A new verification OTP has been sent.');
-    }
 
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
-    user.resetOtp = otp;
+    const otp = generateOtpCode();
+    user.resetOtp = hashOtp('reset', user._id, otp);
     user.resetOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
     user.resetOtpVerified = false;
+    user.resetOtpAttempts = 0;
     await user.save({ validateBeforeSave: false });
 
     try {
@@ -192,13 +202,30 @@ export const verifyResetOTP = asyncHandler(async (req, res) => {
     const { email, otp } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const user = await User.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified');
-    if (!user) throw new ApiError(404, 'User not found.');
-    if (!user.resetOtp || !user.resetOtpExpiry) throw new ApiError(400, 'No reset OTP requested.');
+    const user = await User.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
+    if (!user || !user.resetOtp || !user.resetOtpExpiry) {
+        throw new ApiError(400, 'Invalid or expired reset OTP.');
+    }
     if (user.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-    if (user.resetOtp !== String(otp)) throw new ApiError(400, 'Invalid reset OTP.');
+    if ((user.resetOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+        user.resetOtp = undefined;
+        user.resetOtpExpiry = undefined;
+        user.resetOtpVerified = false;
+        await user.save({ validateBeforeSave: false });
+        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new reset OTP.');
+    }
+    if (!isValidOtpHash('reset', user._id, otp, user.resetOtp)) {
+        user.resetOtpAttempts = (user.resetOtpAttempts || 0) + 1;
+        if (user.resetOtpAttempts >= OTP_MAX_ATTEMPTS) {
+            user.resetOtp = undefined;
+            user.resetOtpExpiry = undefined;
+        }
+        await user.save({ validateBeforeSave: false });
+        throw new ApiError(400, 'Invalid or expired reset OTP.');
+    }
 
     user.resetOtpVerified = true;
+    user.resetOtpAttempts = 0;
     await user.save({ validateBeforeSave: false });
 
     return res.status(200).json(new ApiResponse(200, null, 'Reset OTP verified.'));
@@ -209,16 +236,18 @@ export const resetPassword = asyncHandler(async (req, res) => {
     const { email, password } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const user = await User.findOne({ email: normalizedEmail }).select('+password +resetOtp +resetOtpExpiry +resetOtpVerified');
-    if (!user) throw new ApiError(404, 'User not found.');
-    if (!user.resetOtpVerified) throw new ApiError(400, 'Please verify reset OTP first.');
-    if (!user.resetOtp || !user.resetOtpExpiry) throw new ApiError(400, 'No reset OTP requested.');
+    const user = await User.findOne({ email: normalizedEmail }).select('+password +resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
+    if (!user || !user.resetOtpVerified || !user.resetOtp || !user.resetOtpExpiry) {
+        throw new ApiError(400, 'Invalid or unverified password reset request.');
+    }
     if (user.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
 
     user.password = password;
+    user.passwordChangedAt = new Date(Date.now() - 1000);
     user.resetOtp = undefined;
     user.resetOtpExpiry = undefined;
     user.resetOtpVerified = false;
+    user.resetOtpAttempts = 0;
     user.refreshTokenHash = undefined;
     user.refreshTokenExpiresAt = undefined;
     await user.save();

@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { categories as initialCategories } from '../../data/categories';
 import {
   getAllCategories,
   getPublicCategories,
@@ -11,37 +10,74 @@ import {
 } from '../../modules/Admin/services/adminService';
 import toast from 'react-hot-toast';
 
+const parentOf = (cat) => {
+  const p = typeof cat?.parentId === 'object' ? (cat.parentId?._id ?? cat.parentId?.id ?? null) : cat?.parentId;
+  return p ? String(p) : null;
+};
+
+// Only what the shop may show is kept in the browser: hidden categories, and
+// anything under a hidden parent, never leave the admin page.
+const shopVisible = (categories = []) => {
+  const byId = new Map(categories.map((c) => [String(c.id ?? c._id), c]));
+  const visible = (cat, seen = new Set()) => {
+    if (!cat || cat.isActive === false) return false;
+    const pid = parentOf(cat);
+    if (!pid) return true;
+    if (seen.has(pid)) return false;
+    seen.add(pid);
+    const parent = byId.get(pid);
+    return parent ? visible(parent, seen) : true;
+  };
+  return categories.filter((c) => visible(c)).map(({ productCount, ...rest }) => rest);
+};
+
+let categoryInitInFlight = null;
+let lastSyncedAt = 0;
+const SYNC_TTL_MS = 60_000;
+
 export const useCategoryStore = create(
   persist(
     (set, get) => ({
       categories: [],
       isLoading: false,
 
-      // Initialize categories
-      initialize: async () => {
-        set({ isLoading: true });
-        try {
-          const isAdminArea =
-            typeof window !== 'undefined' &&
-            window.location.pathname.startsWith('/admin');
-          const response = isAdminArea
-            ? await getAllCategories()
-            : await getPublicCategories();
-          const normalizedCategories = response.data.map(cat => ({
-            ...cat,
-            id: cat._id // Ensure UI compatibility by aliasing _id to id
-          }));
-          set({ categories: normalizedCategories, isLoading: false });
-        } catch (error) {
-          set({ isLoading: false });
-          // Error toast is handled in api.js interceptor
+      // Initialize / stale-while-revalidate refresh categories from server
+      initialize: async (force = false) => {
+        if (!force && categoryInitInFlight) return categoryInitInFlight;
+        if (!force && lastSyncedAt > 0 && Date.now() - lastSyncedAt < SYNC_TTL_MS && get().categories.length > 0) {
+          return;
         }
+        if (get().categories.length === 0) {
+          set({ isLoading: true });
+        }
+        categoryInitInFlight = (async () => {
+          try {
+            const isAdminArea =
+              typeof window !== 'undefined' &&
+              window.location.pathname.startsWith('/admin');
+            const response = isAdminArea
+              ? await getAllCategories()
+              : await getPublicCategories();
+            const normalizedCategories = response.data.map(cat => ({
+              ...cat,
+              id: cat._id // Ensure UI compatibility by aliasing _id to id
+            }));
+            lastSyncedAt = Date.now();
+            set({ categories: normalizedCategories, isLoading: false });
+          } catch (error) {
+            set({ isLoading: false });
+            // Error toast is handled in api.js interceptor
+          } finally {
+            categoryInitInFlight = null;
+          }
+        })();
+        return categoryInitInFlight;
       },
 
       // Get all categories
       getCategories: () => {
         const state = get();
-        if (state.categories.length === 0) {
+        if (state.categories.length === 0 && !state.isLoading) {
           state.initialize();
         }
         return get().categories;
@@ -98,7 +134,8 @@ export const useCategoryStore = create(
         }
       },
 
-      // Delete category
+      // Delete category. Resolves true only when the server really deleted it;
+      // a refusal (products or sub-categories inside) shows the server's reason.
       deleteCategory: async (id) => {
         set({ isLoading: true });
         try {
@@ -182,7 +219,10 @@ export const useCategoryStore = create(
     }),
     {
       name: 'category-storage',
+      version: 2,
+      migrate: () => ({ categories: [] }),
       storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({ categories: shopVisible(state.categories) }),
     }
   )
 );

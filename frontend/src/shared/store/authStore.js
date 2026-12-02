@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import api from '../utils/api';
-import { ensureFcmToken, removeCurrentFcmToken } from '../firebase/messaging';
 
 export const useAuthStore = create(
   persist(
@@ -39,7 +38,9 @@ export const useAuthStore = create(
 
           localStorage.setItem('token', accessToken);
           localStorage.setItem('refresh-token', refreshToken);
-          ensureFcmToken({ forcePrompt: false }).catch(() => {});
+          import('../firebase/messaging')
+            .then(({ ensureFcmToken }) => ensureFcmToken({ forcePrompt: false }))
+            .catch(() => {});
           window.dispatchEvent(new Event('fcm:prompt'));
 
           return { success: true, user };
@@ -63,7 +64,7 @@ export const useAuthStore = create(
       },
 
       // Register action
-      register: async (name, email, password, phone, userType) => {
+      register: async (name, email, password, phone) => {
         set({ isLoading: true });
         try {
           const normalizedPhone = String(phone || '').replace(/\D/g, '').slice(-15);
@@ -71,7 +72,6 @@ export const useAuthStore = create(
             name,
             email,
             password,
-            userType: userType || 'retailer',
             ...(normalizedPhone ? { phone: normalizedPhone } : {}),
           };
 
@@ -123,7 +123,9 @@ export const useAuthStore = create(
 
           localStorage.setItem('token', accessToken);
           localStorage.setItem('refresh-token', refreshToken);
-          ensureFcmToken({ forcePrompt: false }).catch(() => {});
+          import('../firebase/messaging')
+            .then(({ ensureFcmToken }) => ensureFcmToken({ forcePrompt: false }))
+            .catch(() => {});
           window.dispatchEvent(new Event('fcm:prompt'));
           return { success: true, user };
         } catch (error) {
@@ -187,7 +189,18 @@ export const useAuthStore = create(
 
       // Logout action
       logout: () => {
-        removeCurrentFcmToken().catch(() => {});
+        const accessToken = localStorage.getItem('token');
+        if (accessToken) {
+          import('../firebase/messaging')
+            .then(({ removeCurrentFcmToken }) =>
+              removeCurrentFcmToken({
+                role: 'user',
+                endpoint: '/user/notifications/fcm-token',
+                accessToken,
+              })
+            )
+            .catch(() => {});
+        }
         const refreshToken = localStorage.getItem('refresh-token');
         if (refreshToken) {
           api.post('/user/auth/logout', { refreshToken }).catch(() => {});

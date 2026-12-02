@@ -3,37 +3,46 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { getAllBrands, getPublicBrands, createBrand, updateBrand, deleteBrand } from '../../modules/Admin/services/adminService';
 import toast from 'react-hot-toast';
 
+let brandInitInFlight = null;
+
 export const useBrandStore = create(
   persist(
     (set, get) => ({
       brands: [],
+      unbrandedProducts: 0, // admin only: products with no brand
       isLoading: false,
 
       // Initialize brands
-      initialize: async () => {
+      initialize: async (force = false) => {
+        if (!force && brandInitInFlight) return brandInitInFlight;
         set({ isLoading: true });
-        try {
-          const isVendorArea =
-            typeof window !== 'undefined' &&
-            window.location.pathname.startsWith('/vendor');
-          const response = isVendorArea
-            ? await getPublicBrands()
-            : await getAllBrands();
-          const normalizedBrands = response.data.map(brand => ({
-            ...brand,
-            id: brand._id // Ensure UI compatibility by aliasing _id to id
-          }));
-          set({ brands: normalizedBrands, isLoading: false });
-        } catch (error) {
-          set({ isLoading: false });
-          // Error toast is handled in api.js interceptor
-        }
+        brandInitInFlight = (async () => {
+          try {
+            const isAdminArea =
+              typeof window !== 'undefined' &&
+              window.location.pathname.startsWith('/admin');
+            const response = isAdminArea
+              ? await getAllBrands()
+              : await getPublicBrands();
+            const normalizedBrands = response.data.map(brand => ({
+              ...brand,
+              id: brand._id // Ensure UI compatibility by aliasing _id to id
+            }));
+            set({ brands: normalizedBrands, unbrandedProducts: Number(response?.meta?.unbrandedProducts) || 0, isLoading: false });
+          } catch (error) {
+            set({ isLoading: false });
+            // Error toast is handled in api.js interceptor
+          } finally {
+            brandInitInFlight = null;
+          }
+        })();
+        return brandInitInFlight;
       },
 
       // Get all brands
       getBrands: () => {
         const state = get();
-        if (state.brands.length === 0) {
+        if (state.brands.length === 0 && !state.isLoading) {
           state.initialize();
         }
         return get().brands;
@@ -137,6 +146,11 @@ export const useBrandStore = create(
     {
       name: 'brand-storage',
       storage: createJSONStorage(() => localStorage),
+      // Only active brands are kept in the browser, so a seller's form on the
+      // same browser never briefly lists brands an admin switched off.
+      partialize: (state) => ({
+        brands: state.brands.filter((b) => b.isActive !== false).map(({ productCount, ...rest }) => rest),
+      }),
     }
   )
 );

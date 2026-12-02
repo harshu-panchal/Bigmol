@@ -11,8 +11,6 @@ import {
   FiUser,
   FiChevronDown,
   FiX,
-  FiTrendingDown,
-  FiCreditCard,
   FiMapPin,
   FiMessageCircle,
   FiRefreshCw,
@@ -24,7 +22,6 @@ import {
   FiUsers,
   FiMessageSquare,
   FiTrendingUp,
-  FiFile,
 } from "react-icons/fi";
 import { useVendorAuthStore } from "../../store/vendorAuthStore";
 import vendorMenu from "../../config/vendorMenu.json";
@@ -36,19 +33,17 @@ const iconMap = {
   Orders: FiShoppingBag,
   "Return Requests": FiRefreshCw,
   "Product Reviews": FiStar,
-  "Stock Management": FiTrendingDown,
-  "Wallet History": FiCreditCard,
   "Pickup Locations": FiMapPin,
   Chat: FiMessageCircle,
   Promotions: FiTag,
+  Campaigns: FiTag,
   Notifications: FiBell,
-  "Shipping Management": FiTruck,
+  "Delivery Charges": FiTruck,
+  "Delivery Boys": FiUsers,
   Customers: FiUsers,
   "Support Tickets": FiMessageSquare,
   "Inventory Reports": FiBarChart2,
-  "Performance Metrics": FiTrendingUp,
-  Documents: FiFile,
-  Analytics: FiBarChart2,
+  "Performance & Analytics": FiTrendingUp,
   Earnings: FiDollarSign,
   Settings: FiSettings,
   Profile: FiUser,
@@ -66,9 +61,9 @@ const getChildRoute = (parentRoute, childName) => {
       "Order Tracking": "/vendor/orders/order-tracking",
     },
     "/vendor/earnings": {
-      "Earnings Overview": "/vendor/earnings/overview",
-      "Commission History": "/vendor/earnings/commission-history",
-      "Settlement History": "/vendor/earnings/settlement-history",
+      Overview: "/vendor/earnings/overview",
+      "Earnings History": "/vendor/earnings/commission-history",
+      Payouts: "/vendor/earnings/settlement-history",
     },
     "/vendor/settings": {
       "Store Settings": "/vendor/settings/store",
@@ -175,17 +170,12 @@ const VendorSidebar = ({ isOpen, onClose }) => {
     const active = isActive(item.route);
 
     return (
-      <div key={item.route} className="mb-1">
+      <div key={item.route} className="mb-0.5">
         {/* Main Menu Item */}
-        <div
-          className={`
-            flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 cursor-pointer
-            ${
-              active
-                ? "bg-primary-600 text-white shadow-sm"
-                : "text-gray-300 hover:bg-slate-700"
-            }
-          `}
+        <button
+          type="button"
+          data-active={active && !hasChildren}
+          className={`nav-row ${active && hasChildren ? "text-gray-900 font-medium" : ""}`}
           onClick={() => {
             if (hasChildren) {
               toggleExpand(item.title, true);
@@ -194,19 +184,17 @@ const VendorSidebar = ({ isOpen, onClose }) => {
             }
           }}>
           <Icon
-            className={`text-xl flex-shrink-0 ${
-              active ? "text-white" : "text-gray-400"
-            }`}
+            className={`text-[17px] flex-shrink-0 ${active ? "text-primary-700" : "text-gray-500"}`}
           />
-          <span className="font-medium flex-1 text-sm">{item.title}</span>
+          <span className="flex-1 truncate text-left">{item.title}</span>
           {hasChildren && (
             <motion.div
               animate={{ rotate: isExpanded ? 180 : 0 }}
               transition={{ duration: 0.2 }}>
-              <FiChevronDown className="text-gray-400 text-sm" />
+              <FiChevronDown className="text-gray-400 text-sm" aria-hidden />
             </motion.div>
           )}
-        </div>
+        </button>
 
         {/* Children Items */}
         <AnimatePresence>
@@ -217,7 +205,7 @@ const VendorSidebar = ({ isOpen, onClose }) => {
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.2 }}
               className="overflow-hidden">
-              <div className="ml-4 mt-1 pl-4 border-l-2 border-slate-600 space-y-1">
+              <div className="ml-[21px] my-0.5 pl-3 border-l border-gray-200 space-y-0.5">
                 {item.children.map((child, index) => {
                   const childRoute = getChildRoute(item.route, child);
                   const isChildActive =
@@ -226,21 +214,14 @@ const VendorSidebar = ({ isOpen, onClose }) => {
                       location.pathname.startsWith(childRoute));
 
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={index}
-                      onClick={() =>
-                        handleMenuItemClick(childRoute, item.title)
-                      }
-                      className={`
-                        px-3 py-2 text-xs rounded-lg transition-colors cursor-pointer
-                        ${
-                          isChildActive
-                            ? "bg-primary-500/20 text-white font-medium"
-                            : "text-gray-400 hover:bg-slate-700"
-                        }
-                      `}>
+                      onClick={() => handleMenuItemClick(childRoute, item.title)}
+                      data-active={isChildActive}
+                      className="nav-row h-8 text-[13px]">
                       {child}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -253,21 +234,21 @@ const VendorSidebar = ({ isOpen, onClose }) => {
 
   // Sidebar content
   const sidebarContent = (
-    <div className="h-full flex flex-col bg-slate-800 shadow-xl">
+    <div className="h-full w-full flex flex-col bg-gray-50 border-r border-gray-200">
       {/* Header Section */}
-      <div className="p-4 border-b border-slate-700 bg-slate-900">
+      <div className="h-16 px-4 flex items-center border-b border-gray-200">
         {/* Header with Close Button and Vendor Info */}
         <div className="flex items-center justify-between gap-3">
           {/* Vendor User Info */}
           <div className="flex items-center gap-3 flex-1 min-w-0">
-            <div className="w-12 h-12 bg-gradient-to-br from-primary-500 to-primary-600 rounded-xl flex items-center justify-center shadow-md flex-shrink-0">
-              <FiShoppingBag className="text-white text-xl" />
+            <div className="w-9 h-9 bg-primary-600 rounded-lg flex items-center justify-center flex-shrink-0 text-white text-sm font-semibold">
+              {(vendor?.storeName || vendor?.name || "V").charAt(0).toUpperCase()}
             </div>
             <div className="flex-1 min-w-0">
-              <h2 className="font-semibold text-white text-sm truncate">
+              <h2 className="font-semibold text-gray-900 text-sm truncate">
                 {vendor?.storeName || vendor?.name || "Vendor Store"}
               </h2>
-              <p className="text-xs text-gray-400 truncate">
+              <p className="text-xs text-gray-500 truncate">
                 {vendor?.email || "vendor@example.com"}
               </p>
             </div>
@@ -276,15 +257,15 @@ const VendorSidebar = ({ isOpen, onClose }) => {
           {/* Close Button - Mobile Only */}
           <button
             onClick={onClose}
-            className="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0 lg:hidden"
+            className="w-9 h-9 flex items-center justify-center hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0 lg:hidden"
             aria-label="Close sidebar">
-            <FiX className="text-xl text-gray-300" />
+            <FiX className="text-lg text-gray-600" />
           </button>
         </div>
       </div>
 
       {/* Navigation Menu */}
-      <nav className="flex-1 overflow-y-auto p-3 scrollbar-admin lg:pb-3">
+      <nav className="flex-1 overflow-y-auto px-3 py-3 scrollbar-admin">
         {vendorMenu.map((item) => renderMenuItem(item))}
       </nav>
     </div>
@@ -300,7 +281,7 @@ const VendorSidebar = ({ isOpen, onClose }) => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/50 z-[9998] lg:hidden"
+            className="fixed inset-0 bg-gray-950/40 z-[9998] lg:hidden"
           />
         )}
       </AnimatePresence>
@@ -309,11 +290,11 @@ const VendorSidebar = ({ isOpen, onClose }) => {
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ x: -300 }}
+            initial={{ x: "-100%" }}
             animate={{ x: 0 }}
-            exit={{ x: -300 }}
-            transition={{ type: "spring", damping: 25, stiffness: 200 }}
-            className="fixed left-0 top-0 bottom-0 w-64 z-[10000] lg:hidden">
+            exit={{ x: "-100%" }}
+            transition={{ duration: 0.25, ease: [0.05, 0.7, 0.1, 1] }}
+            className="fixed left-0 top-0 bottom-0 w-72 max-w-[85vw] z-[10000] lg:hidden shadow-2xl">
             {sidebarContent}
           </motion.div>
         )}

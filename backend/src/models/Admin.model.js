@@ -9,6 +9,7 @@ const adminSchema = new mongoose.Schema(
         role: { type: String, enum: ['admin', 'superadmin'], default: 'admin' },
         avatar: { type: String },
         isActive: { type: Boolean, default: true },
+        passwordChangedAt: { type: Date },
         refreshTokenHash: { type: String, select: false },
         refreshTokenExpiresAt: { type: Date, select: false },
     },
@@ -18,6 +19,9 @@ const adminSchema = new mongoose.Schema(
 adminSchema.pre('save', async function (next) {
     if (!this.isModified('password')) return next();
     this.password = await bcrypt.hash(this.password, 12);
+    if (!this.isNew && !this.isModified('passwordChangedAt')) {
+        this.passwordChangedAt = new Date(Date.now() - 1000);
+    }
     next();
 });
 

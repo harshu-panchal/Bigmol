@@ -9,33 +9,78 @@ import Vendor from '../models/Vendor.model.js';
 import Coupon from '../models/Coupon.model.js';
 import Banner from '../models/Banner.model.js';
 import Campaign from '../models/Campaign.model.js';
-import { calculateVendorShippingForGroups } from '../services/vendorShipping.service.js';
+import { quoteShipping, PRODUCT_SHIPPING_FIELDS, VENDOR_SHIPPING_FIELDS } from '../services/vendorShipping.service.js';
+import { INDIAN_STATES, lookupPincode } from '../services/pincode.service.js';
 import { cacheResponse } from '../middlewares/responseCache.js';
-import * as paymentController from '../modules/user/controllers/payment.controller.js';
+import { getSettings, publicView, computeLineTax, productTaxRate } from '../services/settings.service.js';
+import { notInHiddenCatalog } from '../services/catalogVisibility.service.js';
+import { campaignPricingMiddleware, campaignsForProducts, discountedPrice } from '../services/campaignPricing.service.js';
 
 
 const router = Router();
+// Live campaign prices on every product this API returns (runs under the response
+// cache, so cached pages still get today's prices).
+router.use(campaignPricingMiddleware);
 const listCache = cacheResponse({ ttlSeconds: 30, maxEntries: 1000 });
 const detailCache = cacheResponse({ ttlSeconds: 60, maxEntries: 1000 });
 const catalogCache = cacheResponse({ ttlSeconds: 300, maxEntries: 200 });
 const marketingCache = cacheResponse({ ttlSeconds: 120, maxEntries: 300 });
-const PRODUCT_LIST_SELECT = '-faqs -relatedProducts -__v';
-const EXCLUSIVE_SALE_CAMPAIGN_TYPES = ['flash_sale', 'daily_deal', 'special_offer', 'festival'];
+const PRODUCT_LIST_SELECT = '-faqs -relatedProducts -seo -metaTitle -metaDescription -__v';
 
-const toPublicVendor = (vendorDoc) => {
-    const vendor = typeof vendorDoc?.toObject === 'function'
-        ? vendorDoc.toObject()
-        : (vendorDoc || {});
+const APPROVED_VENDORS_TTL_MS = 15_000;
+let approvedVendorCache = null;
+let approvedVendorCachedAt = 0;
+let approvedVendorInFlight = null;
 
+// What customers may see and buy: active, not hidden by seller/admin, sold by an approved seller.
+const approvedVendorIds = async () => {
+    const now = Date.now();
+    if (approvedVendorCache && now - approvedVendorCachedAt < APPROVED_VENDORS_TTL_MS) {
+        return approvedVendorCache;
+    }
+    if (approvedVendorInFlight) return approvedVendorInFlight;
+    approvedVendorInFlight = Vendor.find({ status: 'approved' })
+        .select('_id')
+        .lean()
+        .then((rows) => {
+            approvedVendorCache = rows.map((v) => v._id);
+            approvedVendorCachedAt = Date.now();
+            return approvedVendorCache;
+        })
+        .finally(() => {
+            approvedVendorInFlight = null;
+        });
+    return approvedVendorInFlight;
+};
+// Listings also drop sold-out items when Admin → Settings → Products says "hide".
+const visibleProducts = async (extra = {}, { listing = true } = {}) => {
+    const hideSoldOut = listing && (await getSettings()).products.outOfStockBehavior === 'hide';
     return {
-        ...vendor,
-        password: undefined,
-        otp: undefined,
-        otpExpiry: undefined,
-        bankDetails: undefined,
-        commissionRate: undefined,
+        isActive: true,
+        isVisible: { $ne: false },
+        vendorId: { $in: await approvedVendorIds() },
+        ...(hideSoldOut ? { stock: { $ne: 'out_of_stock' } } : {}),
+        // Switched-off categories and brands take their products with them.
+        ...(await notInHiddenCatalog()),
+        ...extra,
     };
 };
+const EXCLUSIVE_SALE_CAMPAIGN_TYPES = ['flash_sale', 'daily_deal', 'special_offer', 'festival'];
+
+// Allowlist: anything not listed here (email, phone, address, documents,
+// shipping settings, earnings...) never leaves the server on public routes.
+const PUBLIC_VENDOR_SELECT = 'storeName storeLogo storeDescription rating reviewCount isVerified address.city';
+
+const toPublicVendor = (vendor) => ({
+    _id: vendor._id,
+    storeName: vendor.storeName,
+    storeLogo: vendor.storeLogo,
+    storeDescription: vendor.storeDescription,
+    rating: vendor.rating,
+    reviewCount: vendor.reviewCount,
+    isVerified: vendor.isVerified,
+    city: vendor.address?.city,
+});
 
 const normalizeVariantPart = (value) => String(value || '').trim().toLowerCase();
 const normalizeVariantKey = (key) => String(key || '').trim().toLowerCase();
@@ -47,8 +92,8 @@ const toVariantPriceEntries = (variantPrices) => {
     return [];
 };
 
-const resolveVariantPrice = (product, selectedVariant, isWholesaler = false) => {
-    const basePrice = Number(isWholesaler && product?.wholesalePrice ? product.wholesalePrice : product?.price);
+const resolveVariantPrice = (product, selectedVariant) => {
+    const basePrice = Number(product?.price);
     if (!Number.isFinite(basePrice) || basePrice < 0) return 0;
 
     const selectionEntries = Object.entries(selectedVariant || {})
@@ -66,8 +111,7 @@ const resolveVariantPrice = (product, selectedVariant, isWholesaler = false) => 
     const color = normalizeVariantPart(selectedVariant?.color);
     
     const priceEntries = toVariantPriceEntries(product?.variants?.prices);
-    const wholesalePriceEntries = toVariantPriceEntries(product?.variants?.wholesalePrices);
-    const targetEntries = isWholesaler && wholesalePriceEntries.length ? wholesalePriceEntries : priceEntries;
+    const targetEntries = priceEntries;
 
     if (!targetEntries.length || (!dynamicKey && !size && !color)) return basePrice;
 
@@ -159,7 +203,7 @@ const listProducts = asyncHandler(async (req, res) => {
     const numericPage = Math.max(Number(page) || 1, 1);
     const numericLimit = Math.min(Math.max(Number(limit) || 12, 1), 100);
     const skip = (numericPage - 1) * numericLimit;
-    const filter = { isActive: true };
+    const filter = await visibleProducts();
 
     if (category) {
         const categoryId = String(category);
@@ -169,17 +213,19 @@ const listProducts = asyncHandler(async (req, res) => {
     }
     if (brand) filter.brandId = brand;
     if (vendor) filter.vendorId = vendor;
-    if (flashSale === 'true') filter.flashSale = true;
+    if (flashSale === 'true') {
+        const flashSaleCampaignProductIds = (await getSettings()).features.flashSaleEnabled ? await getActiveSaleProductIds('flash_sale') : [];
+        if (flashSaleCampaignProductIds.length) {
+            filter.$or = [{ flashSale: true }, { _id: { $in: flashSaleCampaignProductIds } }];
+        } else {
+            filter.flashSale = true;
+        }
+    }
     if (isNewArrival === 'true') filter.isNewArrival = true;
     if (minPrice || maxPrice) filter.price = { ...(minPrice && { $gte: Number(minPrice) }), ...(maxPrice && { $lte: Number(maxPrice) }) };
     if (minRating) filter.rating = { $gte: Number(minRating) };
     const searchQuery = String(search || q || '').trim();
     if (searchQuery) filter.$text = { $search: searchQuery };
-
-    const activeSaleProductIds = await getActiveSaleProductIds();
-    if (activeSaleProductIds.length) {
-        filter._id = { $nin: activeSaleProductIds };
-    }
 
     const sortMap = { newest: { createdAt: -1 }, oldest: { createdAt: 1 }, 'price-asc': { price: 1 }, 'price-desc': { price: -1 }, popular: { reviewCount: -1 }, rating: { rating: -1 } };
 
@@ -202,23 +248,25 @@ const listProducts = asyncHandler(async (req, res) => {
 router.get('/', listCache, listProducts);
 router.get('/products', listCache, listProducts);
 
-// GET /api/products/flash-sale
-router.get('/flash-sale', marketingCache, asyncHandler(async (req, res) => {
-    const flashSaleProductIds = await getActiveSaleProductIds('flash_sale');
+// Flash Sale products
+const getFlashSaleProducts = asyncHandler(async (req, res) => {
+    const flashSaleProductIds = (await getSettings()).features.flashSaleEnabled ? await getActiveSaleProductIds('flash_sale') : [];
     if (!flashSaleProductIds.length) {
         return res.status(200).json(new ApiResponse(200, [], 'Flash sale products.'));
     }
 
-    const products = await Product.find({ isActive: true, _id: { $in: flashSaleProductIds } })
+    const products = await Product.find(await visibleProducts({ _id: { $in: flashSaleProductIds } }))
         .select(PRODUCT_LIST_SELECT)
         .sort({ createdAt: -1 })
         .limit(20)
         .lean();
     res.status(200).json(new ApiResponse(200, products, 'Flash sale products.'));
-}));
+});
+router.get('/flash-sale', marketingCache, getFlashSaleProducts);
+router.get('/products/flash-sale', marketingCache, getFlashSaleProducts);
 
-// GET /api/products/new-arrivals
-router.get('/new-arrivals', listCache, asyncHandler(async (req, res) => {
+// New Arrivals
+const getNewArrivalsProducts = asyncHandler(async (req, res) => {
     const {
         page = 1,
         limit = 20,
@@ -234,7 +282,7 @@ router.get('/new-arrivals', listCache, asyncHandler(async (req, res) => {
     const numericLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
     const skip = (numericPage - 1) * numericLimit;
 
-    const filter = { isActive: true, isNewArrival: true };
+    const filter = await visibleProducts({ isNewArrival: true });
     const searchQuery = String(search || q || '').trim();
     if (searchQuery) filter.$text = { $search: searchQuery };
     if (minPrice || maxPrice) {
@@ -245,11 +293,6 @@ router.get('/new-arrivals', listCache, asyncHandler(async (req, res) => {
     }
     if (minRating) {
         filter.rating = { $gte: Number(minRating) };
-    }
-
-    const activeSaleProductIds = await getActiveSaleProductIds();
-    if (activeSaleProductIds.length) {
-        filter._id = { $nin: activeSaleProductIds };
     }
 
     const sortMap = {
@@ -280,15 +323,13 @@ router.get('/new-arrivals', listCache, asyncHandler(async (req, res) => {
         page: numericPage,
         pages: Math.ceil(total / numericLimit),
     }, 'New arrivals fetched.'));
-}));
+});
+router.get('/new-arrivals', listCache, getNewArrivalsProducts);
+router.get('/products/new-arrivals', listCache, getNewArrivalsProducts);
 
-// GET /api/products/popular
-router.get('/popular', marketingCache, asyncHandler(async (req, res) => {
-    const activeSaleProductIds = await getActiveSaleProductIds();
-    const filter = { isActive: true };
-    if (activeSaleProductIds.length) {
-        filter._id = { $nin: activeSaleProductIds };
-    }
+// Popular products
+const getPopularProducts = asyncHandler(async (req, res) => {
+    const filter = await visibleProducts();
 
     const products = await Product.find(filter)
         .select(PRODUCT_LIST_SELECT)
@@ -296,27 +337,28 @@ router.get('/popular', marketingCache, asyncHandler(async (req, res) => {
         .limit(10)
         .lean();
     res.status(200).json(new ApiResponse(200, products, 'Popular products.'));
-}));
+});
+router.get('/popular', marketingCache, getPopularProducts);
+router.get('/products/popular', marketingCache, getPopularProducts);
 
-// GET /api/products/similar/:id
-router.get('/similar/:id', detailCache, asyncHandler(async (req, res) => {
+// Similar products
+const getSimilarProducts = asyncHandler(async (req, res) => {
     const product = await Product.findById(req.params.id).select('_id categoryId').lean();
     if (!product) throw new ApiError(404, 'Product not found.');
-    const activeSaleProductIds = await getActiveSaleProductIds();
-    const similarFilter = { isActive: true, _id: { $ne: product._id }, categoryId: product.categoryId };
-    if (activeSaleProductIds.length) {
-        similarFilter._id = { $nin: [String(product._id), ...activeSaleProductIds] };
-    }
+    const similarFilter = await visibleProducts({ _id: { $ne: product._id }, categoryId: product.categoryId });
     const similar = await Product.find(similarFilter)
         .select(PRODUCT_LIST_SELECT)
         .sort({ createdAt: -1 })
         .limit(6)
         .lean();
     res.status(200).json(new ApiResponse(200, similar, 'Similar products.'));
-}));
+});
+router.get('/similar/:id', detailCache, getSimilarProducts);
+router.get('/products/similar/:id', detailCache, getSimilarProducts);
 
 const getProductDetail = asyncHandler(async (req, res) => {
-    const product = await Product.findById(req.params.id)
+    if (!/^[a-fA-F0-9]{24}$/.test(String(req.params.id))) throw new ApiError(404, 'Product not found.');
+    const product = await Product.findOne(await visibleProducts({ _id: req.params.id }, { listing: false }))
         .populate('categoryId', 'name')
         .populate('brandId', 'name')
         .populate('vendorId', 'storeName storeLogo rating')
@@ -329,7 +371,7 @@ const getProductDetail = asyncHandler(async (req, res) => {
 router.get('/products/:id', detailCache, getProductDetail);
 
 // GET /api/categories (public)
-router.get('/categories/all', catalogCache, asyncHandler(async (req, res) => {
+router.get(['/categories', '/categories/all'], catalogCache, asyncHandler(async (req, res) => {
     const categories = await Category.find({ isActive: true })
         .sort({ order: 1, name: 1 })
         .lean();
@@ -337,32 +379,29 @@ router.get('/categories/all', catalogCache, asyncHandler(async (req, res) => {
 }));
 
 // GET /api/brands (public)
-router.get('/brands/all', catalogCache, asyncHandler(async (req, res) => {
+router.get(['/brands', '/brands/all'], catalogCache, asyncHandler(async (req, res) => {
     const brands = await Brand.find({ isActive: true }).sort({ name: 1 }).lean();
     res.status(200).json(new ApiResponse(200, brands, 'Brands fetched.'));
 }));
 
 // GET /api/vendors/all (public)
-router.get('/vendors/all', detailCache, asyncHandler(async (req, res) => {
-    const { status = 'approved', page = 1, limit = 50, search } = req.query;
+router.get(['/vendors', '/vendors/all'], detailCache, asyncHandler(async (req, res) => {
+    const { page = 1, limit = 50, search } = req.query;
     const numericPage = Math.max(parseInt(page, 10) || 1, 1);
-    const numericLimit = Math.max(parseInt(limit, 10) || 50, 1);
+    const numericLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
     const skip = (numericPage - 1) * numericLimit;
-    const filter = {};
-
-    if (status && status !== 'all') {
-        filter.status = status;
-    }
+    // Public list only ever shows approved stores; admins use /admin/vendors.
+    const filter = { status: 'approved' };
 
     const trimmedSearch = String(search || '').trim();
     if (trimmedSearch) {
         const safeRegex = new RegExp(trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-        filter.$or = [{ name: safeRegex }, { email: safeRegex }, { storeName: safeRegex }];
+        filter.storeName = safeRegex;
     }
 
     const [vendors, total] = await Promise.all([
         Vendor.find(filter)
-            .select('-password -otp -otpExpiry')
+            .select(PUBLIC_VENDOR_SELECT)
             .sort({ rating: -1, reviewCount: -1, createdAt: -1 })
             .skip(skip)
             .limit(numericLimit)
@@ -383,7 +422,7 @@ router.get('/vendors/:id', detailCache, asyncHandler(async (req, res) => {
     const vendor = await Vendor.findOne({
         _id: req.params.id,
         status: 'approved',
-    }).select('-password -otp -otpExpiry').lean();
+    }).select(PUBLIC_VENDOR_SELECT).lean();
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
     res.status(200).json(new ApiResponse(200, toPublicVendor(vendor), 'Vendor detail fetched.'));
 }));
@@ -410,11 +449,7 @@ router.get('/vendors/:id/products', listCache, asyncHandler(async (req, res) => 
     }).select('_id').lean();
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
 
-    const activeSaleProductIds = await getActiveSaleProductIds();
-    const filter = { isActive: true, vendorId: req.params.id };
-    if (activeSaleProductIds.length) {
-        filter._id = { $nin: activeSaleProductIds };
-    }
+    const filter = await visibleProducts({ vendorId: req.params.id });
     const [products, total] = await Promise.all([
         Product.find(filter)
             .select(PRODUCT_LIST_SELECT)
@@ -438,6 +473,7 @@ router.get('/vendors/:id/products', listCache, asyncHandler(async (req, res) => 
 
 // POST /api/coupons/validate
 router.post('/coupons/validate', asyncHandler(async (req, res) => {
+    if (!(await getSettings()).features.couponCodesEnabled) throw new ApiError(400, 'Coupon codes are not available right now.');
     const rawCode = String(req.body?.code || '').trim();
     const cartTotal = Number(req.body?.cartTotal);
 
@@ -462,6 +498,7 @@ router.post('/coupons/validate', asyncHandler(async (req, res) => {
     } else if (coupon.type === 'fixed') {
         discount = coupon.value;
     }
+    discount = Math.round(Math.max(0, Math.min(discount, cartTotal)) * 100) / 100;
 
     res.status(200).json(new ApiResponse(200, { coupon: { code: coupon.code, type: coupon.type, value: coupon.value }, discount }, 'Coupon is valid.'));
 }));
@@ -484,68 +521,119 @@ router.get('/coupons/available', marketingCache, asyncHandler(async (req, res) =
     res.status(200).json(new ApiResponse(200, coupons, 'Available coupons fetched.'));
 }));
 
-// POST /api/shipping/estimate
+// POST /api/shipping/estimate — cart & checkout. { items, shippingAddress, shippingOption, paymentMethod, couponType }
 router.post('/shipping/estimate', asyncHandler(async (req, res) => {
-    const items = Array.isArray(req.body?.items) ? req.body.items : [];
-    const shippingAddress = req.body?.shippingAddress || {};
-    const shippingOption = String(req.body?.shippingOption || 'standard');
-    const couponType = req.body?.couponType || null;
-
-    if (!items.length) {
-        return res.status(200).json(
-            new ApiResponse(200, { shipping: 0, byVendor: {} }, 'Shipping estimate calculated.')
-        );
-    }
-
+    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 100) : [];
     const productIds = items
         .map((item) => String(item?.productId || '').trim())
         .filter((id) => /^[a-fA-F0-9]{24}$/.test(id));
     if (!productIds.length) {
-        return res.status(200).json(
-            new ApiResponse(200, { shipping: 0, byVendor: {} }, 'Shipping estimate calculated.')
-        );
+        return res.status(200).json(new ApiResponse(200, { shipping: 0, byVendor: {}, details: {}, deliverable: true, methods: ['standard'] }, 'Shipping estimate calculated.'));
     }
 
-    const products = await Product.find({ _id: { $in: productIds }, isActive: true })
-        .populate('vendorId', 'shippingEnabled defaultShippingRate freeShippingThreshold')
-        .select('_id vendorId price variants.prices')
+    const products = await Product.find(await visibleProducts({ _id: { $in: productIds } }, { listing: false }))
+        .populate('vendorId', VENDOR_SHIPPING_FIELDS)
+        .select(`_id vendorId price taxRate variants.prices ${PRODUCT_SHIPPING_FIELDS}`)
         .lean();
+    const productMap = new Map(products.map((p) => [String(p._id), p]));
 
-    const productMap = new Map(products.map((product) => [String(product._id), product]));
-    const vendorMap = {};
-
-    items.forEach((item) => {
+    const storeSettings = await getSettings();
+    const groups = {};
+    const taxLines = [];
+    const liveDiscounts = await campaignsForProducts(products.map((p) => String(p._id)));
+    for (const item of items) {
         const product = productMap.get(String(item?.productId || ''));
-        if (!product || !product.vendorId) return;
-
-        const vendorId = String(product.vendorId._id || product.vendorId);
+        if (!product?.vendorId) continue;
+        const vendorId = String(product.vendorId._id);
         const quantity = Math.max(1, Number(item?.quantity || 1));
-        const price = Math.max(0, Number(resolveVariantPrice(product, item?.variant) || 0));
-        const subtotal = price * quantity;
+        // Same price checkout will charge: campaign discount included.
+        const price = Math.max(0, Number(discountedPrice(resolveVariantPrice(product, item?.variant), liveDiscounts.get(String(product._id))) || 0));
+        groups[vendorId] ||= { vendorId, vendor: product.vendorId, subtotal: 0, items: [] };
+        groups[vendorId].subtotal += price * quantity;
+        groups[vendorId].items.push({ product, quantity });
+        taxLines.push({ price, quantity, taxRate: productTaxRate(product, storeSettings.tax), vendorId });
+    }
+    // GST preview at each product's own rate; the order recalculates it on the server.
+    const tax = computeLineTax(taxLines, { couponDiscount: Math.max(0, Number(req.body?.couponDiscount) || 0), taxSettings: storeSettings.tax });
 
-        if (!vendorMap[vendorId]) {
-            vendorMap[vendorId] = {
-                vendorId,
-                subtotal: 0,
-                shippingEnabled: product.vendorId.shippingEnabled !== false,
-                defaultShippingRate: product.vendorId.defaultShippingRate,
-                freeShippingThreshold: product.vendorId.freeShippingThreshold,
-            };
-        }
-        vendorMap[vendorId].subtotal += subtotal;
+    const quote = await quoteShipping({
+        groups: Object.values(groups),
+        address: req.body?.shippingAddress || {},
+        method: String(req.body?.shippingOption || 'standard'),
+        paymentMethod: String(req.body?.paymentMethod || ''),
+        couponType: req.body?.couponType || null,
     });
 
-    const { totalShipping, shippingByVendor } = await calculateVendorShippingForGroups({
-        vendorGroups: Object.values(vendorMap),
-        shippingAddress,
-        shippingOption,
-        couponType,
-    });
-
-    res.status(200).json(
-        new ApiResponse(200, { shipping: totalShipping, byVendor: shippingByVendor }, 'Shipping estimate calculated.')
-    );
+    res.status(200).json(new ApiResponse(200, {
+        shipping: quote.totalShipping,
+        byVendor: quote.shippingByVendor, // { vendorId: amount } (older clients)
+        details: quote.byVendor,
+        deliverable: quote.deliverable,
+        undeliverable: quote.undeliverable,
+        methods: quote.methods,
+        codAllowed: quote.codAllowed,
+        codReasons: quote.codReasons,
+        codCharge: quote.codCharge,
+        codChargeIfCod: quote.codChargeIfCod,
+        eta: quote.eta,
+        tax: tax.total,
+        taxInclusive: storeSettings.tax.taxCalculationMethod === 'inclusive',
+    }, 'Shipping estimate calculated.'));
 }));
+
+// GET /api/shipping/check?productId=&pincode=&quantity= — product page "Check delivery".
+// Without a PIN it returns the seller's general terms (price from, free above, typical dates).
+router.get('/shipping/check', asyncHandler(async (req, res) => {
+    const productId = String(req.query.productId || '');
+    if (!/^[a-fA-F0-9]{24}$/.test(productId)) throw new ApiError(400, 'Invalid product.');
+    const rawPin = String(req.query.pincode || '').trim();
+    const pincode = rawPin.replace(/\D/g, '');
+    if (rawPin && !/^[1-9]\d{5}$/.test(pincode)) throw new ApiError(400, 'Enter a valid 6-digit PIN code.');
+
+    const product = await Product.findOne(await visibleProducts({ _id: productId }, { listing: false }))
+        .populate('vendorId', VENDOR_SHIPPING_FIELDS)
+        .select(`_id vendorId price ${PRODUCT_SHIPPING_FIELDS}`)
+        .lean();
+    if (!product?.vendorId) throw new ApiError(404, 'Product not found.');
+    const quantity = Math.min(100, Math.max(1, Number(req.query.quantity) || 1));
+    const liveDiscounts = await campaignsForProducts([String(product._id)]);
+    const effectivePrice = Math.max(
+        0,
+        Number(discountedPrice(Number(product.price || 0), liveDiscounts.get(String(product._id))) || 0)
+    );
+
+    const quote = await quoteShipping({
+        groups: [{ vendorId: product.vendorId._id, vendor: product.vendorId, subtotal: effectivePrice * quantity, items: [{ product, quantity }] }],
+        address: pincode ? { zipCode: pincode } : {},
+        method: String(req.query.method || 'standard'),
+    });
+    const v = Object.values(quote.byVendor)[0];
+    res.status(200).json(new ApiResponse(200, {
+        pincode: pincode || null,
+        deliverable: v.deliverable,
+        reason: v.reason,
+        amount: v.amount,
+        freeReason: v.freeReason,
+        freeThreshold: v.freeThreshold,
+        methods: v.methods,
+        eta: v.eta,
+        codAllowed: v.codAllowed,
+        codCharge: v.codCharge,
+        zone: v.zone,
+    }, 'Delivery checked.'));
+}));
+
+// GET /api/pincode/:pin — state / metro / remote-area for a PIN (address forms auto-fill the state).
+router.get('/pincode/:pin', asyncHandler(async (req, res) => {
+    const info = lookupPincode(req.params.pin);
+    if (!info) throw new ApiError(400, 'Enter a valid 6-digit PIN code.');
+    res.status(200).json(new ApiResponse(200, info, 'PIN code looked up.'));
+}));
+
+// GET /api/states — Indian states and union territories for address forms.
+router.get('/states', (req, res) => {
+    res.status(200).json(new ApiResponse(200, INDIAN_STATES, 'States.'));
+});
 
 // GET /api/banners
 router.get('/banners', marketingCache, asyncHandler(async (req, res) => {
@@ -616,10 +704,7 @@ router.get('/campaigns/:slug', detailCache, asyncHandler(async (req, res) => {
         }
     }
 
-    const products = await Product.find({
-        _id: { $in: productIds },
-        isActive: true
-    })
+    const products = await Product.find(await visibleProducts({ _id: { $in: productIds } }))
         .select(PRODUCT_LIST_SELECT)
         .populate('categoryId', 'name')
         .populate('brandId', 'name')
@@ -637,18 +722,40 @@ router.get('/campaigns/:slug', detailCache, asyncHandler(async (req, res) => {
 }));
 
 // GET /api/orders/track/:id (public order tracking)
-router.get('/orders/track/:id', detailCache, asyncHandler(async (req, res) => {
+// Not cached: customers watch this for live courier updates.
+// Rider phone, vehicleNumber, live GPS coordinates, and manual courier phone are redacted on public tracking.
+router.get('/orders/track/:id', asyncHandler(async (req, res) => {
     const { default: Order } = await import('../models/Order.model.js');
-    const order = await Order.findOne({ orderId: req.params.id })
-        .select('orderId status trackingNumber estimatedDelivery deliveredAt createdAt updatedAt cancelledAt')
+    const order = await Order.findOne({ orderId: req.params.id, isDeleted: { $ne: true } })
+        .select([
+            'orderId status trackingNumber estimatedDelivery deliveredAt createdAt updatedAt cancelledAt deliveryBoyId',
+            'vendorItems.vendorName vendorItems.status vendorItems.deliveryMethod vendorItems.deliveryBoyId',
+            'vendorItems.manualDelivery.deliveryBoyName vendorItems.manualDelivery.estimatedDelivery',
+            'vendorItems.shipment.courierName vendorItems.shipment.awb',
+            'vendorItems.shipment.status vendorItems.shipment.currentStatus vendorItems.shipment.currentLocation',
+            'vendorItems.shipment.estimatedDelivery vendorItems.shipment.trackingUrl vendorItems.shipment.events',
+        ].join(' '))
+        .populate('deliveryBoyId', 'name avatar vehicleType')
+        .populate('vendorItems.deliveryBoyId', 'name avatar vehicleType')
         .lean();
     if (!order) throw new ApiError(404, 'Order not found.');
     res.status(200).json(new ApiResponse(200, order, 'Order tracking info.'));
 }));
 
-// Razorpay Webhook
-router.post('/payments/webhook', paymentController.handleWebhook);
 
+// Storefront settings from Admin → Settings (no secrets). Not HTTP-cached so changes show at once.
+router.get('/store-settings', asyncHandler(async (req, res) => {
+    res.status(200).json(new ApiResponse(200, publicView(await getSettings()), 'Store settings.'));
+}));
+
+// Store policies written in Admin → Policies (plain text).
+router.get('/policies/:type', marketingCache, asyncHandler(async (req, res) => {
+    const types = ['privacy-policy', 'refund-policy', 'terms-conditions'];
+    if (!types.includes(req.params.type)) throw new ApiError(404, 'Policy not found.');
+    const { default: Policy } = await import('../models/Policy.model.js');
+    const policy = await Policy.findOne({ type: req.params.type, isActive: { $ne: false } }).select('type content updatedAt').lean();
+    res.status(200).json(new ApiResponse(200, policy || { type: req.params.type, content: '' }, 'Policy fetched.'));
+}));
 
 // Legacy support: GET /api/:id (only ObjectId-like values to avoid swallowing unknown routes)
 router.get('/:id([a-fA-F0-9]{24})', detailCache, getProductDetail);

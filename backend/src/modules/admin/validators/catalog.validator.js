@@ -1,6 +1,8 @@
 import Joi from 'joi';
 
 const objectId = Joi.string().pattern(/^[0-9a-fA-F]{24}$/);
+// A full image address, or one of the app's own uploads ("/api/media/<id>").
+const imageRef = Joi.alternatives(Joi.string().trim().uri({ scheme: ['http', 'https'] }), Joi.string().trim().pattern(/^\/api\/media\/[\w-]+$/)).allow('', null).optional();
 
 const faqSchema = Joi.object({
     question: Joi.string().trim().allow('').optional(),
@@ -34,7 +36,7 @@ const productBaseSchema = {
     originalPrice: Joi.number().min(0).allow(null).optional(),
     unit: Joi.string().trim().allow('').optional(),
     images: Joi.array().items(Joi.string().trim()).optional(),
-    image: Joi.string().trim().allow('').optional(),
+    image: Joi.string().trim().allow('', null).optional(),
     categoryId: objectId,
     brandId: objectId.allow(null, '').optional(),
     vendorId: objectId.allow(null, '').optional(),
@@ -53,15 +55,26 @@ const productBaseSchema = {
     cancelable: Joi.boolean().optional(),
     taxIncluded: Joi.boolean().optional(),
     taxRate: Joi.number().min(0).max(100).optional(),
-    warrantyPeriod: Joi.string().allow('').optional(),
-    guaranteePeriod: Joi.string().allow('').optional(),
-    hsnCode: Joi.string().allow('').optional(),
+    warrantyPeriod: Joi.string().allow('', null).optional(),
+    guaranteePeriod: Joi.string().allow('', null).optional(),
+    hsnCode: Joi.string().allow('', null).optional(),
     tags: Joi.array().items(Joi.string().trim()).optional(),
-    seoTitle: Joi.string().allow('').optional(),
-    seoDescription: Joi.string().allow('').optional(),
+    seoTitle: Joi.string().allow('', null).optional(),
+    seoDescription: Joi.string().allow('', null).optional(),
     relatedProducts: Joi.array().items(objectId).optional(),
     faqs: Joi.array().items(faqSchema).optional(),
     variants: variantSchema,
+    weightGrams: Joi.number().min(0).max(1000000).allow(null).optional(),
+    dimensions: Joi.object({
+        length: Joi.number().min(0).max(1000).allow(null).optional(),
+        breadth: Joi.number().min(0).max(1000).allow(null).optional(),
+        height: Joi.number().min(0).max(1000).allow(null).optional(),
+    }).optional(),
+    shippingRules: Joi.object({
+        freeShipping: Joi.boolean().optional(),
+        extraCharge: Joi.number().min(0).max(100000).optional(),
+        shipsSeparately: Joi.boolean().optional(),
+    }).optional(),
 };
 
 export const createProductSchema = Joi.object({
@@ -72,32 +85,9 @@ export const createProductSchema = Joi.object({
     vendorId: objectId.required(),
 });
 
-export const updateProductSchema = Joi.object(productBaseSchema).min(1);
+// Editing may change the seller but never remove it: a product with no seller can't be fulfilled or paid out.
+export const updateProductSchema = Joi.object({ ...productBaseSchema, vendorId: objectId.optional() }).min(1);
 
-const ruleStatus = Joi.string().valid('active', 'inactive').required();
-const taxRuleSchema = Joi.object({
-    id: Joi.alternatives().try(Joi.number().integer(), Joi.string()).optional(),
-    name: Joi.string().trim().min(1).required(),
-    rate: Joi.number().min(0).required(),
-    type: Joi.string().valid('percentage', 'fixed').required(),
-    applicableTo: Joi.string().trim().min(1).required(),
-    status: ruleStatus,
-});
-
-const pricingRuleSchema = Joi.object({
-    id: Joi.alternatives().try(Joi.number().integer(), Joi.string()).optional(),
-    name: Joi.string().trim().min(1).required(),
-    type: Joi.string().valid('discount', 'markup').required(),
-    value: Joi.number().min(0).required(),
-    minQuantity: Joi.number().integer().min(1).allow(null).optional(),
-    applicableTo: Joi.string().allow('').optional(),
-    status: ruleStatus,
-});
-
-export const taxPricingRulesSchema = Joi.object({
-    taxRules: Joi.array().items(taxRuleSchema).required(),
-    pricingRules: Joi.array().items(pricingRuleSchema).required(),
-});
 
 export const categoryIdParamSchema = Joi.object({
     id: objectId.required(),
@@ -106,7 +96,7 @@ export const categoryIdParamSchema = Joi.object({
 export const createCategorySchema = Joi.object({
     name: Joi.string().trim().min(2).max(120).required(),
     description: Joi.string().trim().allow('').optional(),
-    image: Joi.string().trim().uri().allow('').optional(),
+    image: imageRef,
     icon: Joi.string().trim().allow('').optional(),
     parentId: objectId.allow(null, '').optional(),
     order: Joi.number().integer().min(0).optional(),
@@ -116,7 +106,7 @@ export const createCategorySchema = Joi.object({
 export const updateCategorySchema = Joi.object({
     name: Joi.string().trim().min(2).max(120).optional(),
     description: Joi.string().trim().allow('').optional(),
-    image: Joi.string().trim().uri().allow('').optional(),
+    image: imageRef,
     icon: Joi.string().trim().allow('').optional(),
     parentId: objectId.allow(null, '').optional(),
     order: Joi.number().integer().min(0).optional(),
@@ -133,7 +123,7 @@ export const brandIdParamSchema = Joi.object({
 
 export const createBrandSchema = Joi.object({
     name: Joi.string().trim().min(2).max(120).required(),
-    logo: Joi.string().trim().uri().allow('').optional(),
+    logo: imageRef,
     description: Joi.string().trim().allow('').optional(),
     website: Joi.string().trim().uri().allow('').optional(),
     isActive: Joi.boolean().optional(),
@@ -141,7 +131,7 @@ export const createBrandSchema = Joi.object({
 
 export const updateBrandSchema = Joi.object({
     name: Joi.string().trim().min(2).max(120).optional(),
-    logo: Joi.string().trim().uri().allow('').optional(),
+    logo: imageRef,
     description: Joi.string().trim().allow('').optional(),
     website: Joi.string().trim().uri().allow('').optional(),
     isActive: Joi.boolean().optional(),

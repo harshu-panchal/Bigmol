@@ -4,7 +4,7 @@ import * as orderController from '../controllers/order.controller.js';
 import * as notificationController from '../controllers/notification.controller.js';
 import { authenticate } from '../../../middlewares/authenticate.js';
 import { authorize, enforceAccountStatus } from '../../../middlewares/authorize.js';
-import { authLimiter } from '../../../middlewares/rateLimiter.js';
+import { authLimiter, otpLimiter } from '../../../middlewares/rateLimiter.js';
 import { validate } from '../../../middlewares/validate.js';
 import { uploadDeliveryDocuments, uploadDeliveryAvatar } from '../../../middlewares/upload.js';
 import {
@@ -15,8 +15,9 @@ import {
     resetPasswordSchema,
     refreshTokenSchema,
     logoutSchema,
+    updateProfileSchema,
 } from '../validators/auth.validator.js';
-import { updateStatusSchema, locationUpdateSchema } from '../validators/order.validator.js';
+import { respondOrderSchema, updateStatusSchema, locationUpdateSchema, completeReturnPickupSchema } from '../validators/order.validator.js';
 
 const router = Router();
 const deliveryAuth = [authenticate, authorize('delivery'), enforceAccountStatus];
@@ -40,7 +41,7 @@ router.post('/auth/login', authLimiter, validate(loginSchema), authController.lo
 router.post('/auth/refresh', validate(refreshTokenSchema), authController.refresh);
 router.post('/auth/logout', validate(logoutSchema), authController.logout);
 router.get('/auth/profile', ...deliveryAuth, authController.getProfile);
-router.put('/auth/profile', ...deliveryAuth, authController.updateProfile);
+router.put('/auth/profile', ...deliveryAuth, validate(updateProfileSchema), authController.updateProfile);
 router.patch('/auth/location', ...deliveryAuth, validate(locationUpdateSchema), authController.updateLocation);
 router.post('/auth/avatar', ...deliveryAuth, uploadDeliveryAvatar, authController.updateAvatar);
 
@@ -53,13 +54,15 @@ router.get('/orders/:id', ...deliveryAuth, orderController.getOrderDetail);
 if (!IS_PRODUCTION) {
     router.get('/orders/:id/debug-otp', ...deliveryAuth, orderController.getDeliveryOtpForDebug);
 }
+router.patch('/orders/:id/respond', ...deliveryAuth, validate(respondOrderSchema), orderController.respondOrder);
 router.patch('/orders/:id/status', ...deliveryAuth, validate(updateStatusSchema), orderController.updateDeliveryStatus);
+router.post('/orders/:id/resend-seller-pickup-otp', ...deliveryAuth, orderController.resendSellerPickupOtp);
 router.post('/orders/:id/resend-delivery-otp', ...deliveryAuth, orderController.resendDeliveryOtp);
 
 // Returns
 router.get('/returns', ...deliveryAuth, orderController.getAssignedPickups);
-router.post('/returns/:id/send-otp', ...deliveryAuth, orderController.sendPickupOtp);
-router.patch('/returns/:id/pickup', ...deliveryAuth, orderController.completePickup);
+router.post('/returns/:id/send-otp', ...deliveryAuth, otpLimiter, orderController.sendPickupOtp);
+router.patch('/returns/:id/pickup', ...deliveryAuth, validate(completeReturnPickupSchema), orderController.completePickup);
 
 // Notifications
 router.get('/notifications', ...deliveryAuth, notificationController.getDeliveryNotifications);

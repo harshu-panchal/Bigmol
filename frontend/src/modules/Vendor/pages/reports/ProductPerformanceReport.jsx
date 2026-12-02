@@ -10,18 +10,26 @@ import { getVendorOrders } from "../../services/vendorService";
 
 const ProductPerformanceReport = () => {
   const { vendor } = useVendorAuthStore();
-  const { getVendorProducts } = useVendorStore();
+  const productsByVendor = useVendorStore((s) => s.productsByVendor);
+  const fetchVendorProductsByVendor = useVendorStore(
+    (s) => s.fetchVendorProductsByVendor
+  );
   const [sortBy, setSortBy] = useState("revenue");
   const [orders, setOrders] = useState([]);
 
   const vendorId = vendor?.id;
-  const products = vendorId ? getVendorProducts(vendorId) : [];
+  const products = useMemo(
+    () => (vendorId ? productsByVendor[String(vendorId)] || [] : []),
+    [productsByVendor, vendorId]
+  );
 
   useEffect(() => {
     if (!vendorId) {
       setOrders([]);
       return;
     }
+
+    fetchVendorProductsByVendor(vendorId);
 
     const fetchOrders = async () => {
       try {
@@ -34,7 +42,7 @@ const ProductPerformanceReport = () => {
     };
 
     fetchOrders();
-  }, [vendorId]);
+  }, [vendorId, fetchVendorProductsByVendor]);
 
   const productPerformance = useMemo(() => {
     const performanceMap = {};

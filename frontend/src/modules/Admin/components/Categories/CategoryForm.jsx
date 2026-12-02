@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { FiX, FiSave, FiUpload } from "react-icons/fi";
 import { motion, AnimatePresence } from "framer-motion";
@@ -29,8 +29,12 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
     image: "",
     parentId: null,
     isActive: true,
-    order: 0,
   });
+  // What the form held when it opened, to warn before throwing edits away.
+  const baselineRef = useRef(null);
+  useEffect(() => {
+    if (baselineRef.current === null) baselineRef.current = JSON.stringify(formData);
+  }, [formData]);
 
   useEffect(() => {
     if (category) {
@@ -40,8 +44,8 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
         image: category.image || "",
         parentId: category.parentId || null,
         isActive: category.isActive !== undefined ? category.isActive : true,
-        order: category.order || 0,
       });
+      baselineRef.current = null;
     } else if (parentId !== null) {
       setFormData({
         name: "",
@@ -49,8 +53,8 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
         image: "",
         parentId: parentId,
         isActive: true,
-        order: 0,
       });
+      baselineRef.current = null;
     }
   }, [category, parentId]);
 
@@ -58,14 +62,14 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
     const { name, value, type, checked } = e.target;
     setFormData({
       ...formData,
-      [name]: type === "checkbox" ? checked : value === "" ? null : value,
+      [name]: type === "checkbox" ? checked : name === "parentId" ? (value || null) : value,
     });
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!formData.name.trim()) {
+    if (!String(formData.name || "").trim()) {
       toast.error("Category name is required");
       return;
     }
@@ -74,11 +78,17 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
     setIsSubmitting(true);
 
     try {
+      const payload = {
+        ...formData,
+        name: String(formData.name || "").trim(),
+        description: String(formData.description || "").trim(),
+      };
       if (isEdit) {
-        await updateCategory(category.id, formData);
+        await updateCategory(category.id, payload);
       } else {
-        await createCategory(formData);
+        await createCategory(payload);
       }
+      baselineRef.current = JSON.stringify(formData);
       onSave?.();
       onClose();
     } catch (error) {
@@ -94,6 +104,11 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
 
     if (!file.type?.startsWith("image/")) {
       toast.error("Please select a valid image file");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error("Image must be under 2 MB");
+      e.target.value = "";
       return;
     }
 
@@ -115,9 +130,45 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
     }
   };
 
+  // Ask before throwing away unsaved changes (Cancel, X or clicking outside).
+  const requestClose = () => {
+    if (isSubmitting) return;
+    const dirty = baselineRef.current !== null && JSON.stringify(formData) !== baselineRef.current;
+    if (dirty && !window.confirm("Discard your changes to this category?")) return;
+    onClose();
+  };
+
+  const parentOf = (cat) => {
+    const p = typeof cat?.parentId === "object" ? (cat.parentId?._id ?? cat.parentId?.id ?? null) : cat?.parentId;
+    return p ? String(p) : null;
+  };
+
+  // Parent choices as an indented tree. Hidden categories stay selectable
+  // (and labelled) so editing a child of a hidden parent doesn't lose it.
+  const parentOptions = () => {
+    const allowed = new Set(getAvailableParents().map((c) => String(c.id)));
+    const out = [];
+    const walk = (pid, depth) => {
+      categories
+        .filter((c) => parentOf(c) === pid)
+        .sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name))
+        .forEach((c) => {
+          if (allowed.has(String(c.id))) {
+            out.push({
+              value: String(c.id),
+              label: `${"\u00A0\u00A0\u00A0".repeat(depth)}${depth ? "└ " : ""}${c.name}${c.isActive === false ? " (inactive)" : ""}`,
+            });
+            walk(String(c.id), depth + 1);
+          }
+        });
+    };
+    walk(null, 0);
+    return out;
+  };
+
   // Get available parent categories (exclude current category and its children)
   const getAvailableParents = () => {
-    if (!isEdit) return categories.filter((cat) => cat.isActive);
+    if (!isEdit) return categories;
 
     const descendants = new Set();
     const queue = [String(category.id)];
@@ -136,7 +187,6 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
 
     return categories.filter(
       (cat) =>
-        cat.isActive &&
         String(cat.id) !== String(category.id) &&
         !descendants.has(String(cat.id))
     );
@@ -151,7 +201,7 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.3 }}
-          onClick={onClose}
+          onClick={requestClose}
           className="fixed inset-0 bg-black/50 z-[10000]"
         />
 
@@ -206,7 +256,7 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
                   {isEdit
                     ? "Edit Category"
                     : isSubcategory
-                    ? "Create Subcategory"
+                    ? "Create Sub-category"
                     : "Create Category"}
                 </h2>
                 {isSubcategory && parentCategory && (
@@ -227,9 +277,11 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
                 )}
               </div>
               <Button
-                onClick={onClose}
+                type="button"
+                onClick={requestClose}
                 variant="icon"
                 icon={FiX}
+                aria-label="Close"
                 className="text-gray-600"
               />
             </div>
@@ -292,13 +344,10 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
                         name="parentId"
                         value={formData.parentId || ""}
                         onChange={handleChange}
-                        placeholder="None (Root Category)"
+                        placeholder="None (main category)"
                         options={[
-                          { value: "", label: "None (Root Category)" },
-                          ...getAvailableParents().map((cat) => ({
-                            value: String(cat.id),
-                            label: cat.name,
-                          })),
+                          { value: "", label: "None (main category)" },
+                          ...parentOptions(),
                         ]}
                       />
                     )}
@@ -322,7 +371,7 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
                         ? "Uploading..."
                         : formData.image
                         ? "Replace Image"
-                        : "Upload to Cloudinary"}
+                        : "Upload image"}
                       <input
                         type="file"
                         accept="image/*"
@@ -353,20 +402,6 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
                   Settings
                 </h3>
                 <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Display Order
-                    </label>
-                    <input
-                      type="number"
-                      name="order"
-                      value={formData.order}
-                      onChange={handleChange}
-                      min="0"
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-
                   <label className="flex items-center gap-2">
                     <input
                       type="checkbox"
@@ -376,15 +411,18 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
                       className="w-4 h-4 text-primary-600 rounded focus:ring-primary-500"
                     />
                     <span className="text-sm font-semibold text-gray-700">
-                      Active
+                      Show in store
                     </span>
                   </label>
+                  <p className="text-xs text-gray-500 -mt-2 ml-6">
+                    Hiding a category also hides its sub-categories and products. To change where it appears in menus, use Categories → Category Order.
+                  </p>
                 </div>
               </div>
 
               {/* Actions */}
               <div className="flex items-center justify-end gap-4 pt-4 border-t border-gray-200">
-                <Button type="button" onClick={onClose} variant="secondary">
+                <Button type="button" onClick={requestClose} variant="secondary" disabled={isSubmitting}>
                   Cancel
                 </Button>
                 <Button
@@ -392,7 +430,7 @@ const CategoryForm = ({ category, parentId, onClose, onSave }) => {
                   variant="primary"
                   icon={FiSave}
                   disabled={isSubmitting || isUploadingImage}>
-                  {isEdit ? "Update Category" : "Create Category"}
+                  {isSubmitting ? "Saving…" : isEdit ? "Update Category" : "Create Category"}
                 </Button>
               </div>
             </form>

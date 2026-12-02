@@ -8,6 +8,8 @@ export const deliveryListQuerySchema = Joi.object({
     search: Joi.string().trim().allow('').optional(),
     status: Joi.string().valid('active', 'inactive').optional(),
     applicationStatus: Joi.string().valid('pending', 'approved', 'rejected').optional(),
+    cash: Joi.string().valid('all', 'pending', 'none').optional(),
+    scope: Joi.string().valid('all', 'platform', 'vendor').optional(),
 });
 
 export const deliveryBoyIdParamSchema = Joi.object({
@@ -41,9 +43,12 @@ export const updateDeliveryStatusSchema = Joi.object({
 
 export const updateDeliveryApplicationStatusSchema = Joi.object({
     applicationStatus: Joi.string().valid('approved', 'rejected').required(),
-    reason: Joi.string().allow('').optional(),
+    reason: Joi.string().trim().max(500).allow('').optional(),
 });
 
 export const settleCashSchema = Joi.object({
-    amount: Joi.number().min(0).optional(),
+    amountReceived: Joi.number().min(0).required().messages({ 'any.required': 'Enter the amount you received.' }),
+    reference: Joi.string().trim().max(100).allow('').optional(),
+    notes: Joi.string().trim().max(500).allow('').optional(),
+    acceptShortfall: Joi.boolean().optional(),
 });

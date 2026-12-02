@@ -3,8 +3,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 import mongoSanitize from 'express-mongo-sanitize';
 import compression from 'compression';
+import mongoose from 'mongoose';
 import path from 'path';
-import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 // Route imports
@@ -14,51 +14,55 @@ import adminRoutes from './modules/admin/routes/admin.routes.js';
 import vendorRoutes from './modules/vendor/routes/vendor.routes.js';
 import deliveryRoutes from './modules/delivery/routes/delivery.routes.js';
 import mediaRoutes from './routes/media.routes.js';
+import webhookRoutes from './routes/webhook.routes.js';
+import * as paymentController from './modules/user/controllers/payment.controller.js';
 
 // Middleware imports
 import { apiLimiter } from './middlewares/rateLimiter.js';
 import errorHandler from './middlewares/errorHandler.js';
 import notFound from './middlewares/notFound.js';
+import { isValidDeliveryDocToken } from './utils/docToken.js';
 
 const app = express();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const uploadsRoot = path.resolve(__dirname, '../uploads');
 const deliveryDocsRoot = path.resolve(uploadsRoot, 'delivery-docs');
+const isProduction = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
 
-const isValidDeliveryDocToken = (relativePath, rawToken) => {
-    if (!rawToken) return false;
-    const [expRaw, providedSignature] = String(rawToken).split('.');
-    const exp = Number(expRaw);
-    if (!Number.isFinite(exp) || exp <= Date.now() || !providedSignature) return false;
+// Trust reverse proxy headers (Nginx/Render/ALB) for accurate req.ip and req.protocol
+app.set('trust proxy', 1);
 
-    const payload = `${relativePath}|${exp}`;
-    const expectedSignature = crypto
-        .createHmac('sha256', process.env.JWT_SECRET || 'delivery-doc-secret')
-        .update(payload)
-        .digest('hex');
-
-    if (providedSignature.length !== expectedSignature.length) return false;
-    return crypto.timingSafeEqual(Buffer.from(providedSignature), Buffer.from(expectedSignature));
+const normalizeStaticPath = (rawPath = '') => {
+    try {
+        const decoded = decodeURIComponent(String(rawPath));
+        const normalized = path.posix.normalize(decoded.replace(/\\+/g, '/').replace(/\/+/g, '/'));
+        return { ok: true, normalized, lower: normalized.toLowerCase(), hasDotDot: decoded.includes('..') };
+    } catch {
+        return { ok: false, normalized: '', lower: '', hasDotDot: true };
+    }
 };
 
 // ─── Security Middleware ─────────────────────────────────────────────────────
 app.use(helmet());
-app.use(mongoSanitize());
-const allowedOrigins = [
-    // CLIENT_URL may list several origins: https://bigmol.com,https://www.bigmol.com
-    ...(process.env.CLIENT_URL || '').split(',').map((u) => u.trim().replace(/\/$/, '')),
-    'http://localhost:3000',
-    'http://localhost:5173',
-    'http://localhost:3001'
-].filter(Boolean);
+
+const devOrigins = ['http://localhost:3000', 'http://localhost:5173', 'http://localhost:3001'];
+const configuredOrigins = (process.env.CLIENT_URL || '')
+    .split(',')
+    .map((u) => u.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+const allowedOrigins = isProduction
+    ? configuredOrigins
+    : [...new Set([...configuredOrigins, ...devOrigins])];
 
 app.use(cors({
     origin: (origin, callback) => {
         if (!origin || allowedOrigins.includes(origin)) {
             callback(null, true);
         } else {
-            callback(new Error('Not allowed by CORS'));
+            const err = new Error('Not allowed by CORS');
+            err.statusCode = 403;
+            callback(err);
         }
     },
     credentials: true,
@@ -67,48 +71,76 @@ app.use(cors({
 // Compress JSON responses to reduce payload transfer time.
 app.use(compression());
 
-// ─── Body Parsing ────────────────────────────────────────────────────────────
-app.use(express.json({ limit: '10mb' }));
+// ─── Body Parsing & Sanitization ─────────────────────────────────────────────
+// Retain raw buffer on req.rawBody before sanitization for webhook HMAC verification.
+app.use(express.json({
+    limit: '10mb',
+    verify: (req, _res, buf) => {
+        req.rawBody = buf;
+    },
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(mongoSanitize());
 
 // Images stored in MongoDB (mounted before the rate limiter: one page loads many images)
 app.use('/api/media', mediaRoutes);
+// Courier & Payment webhooks (signature-verified using raw payload; not IP rate limited)
+app.use('/api/webhooks', webhookRoutes);
+app.post('/api/payments/webhook', paymentController.handleWebhook);
 
 // ─── Rate Limiting ───────────────────────────────────────────────────────────
 app.use('/api', apiLimiter);
 
 // ─── Health Check ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: 'Server is running',
+    const dbReady = mongoose.connection.readyState === 1;
+    res.status(dbReady ? 200 : 503).json({
+        success: dbReady,
+        message: dbReady ? 'Server is running' : 'Database unavailable',
+        db: dbReady ? 'connected' : 'disconnected',
         timestamp: new Date().toISOString(),
     });
 });
 
 // ─── API Routes ──────────────────────────────────────────────────────────────
+const verifyDeliveryDocAccess = (req, res, next) => {
+    const parsed = normalizeStaticPath(req.path);
+    if (!parsed.ok || parsed.hasDotDot || /\/{2,}/.test(req.path)) {
+        return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
+    const relativePath = `/uploads/delivery-docs${parsed.normalized}`;
+    const token = req.query.docToken;
+    if (!isValidDeliveryDocToken(relativePath, token)) {
+        return res.status(403).json({ success: false, message: 'Access denied.' });
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+};
+
 app.use(
     '/uploads/delivery-docs',
-    (req, res, next) => {
-        const relativePath = `/uploads/delivery-docs${req.path}`;
-        const token = req.query.docToken;
-        if (!isValidDeliveryDocToken(relativePath, token)) {
-            return res.status(403).json({ success: false, message: 'Access denied.' });
-        }
-        next();
-    },
-    express.static(deliveryDocsRoot, { fallthrough: false })
+    verifyDeliveryDocAccess,
+    express.static(deliveryDocsRoot, { fallthrough: false, dotfiles: 'deny' })
 );
 
 app.use(
     '/uploads',
     (req, res, next) => {
-        if (req.path.startsWith('/delivery-docs/')) {
+        const parsed = normalizeStaticPath(req.path);
+        if (
+            !parsed.ok ||
+            parsed.hasDotDot ||
+            parsed.lower === '/delivery-docs' ||
+            parsed.lower.startsWith('/delivery-docs/') ||
+            parsed.lower === '/tmp' ||
+            parsed.lower.startsWith('/tmp/')
+        ) {
             return res.status(403).json({ success: false, message: 'Access denied.' });
         }
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         next();
     },
-    express.static(uploadsRoot)
+    express.static(uploadsRoot, { dotfiles: 'deny' })
 );
 app.use('/api', publicRoutes);            // Public: products, categories, brands, coupons, banners
 app.use('/api/user', userRoutes);         // Customer: auth, addresses, wishlist, reviews, orders

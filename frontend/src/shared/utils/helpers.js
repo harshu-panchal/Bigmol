@@ -10,8 +10,9 @@ export const formatPrice = (price, currency = "₹") => {
  * Truncate text to specified length
  */
 export const truncateText = (text, length = 50) => {
-  if (text.length <= length) return text;
-  return text.substring(0, length) + "...";
+  const value = text == null ? '' : String(text);
+  if (value.length <= length) return value;
+  return value.substring(0, length) + "...";
 };
 
 /**
@@ -33,7 +34,10 @@ export const debounce = (func, wait) => {
  * Calculate discount percentage
  */
 export const calculateDiscount = (originalPrice, discountedPrice) => {
-  return Math.round(((originalPrice - discountedPrice) / originalPrice) * 100);
+  const orig = Number(originalPrice);
+  const disc = Number(discountedPrice);
+  if (!Number.isFinite(orig) || orig <= 0 || !Number.isFinite(disc) || disc >= orig) return 0;
+  return Math.max(0, Math.round(((orig - disc) / orig) * 100));
 };
 
 /**
@@ -92,5 +96,5 @@ export const getPlaceholderImage = (
     </svg>
   `.trim();
 
-  return `data:image/svg+xml;base64,${btoa(svg)}`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 };

@@ -13,6 +13,7 @@ const supportTicketSchema = new mongoose.Schema(
             index: true,
         },
         priority: { type: String, enum: ['low', 'medium', 'high'], default: 'medium' },
+        orderId: { type: String, trim: true }, // related order number (e.g. ORD-…), checked against the owner's orders
         messages: [
             {
                 senderId: { type: mongoose.Schema.Types.ObjectId },

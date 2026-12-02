@@ -5,12 +5,16 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useCustomerStore } from '../../../../shared/store/customerStore';
 import Badge from '../../../../shared/components/Badge';
 import { formatCurrency, formatDateTime } from '../../utils/adminHelpers';
+import ConfirmModal from '../ConfirmModal';
 
-const CustomerDetail = ({ customer, onClose, onUpdate, startEditing = false }) => {
+const CustomerDetail = ({ customer: initialCustomer, onClose, onUpdate, startEditing = false }) => {
+  const [customer, setCustomer] = useState(initialCustomer);
+  const [statusDialog, setStatusDialog] = useState(false);
+  const [blockReason, setBlockReason] = useState('');
   const navigate = useNavigate();
   const location = useLocation();
   const isAppRoute = location.pathname.startsWith('/app');
-  const { updateCustomer, toggleCustomerStatus, addActivity } = useCustomerStore();
+  const { updateCustomer, setCustomerStatus } = useCustomerStore();
   const [isEditing, setIsEditing] = useState(startEditing);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
@@ -31,14 +35,11 @@ const CustomerDetail = ({ customer, onClose, onUpdate, startEditing = false }) =
     if (isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await updateCustomer(customer.id, {
-        name: formData.name,
-        phone: formData.phone,
+      const updated = await updateCustomer(customer.id, {
+        name: formData.name.trim(),
+        phone: formData.phone.trim(),
       });
-      addActivity(customer.id, {
-        type: 'update',
-        description: 'Customer information updated',
-      });
+      if (updated) setCustomer((c) => ({ ...c, ...updated, orders: c.orders, totalSpent: c.totalSpent, addresses: c.addresses }));
       setIsEditing(false);
       onUpdate?.();
     } catch (error) {
@@ -48,16 +49,20 @@ const CustomerDetail = ({ customer, onClose, onUpdate, startEditing = false }) =
     }
   };
 
-  const handleStatusToggle = async () => {
+  const handleStatusToggle = () => {
     if (isSubmitting) return;
-    const newStatus = customer.status === 'active' ? 'blocked' : 'active';
+    setBlockReason('');
+    setStatusDialog(true);
+  };
+
+  const confirmStatus = async () => {
+    if (isSubmitting) return;
+    const block = customer.status === 'active';
     setIsSubmitting(true);
     try {
-      await toggleCustomerStatus(customer.id);
-      addActivity(customer.id, {
-        type: 'status_change',
-        description: `Customer status changed to ${newStatus}`,
-      });
+      // Sets the status outright, so pressing again can't undo it by accident.
+      const updated = await setCustomerStatus(customer.id, !block, blockReason.trim());
+      if (updated) setCustomer((c) => ({ ...c, ...updated, orders: c.orders, totalSpent: c.totalSpent, addresses: c.addresses }));
       onUpdate?.();
     } catch (error) {
       // Error toast handled by api interceptor
@@ -149,8 +154,11 @@ const CustomerDetail = ({ customer, onClose, onUpdate, startEditing = false }) =
                   <h3 className="text-2xl font-bold text-gray-800 mb-2">{customer.name}</h3>
                 )}
                 <Badge variant={customer.status === 'active' ? 'success' : 'error'}>
-                  {customer.status}
+                  {customer.status === 'active' ? 'Active' : 'Blocked'}
                 </Badge>
+                {customer.status !== 'active' && customer.blockReason && (
+                  <p className="text-xs text-red-700 mt-1">Reason: {customer.blockReason}</p>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 {isEditing ? (
@@ -205,7 +213,7 @@ const CustomerDetail = ({ customer, onClose, onUpdate, startEditing = false }) =
                 <FiMail className="text-gray-400" />
                 <span className="text-gray-700">{customer.email}</span>
               </div>
-              {customer.phone && (
+              {(customer.phone || isEditing) && (
                 <div className="flex items-center gap-3">
                   <FiPhone className="text-gray-400" />
                   {isEditing ? (
@@ -214,6 +222,7 @@ const CustomerDetail = ({ customer, onClose, onUpdate, startEditing = false }) =
                       name="phone"
                       value={formData.phone}
                       onChange={handleChange}
+                      placeholder="10-digit mobile number"
                       className="flex-1 px-3 py-1 border border-gray-300 rounded-lg"
                     />
                   ) : (
@@ -316,6 +325,28 @@ const CustomerDetail = ({ customer, onClose, onUpdate, startEditing = false }) =
         </div>
           </motion.div>
         </motion.div>
+        <ConfirmModal
+          isOpen={statusDialog}
+          onClose={() => setStatusDialog(false)}
+          onConfirm={confirmStatus}
+          type={customer.status === 'active' ? 'danger' : 'info'}
+          title={customer.status === 'active' ? `Block ${customer.name}?` : `Unblock ${customer.name}?`}
+          message={customer.status === 'active'
+            ? 'They are signed out at once and can\'t log in, order or use their account until unblocked. Their orders are not changed.'
+            : 'They will be able to log in and order again.'}
+          customContent={customer.status === 'active' ? (
+            <textarea
+              value={blockReason}
+              onChange={(e) => setBlockReason(e.target.value)}
+              rows={2}
+              maxLength={300}
+              placeholder="Reason (optional, for your team)"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
+            />
+          ) : null}
+          confirmText={customer.status === 'active' ? 'Block' : 'Unblock'}
+          cancelText="Cancel"
+        />
       </>
     </AnimatePresence>
   );

@@ -1,5 +1,4 @@
 import { forwardRef } from 'react';
-import { motion } from 'framer-motion';
 import { FiLoader } from 'react-icons/fi';
 
 const Button = forwardRef(({
@@ -15,77 +14,77 @@ const Button = forwardRef(({
   type = 'button',
   ...props
 }, ref) => {
-  // Base styles
-  const baseStyles = 'inline-flex items-center justify-center font-semibold transition-all duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none';
-  
-  // Size variants
+  // Base styles — Material 3 common button: 40px tall, 500 weight, colour-only hover
+  const baseStyles = 'inline-flex items-center justify-center font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none';
+
+  // Size variants (4px grid)
   const sizeStyles = {
-    sm: 'px-3 py-1.5 text-xs gap-1.5',
-    md: 'px-5 py-3 text-sm gap-2',
-    lg: 'px-6 py-3.5 text-base gap-2.5',
+    sm: 'h-8 px-3 text-xs gap-1.5',
+    md: 'h-10 px-4 text-sm gap-2',
+    lg: 'h-12 px-5 text-base gap-2',
   };
 
   // Variant styles
   const variantStyles = {
     primary: {
-      base: 'bg-gradient-to-r from-[#2874F0] to-[#4787F7] text-white shadow-[0_2px_8px_rgba(40,116,240,0.15)]',
-      hover: 'hover:shadow-[0_4px_12px_rgba(40,116,240,0.25)] hover:scale-[1.02]',
-      focus: 'focus:ring-[#2874F0]',
-      active: 'active:scale-[0.98]',
+      base: 'bg-primary-600 text-white',
+      hover: 'hover:bg-primary-700',
+      focus: 'focus-visible:ring-primary-600',
+      active: '',
     },
     secondary: {
-      base: 'bg-gray-50 text-gray-700 border border-gray-200',
-      hover: 'hover:bg-gray-100',
-      focus: 'focus:ring-gray-400',
-      active: 'active:scale-[0.98]',
+      base: 'bg-white text-gray-800 border border-gray-300',
+      hover: 'hover:bg-gray-50',
+      focus: 'focus-visible:ring-gray-400',
+      active: '',
     },
     danger: {
-      base: 'bg-red-500 text-white shadow-[0_2px_8px_rgba(239,68,68,0.15)]',
-      hover: 'hover:bg-red-600 hover:shadow-[0_4px_12px_rgba(239,68,68,0.25)] hover:scale-[1.02]',
-      focus: 'focus:ring-red-500',
-      active: 'active:scale-[0.98]',
+      base: 'bg-red-600 text-white',
+      hover: 'hover:bg-red-700',
+      focus: 'focus-visible:ring-red-600',
+      active: '',
     },
     success: {
-      base: 'bg-emerald-500 text-white shadow-[0_2px_8px_rgba(16,185,129,0.15)]',
-      hover: 'hover:bg-emerald-600 hover:shadow-[0_4px_12px_rgba(16,185,129,0.25)] hover:scale-[1.02]',
-      focus: 'focus:ring-emerald-500',
-      active: 'active:scale-[0.98]',
+      base: 'bg-success-500 text-white',
+      hover: 'hover:bg-success-600',
+      focus: 'focus-visible:ring-success-500',
+      active: '',
     },
     ghost: {
       base: 'bg-transparent text-gray-700',
       hover: 'hover:bg-gray-100',
-      focus: 'focus:ring-gray-400',
-      active: 'active:scale-[0.98]',
+      focus: 'focus-visible:ring-gray-400',
+      active: '',
     },
     ghostBlue: {
-      base: 'bg-transparent text-blue-600',
-      hover: 'hover:bg-blue-50',
-      focus: 'focus:ring-blue-500',
-      active: 'active:scale-[0.98]',
+      base: 'bg-transparent text-primary-700',
+      hover: 'hover:bg-primary-50',
+      focus: 'focus-visible:ring-primary-600',
+      active: '',
     },
     ghostRed: {
       base: 'bg-transparent text-red-600',
       hover: 'hover:bg-red-50',
-      focus: 'focus:ring-red-500',
-      active: 'active:scale-[0.98]',
+      focus: 'focus-visible:ring-red-500',
+      active: '',
     },
     icon: {
-      base: 'p-2 text-gray-600 bg-transparent',
-      hover: 'hover:bg-gray-100',
-      focus: 'focus:ring-gray-400',
-      active: 'active:scale-[0.95]',
+      base: 'text-gray-600 bg-transparent',
+      hover: 'hover:bg-gray-100 hover:text-gray-900',
+      focus: 'focus-visible:ring-gray-400',
+      active: '',
     },
     iconBlue: {
-      base: 'p-2 text-blue-600 bg-transparent',
-      hover: 'hover:bg-blue-50',
-      focus: 'focus:ring-blue-500',
-      active: 'active:scale-[0.95]',
+      base: 'text-primary-700 bg-transparent',
+      hover: 'hover:bg-primary-50',
+      focus: 'focus-visible:ring-primary-600',
+      active: '',
     },
     iconRed: {
-      base: 'p-2 text-red-600 bg-transparent',
+      base: 'text-red-600 bg-transparent',
       hover: 'hover:bg-red-50',
-      focus: 'focus:ring-red-500',
-      active: 'active:scale-[0.95]',
+      focus: 'focus-visible:ring-red-500',
+      active: '',
     },
   };
 
@@ -102,7 +101,7 @@ const Button = forwardRef(({
     ${!disabled && !isLoading ? styles.hover : ''}
     ${styles.focus}
     ${styles.active}
-    ${isIconOnly ? 'p-2' : sizeStyle.replace(gapStyle || '', '').trim()}
+    ${isIconOnly ? 'h-10 w-10 text-lg' : sizeStyle.replace(gapStyle || '', '').trim()}
     ${gapStyle && !isIconOnly ? gapStyle : ''}
     rounded-lg
     ${className}
@@ -124,19 +123,16 @@ const Button = forwardRef(({
   );
 
   return (
-    <motion.button
+    <button
       ref={ref}
       type={type}
       onClick={onClick}
       disabled={disabled || isLoading}
       className={buttonClasses}
-      whileHover={!disabled && !isLoading ? { scale: 1.02 } : {}}
-      whileTap={!disabled && !isLoading ? { scale: 0.98 } : {}}
-      transition={{ duration: 0.2 }}
       {...props}
     >
       {content}
-    </motion.button>
+    </button>
   );
 });
 

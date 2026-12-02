@@ -1,13 +1,12 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Outlet, useNavigate, useLocation, Link } from "react-router-dom";
-import { FiLogOut, FiTruck, FiPackage, FiHome, FiUser, FiMenu, FiBell } from "react-icons/fi";
+import { FiLogOut, FiTruck, FiPackage, FiHome, FiUser, FiMenu, FiBell, FiTrendingUp, FiX } from "react-icons/fi";
 import { useDeliveryAuthStore } from "../../store/deliveryStore";
 import { useDeliveryNotificationStore } from "../../store/deliveryNotificationStore";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
 import DeliveryBottomNav from "./DeliveryBottomNav";
 import { appLogo } from "../../../../data/logos";
-import { useEffect } from "react";
 
 const DeliveryLayout = () => {
   const navigate = useNavigate();
@@ -17,8 +16,11 @@ const DeliveryLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
-    fetchNotifications(1);
-    const interval = setInterval(() => fetchNotifications(1), 60000);
+    fetchNotifications(1, false);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchNotifications(1, true);
+    }, 60000);
     return () => clearInterval(interval);
   }, [fetchNotifications]);
 
@@ -31,6 +33,7 @@ const DeliveryLayout = () => {
   const menuItems = [
     { icon: FiHome, label: "Dashboard", path: "/delivery/dashboard" },
     { icon: FiPackage, label: "Orders", path: "/delivery/orders" },
+    { icon: FiTrendingUp, label: "Earnings", path: "/delivery/earnings" },
     { icon: FiBell, label: "Notifications", path: "/delivery/notifications" },
     { icon: FiUser, label: "Profile", path: "/delivery/profile" },
   ];
@@ -38,43 +41,57 @@ const DeliveryLayout = () => {
   const getStatusColor = (status) => {
     switch (status) {
       case "available":
-        return "bg-green-500";
+        return "bg-emerald-500";
       case "busy":
-        return "bg-yellow-500";
+        return "bg-amber-500";
       case "offline":
-        return "bg-gray-500";
       default:
-        return "bg-gray-500";
+        return "bg-gray-400";
+    }
+  };
+
+  const getStatusBadgeClasses = (status) => {
+    switch (status) {
+      case "available":
+        return "bg-emerald-50 text-emerald-700 border-emerald-200";
+      case "busy":
+        return "bg-amber-50 text-amber-700 border-amber-200";
+      case "offline":
+      default:
+        return "bg-gray-100 text-gray-600 border-gray-200";
     }
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Mobile Header */}
-      <header className="fixed top-0 left-0 right-0 z-50 bg-white shadow-md">
-        <div className="flex items-center justify-between px-4 py-3">
-          {/* Logo */}
-          <Link
-            to="/delivery/dashboard"
-            className="flex items-center flex-shrink-0 overflow-visible relative z-10">
-            <div className="overflow-visible">
+    <div className="min-h-screen bg-[#F7F6F3]">
+      {/* Header: natural scroll on mobile (< md), fixed top bar on desktop (>= md) */}
+      <header
+        className="relative md:fixed md:top-0 md:left-0 md:right-0 z-50 bg-white border-b border-gray-200/90"
+        style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+      >
+        <div className="max-w-5xl mx-auto flex items-center justify-between px-4 h-14 md:h-16 gap-3">
+          {/* Left: Hamburger + Brand */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="md:hidden p-2 -ml-2 rounded-xl hover:bg-gray-100 text-gray-700"
+              aria-label="Open menu">
+              <FiMenu className="text-xl" />
+            </button>
+            <Link
+              to="/delivery/dashboard"
+              className="flex items-center gap-2.5 flex-shrink-0">
               {appLogo.src ? (
                 <img
                   src={appLogo.src}
                   alt={appLogo.alt}
                   className="h-5 sm:h-6 w-auto object-contain origin-left"
                   onError={(e) => {
-                    // Hide image if logo doesn't exist
                     e.target.style.display = "none";
-                    // Show text fallback
                     const parent = e.target.parentElement;
-                    if (
-                      parent &&
-                      !parent.querySelector(".logo-text-fallback")
-                    ) {
+                    if (parent && !parent.querySelector(".logo-text-fallback")) {
                       const fallback = document.createElement("span");
-                      fallback.className =
-                        "logo-text-fallback text-primary-600 font-bold text-sm sm:text-lg";
+                      fallback.className = "logo-text-fallback text-primary-600 font-bold text-sm sm:text-lg";
                       fallback.textContent = "LOGO";
                       parent.appendChild(fallback);
                     }
@@ -85,25 +102,63 @@ const DeliveryLayout = () => {
                   LOGO
                 </span>
               )}
-            </div>
-          </Link>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-primary-50 text-primary-700 border border-primary-100 text-xs font-semibold">
+                <FiTruck className="text-xs" />
+                Delivery
+              </span>
+            </Link>
+          </div>
 
-          <div
-            className="flex items-center gap-2"
-            style={{ marginLeft: "30px" }}>
+          {/* Center/Right: Desktop Navigation */}
+          <nav className="hidden md:flex items-center gap-1">
+            {menuItems.map((item) => {
+              const Icon = item.icon;
+              const isActive =
+                location.pathname === item.path ||
+                (item.path === "/delivery/orders" && location.pathname.startsWith("/delivery/orders/"));
+              return (
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  className={`relative flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                    isActive
+                      ? "bg-primary-50 text-primary-700 font-semibold"
+                      : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                  }`}>
+                  <Icon className="text-base" />
+                  <span>{item.label}</span>
+                  {item.path === "/delivery/notifications" && unreadCount > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                      {unreadCount > 99 ? "99+" : unreadCount}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* Right: Status Pill + Desktop Logout */}
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <Link
+              to="/delivery/dashboard"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold capitalize ${getStatusBadgeClasses(
+                deliveryBoy?.status
+              )}`}>
+              <span className={`w-2 h-2 rounded-full ${getStatusColor(deliveryBoy?.status)}`} />
+              <span>{deliveryBoy?.status || "offline"}</span>
+            </Link>
             <button
-              onClick={() => setSidebarOpen(true)}
-              className="p-2 rounded-lg hover:bg-gray-100"
-              aria-label="Open menu">
-              <FiMenu className="text-gray-700 text-xl" />
+              onClick={handleLogout}
+              title="Logout"
+              className="hidden md:inline-flex items-center justify-center p-2 rounded-xl text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors"
+              aria-label="Logout">
+              <FiLogOut className="text-lg" />
             </button>
-            <FiTruck className="text-primary-600 text-xl" />
-            <h1 className="text-lg font-bold text-gray-800">Delivery</h1>
           </div>
         </div>
       </header>
 
-      {/* Sidebar Overlay */}
+      {/* Mobile Sidebar Drawer */}
       <AnimatePresence>
         {sidebarOpen && (
           <>
@@ -112,45 +167,53 @@ const DeliveryLayout = () => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setSidebarOpen(false)}
-              className="fixed inset-0 bg-black bg-opacity-50 z-40"
+              className="fixed inset-0 bg-black/50 z-40"
             />
             <motion.div
               initial={{ x: -300 }}
               animate={{ x: 0 }}
               exit={{ x: -300 }}
-              transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              className="fixed left-0 top-0 bottom-0 w-64 bg-white shadow-xl z-50 overflow-y-auto">
+              transition={{ type: "spring", damping: 26, stiffness: 220 }}
+              className="fixed left-0 top-0 bottom-0 w-72 bg-white border-r border-gray-200 z-50 flex flex-col">
               {/* Sidebar Header */}
               <div className="p-4 border-b border-gray-200">
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-12 h-12 gradient-green rounded-full flex items-center justify-center">
-                    <FiTruck className="text-white text-xl" />
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 gradient-green rounded-2xl flex items-center justify-center flex-shrink-0">
+                      <FiTruck className="text-white text-lg" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="font-semibold text-gray-900 truncate">
+                        {deliveryBoy?.name || "Delivery Partner"}
+                      </h2>
+                      <p className="text-xs text-gray-500 truncate">
+                        {deliveryBoy?.email}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h2 className="font-semibold text-gray-800">
-                      {deliveryBoy?.name || "Delivery Boy"}
-                    </h2>
-                    <p className="text-xs text-gray-600">
-                      {deliveryBoy?.email}
-                    </p>
-                  </div>
+                  <button
+                    onClick={() => setSidebarOpen(false)}
+                    className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                    aria-label="Close menu">
+                    <FiX className="text-lg" />
+                  </button>
                 </div>
-                <div className="flex items-center gap-2">
-                  <div
-                    className={`w-2 h-2 rounded-full ${getStatusColor(
-                      deliveryBoy?.status
-                    )}`}></div>
-                  <span className="text-xs text-gray-600 capitalize">
-                    {deliveryBoy?.status || "offline"}
-                  </span>
-                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold capitalize ${getStatusBadgeClasses(
+                    deliveryBoy?.status
+                  )}`}>
+                  <span className={`w-2 h-2 rounded-full ${getStatusColor(deliveryBoy?.status)}`} />
+                  {deliveryBoy?.status || "offline"}
+                </span>
               </div>
 
               {/* Navigation Menu */}
-              <nav className="p-2">
+              <nav className="p-2.5 flex-1 overflow-y-auto space-y-1">
                 {menuItems.map((item) => {
                   const Icon = item.icon;
-                  const isActive = location.pathname === item.path;
+                  const isActive =
+                    location.pathname === item.path ||
+                    (item.path === "/delivery/orders" && location.pathname.startsWith("/delivery/orders/"));
                   return (
                     <button
                       key={item.path}
@@ -158,13 +221,13 @@ const DeliveryLayout = () => {
                         navigate(item.path);
                         setSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl mb-1 transition-colors ${
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-colors ${
                         isActive
-                          ? "bg-primary-50 text-primary-700"
-                          : "text-gray-700 hover:bg-gray-100"
+                          ? "bg-primary-50 text-primary-700 font-semibold"
+                          : "text-gray-700 hover:bg-gray-100 font-medium"
                       }`}>
-                      <Icon className="text-xl" />
-                      <span className="font-medium">{item.label}</span>
+                      <Icon className="text-lg" />
+                      <span>{item.label}</span>
                       {item.path === "/delivery/notifications" && unreadCount > 0 && (
                         <span className="ml-auto min-w-[20px] px-1.5 py-0.5 rounded-full bg-red-500 text-white text-xs font-semibold text-center">
                           {unreadCount > 99 ? "99+" : unreadCount}
@@ -176,12 +239,12 @@ const DeliveryLayout = () => {
               </nav>
 
               {/* Logout Button */}
-              <div className="p-2 border-t border-gray-200 mt-auto">
+              <div className="p-3 border-t border-gray-200 mt-auto">
                 <button
                   onClick={handleLogout}
-                  className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-red-600 hover:bg-red-50 transition-colors">
-                  <FiLogOut className="text-xl" />
-                  <span className="font-medium">Logout</span>
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-red-600 hover:bg-red-50 transition-colors">
+                  <FiLogOut className="text-lg" />
+                  <span>Logout</span>
                 </button>
               </div>
             </motion.div>
@@ -190,7 +253,7 @@ const DeliveryLayout = () => {
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="pt-16 pb-20">
+      <main className="max-w-5xl mx-auto md:pt-16 pb-[calc(76px+env(safe-area-inset-bottom,0px))] md:pb-10">
         <Outlet />
       </main>
 

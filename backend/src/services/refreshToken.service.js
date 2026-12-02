@@ -5,6 +5,13 @@ import { generateTokens } from '../utils/generateToken.js';
 
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
+const sameHash = (a, b) => {
+    if (!a || !b) return false;
+    const x = Buffer.from(String(a));
+    const y = Buffer.from(String(b));
+    return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
 export const decodeRefreshTokenOrThrow = (token) => {
     try {
         return verifyRefreshToken(String(token || ''));
@@ -26,6 +33,16 @@ export const clearRefreshSession = async (accountDoc) => {
     await accountDoc.save({ validateBeforeSave: false });
 };
 
+export const revokeMatchingRefreshSession = async (accountDoc, incomingRefreshToken) => {
+    if (!accountDoc?.refreshTokenHash || !incomingRefreshToken) return false;
+    const incomingHash = hashToken(incomingRefreshToken);
+    if (!sameHash(incomingHash, accountDoc.refreshTokenHash)) {
+        return false;
+    }
+    await clearRefreshSession(accountDoc);
+    return true;
+};
+
 export const rotateRefreshSession = async (accountDoc, payload, incomingRefreshToken) => {
     if (!incomingRefreshToken) {
         throw new ApiError(400, 'Refresh token is required.');
@@ -40,7 +57,7 @@ export const rotateRefreshSession = async (accountDoc, payload, incomingRefreshT
     const storedHash = accountDoc.refreshTokenHash;
     const expiresAt = accountDoc.refreshTokenExpiresAt ? new Date(accountDoc.refreshTokenExpiresAt) : null;
 
-    if (!storedHash || incomingHash !== storedHash) {
+    if (!storedHash || !sameHash(incomingHash, storedHash)) {
         throw new ApiError(401, 'Refresh token is invalid or already rotated.');
     }
 

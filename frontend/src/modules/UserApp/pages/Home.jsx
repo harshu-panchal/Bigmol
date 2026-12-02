@@ -33,6 +33,7 @@ import heroSlide2 from "../../../../data/hero/slide2.png";
 import heroSlide3 from "../../../../data/hero/slide3.png";
 import heroSlide4 from "../../../../data/hero/slide4.png";
 import stylishWatchImg from "../../../../data/products/stylish watch.png";
+import { getPlaceholderImage } from "../../../shared/utils/helpers";
 
 const normalizeId = (value) => String(value ?? "").trim();
 const toNumber = (value, fallback = 0) => {
@@ -461,8 +462,7 @@ const MobileHome = () => {
                         className="w-full h-full object-cover pointer-events-none select-none"
                         draggable={false}
                         onError={(e) => {
-                          e.target.src = `https://via.placeholder.com/400x200?text=Slide+${index + 1
-                            }`;
+                          e.target.src = getPlaceholderImage(400, 200, `Slide ${index + 1}`);
                         }}
                       />
                     </div>
@@ -494,7 +494,7 @@ const MobileHome = () => {
                   alt={sideBanner?.title || "Premium Watch"}
                   className="w-full h-full object-contain p-8 group-hover:scale-110 transition-transform duration-700"
                   onError={(e) => {
-                    e.target.src = "https://via.placeholder.com/400x400?text=Premium+Watch";
+                    e.target.src = getPlaceholderImage(400, 400, "Premium Watch");
                   }}
                 />
                 <div className="absolute inset-x-0 bottom-0 p-8 z-20 flex flex-col items-center text-center">
@@ -507,7 +507,7 @@ const MobileHome = () => {
                   <button
                     type="button"
                     onClick={() => handleBannerNavigation(sideBanner?.link || "/offers")}
-                    className="bg-white text-gray-900 font-bold py-3.5 px-10 rounded-xl w-full hover:bg-gray-100 transition-all transform hover:-translate-y-1 shadow-lg hover:shadow-xl uppercase tracking-widest text-sm"
+                    className="bg-white text-gray-900 font-bold py-3.5 px-10 rounded-xl w-full hover:bg-gray-100 transition-all transform hover:-translate-y-1 shadow-lg hover:shadow-xl  text-sm"
                   >
                     Shop Now
                   </button>
@@ -555,7 +555,7 @@ const MobileHome = () => {
 
           {/* Flash Sale */}
           {computedFlashSale.length > 0 && (
-            <div className="px-3 py-2 bg-gradient-to-br from-red-50 to-orange-50">
+            <div className="px-3 py-2 bg-red-50">
               <div className="flex items-center justify-between mb-2">
                 <div>
                   <h2 className="text-sm font-bold text-gray-800">⚡ Flash Sale</h2>

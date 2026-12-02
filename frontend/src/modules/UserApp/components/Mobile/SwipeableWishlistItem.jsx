@@ -110,12 +110,7 @@ const SwipeableWishlistItem = ({ item, index, onMoveToCart, onRemove }) => {
             </h3>
           </Link>
           <p className="text-lg font-bold text-primary-600 mb-3 flex items-center gap-2 flex-wrap">
-            {formatPrice(item.price)}
-            {item.isWholesale && (
-              <span className="px-1.5 py-0.5 bg-blue-50 text-[10px] text-blue-600 font-bold rounded-md border border-blue-100 uppercase tracking-tighter">
-                Wholesale
-              </span>
-            )}
+            {formatPrice(item.price)}
           </p>
 
           {/* Action Buttons */}

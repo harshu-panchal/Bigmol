@@ -116,7 +116,7 @@ const DataTable = ({
                         className="mt-1 w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500 cursor-pointer flex-shrink-0"
                       />
                     )}
-                    <div className="space-y-2.5 flex-1">
+                    <div className="space-y-2.5 flex-1 min-w-0">
                       {primaryColumns.map((column) => {
                         const rawValue = row[column.key];
                         const value = column.render
@@ -137,18 +137,18 @@ const DataTable = ({
                         }
                         
                         return (
-                          <div key={column.key} className="flex items-start gap-2">
+                          <div key={column.key} className="flex items-start gap-2 min-w-0">
                             <span className="text-xs font-semibold text-gray-600 flex-shrink-0 min-w-[80px] sm:min-w-[100px]">
                               {column.label}:
                             </span>
-                            <span className="text-sm text-gray-800 break-words flex-1">
+                            <span className="text-sm text-gray-800 break-words flex-1 min-w-0">
                               {displayValue}
                             </span>
                           </div>
                         );
                       })}
                       {actionsColumn && (
-                        <div className="pt-2 border-t border-gray-100 mt-3">
+                        <div className="pt-2 border-t border-gray-100 mt-3 flex flex-wrap items-center gap-2">
                           {actionsColumn.render(null, row)}
                         </div>
                       )}
@@ -179,7 +179,7 @@ const DataTable = ({
               {columns.map((column) => (
                 <th
                   key={column.key}
-                  className={`px-3 sm:px-6 py-3 sm:py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider ${
+                  className={`px-3 sm:px-6 py-3 sm:py-4 text-left text-xs font-semibold text-gray-700  ${
                     sortable && column.sortable !== false
                       ? 'cursor-pointer hover:bg-gray-100'
                       : ''

@@ -1,76 +1,45 @@
-import { createPortal } from "react-dom";
-import { useCartStore, useUIStore } from "../../../../shared/store/useStore";
-import { FiShoppingBag, FiChevronRight } from "react-icons/fi";
-import { formatPrice } from "../../../../shared/utils/helpers";
-import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { createPortal } from 'react-dom';
+import { FiChevronRight } from 'react-icons/fi';
+import { useCartStore, useUIStore } from '../../../../shared/store/useStore';
+import { formatPrice } from '../../../../shared/utils/helpers';
 
+/**
+ * Cart summary bar (mobile). Sits just above the navigation bar while the
+ * cart has items, so the total is always one glance away.
+ */
 const MobileCartBar = () => {
-  const { items, getTotal } = useCartStore();
-  const toggleCart = useUIStore((state) => state.toggleCart);
-  const cartAnimationTrigger = useUIStore(
-    (state) => state.cartAnimationTrigger
-  );
+  const getTotal = useCartStore((state) => state.getTotal);
   const itemCount = useCartStore((state) => state.getItemCount());
-  const total = getTotal();
-  const [pulseAnimation, setPulseAnimation] = useState(false);
+  const toggleCart = useUIStore((state) => state.toggleCart);
 
-  useEffect(() => {
-    if (cartAnimationTrigger > 0) {
-      setPulseAnimation(true);
-      setTimeout(() => setPulseAnimation(false), 600);
-    }
-  }, [cartAnimationTrigger]);
+  if (itemCount === 0) return null;
 
-  if (itemCount === 0) {
-    return null;
-  }
-
-  const cartBarContent = (
-    <motion.div
-      initial={{ y: 100, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      exit={{ y: 100, opacity: 0 }}
-      transition={{ type: "spring", stiffness: 300, damping: 30 }}
-      className="fixed right-4 z-[9998] safe-area-bottom md:hidden"
-      style={{ bottom: "calc(5rem + 4px)" }}>
-      <motion.button
+  const bar = (
+    <div
+      className="fixed inset-x-0 z-[9998] px-3 md:hidden"
+      style={{ bottom: 'calc(64px + 8px + env(safe-area-inset-bottom, 0px))' }}
+    >
+      <button
+        type="button"
         data-cart-bar
         onClick={toggleCart}
-        className="w-14 h-14 rounded-full gradient-green shadow-2xl flex items-center justify-center hover:shadow-3xl active:scale-[0.95] transition-all duration-300 group relative"
-        animate={
-          pulseAnimation
-            ? {
-              scale: [1, 1.1, 1],
-            }
-            : {}
-        }
-        transition={{ duration: 0.4 }}>
-        <motion.div
-          animate={
-            pulseAnimation
-              ? {
-                rotate: [0, -10, 10, -10, 0],
-              }
-              : {}
-          }
-          transition={{ duration: 0.5 }}>
-          <FiShoppingBag className="text-2xl text-white" />
-        </motion.div>
-        <motion.span
-          key={itemCount}
-          initial={{ scale: 0, rotate: -180 }}
-          animate={{ scale: 1, rotate: 0 }}
-          className="absolute -top-1 -right-1 w-6 h-6 text-white rounded-full flex items-center justify-center text-xs font-bold shadow-lg border-2 border-white"
-          style={{ backgroundColor: "#ffc101" }}>
-          {itemCount > 9 ? "9+" : itemCount}
-        </motion.span>
-      </motion.button>
-    </motion.div>
+        className="w-full h-14 flex items-center justify-between gap-3 rounded-2xl bg-gray-900 text-white pl-4 pr-3 shadow-xl active:bg-gray-800 transition-colors"
+      >
+        <span className="flex flex-col items-start leading-tight">
+          <span className="text-xs text-white/70 tabular-nums">
+            {itemCount} {itemCount === 1 ? 'item' : 'items'}
+          </span>
+          <span className="text-base font-semibold tabular-nums">{formatPrice(getTotal())}</span>
+        </span>
+        <span className="flex items-center gap-1 h-10 px-4 rounded-full bg-white text-gray-900 text-sm font-medium">
+          View cart
+          <FiChevronRight className="text-base" aria-hidden />
+        </span>
+      </button>
+    </div>
   );
 
-  // Use portal to render outside of transformed containers (like PageTransition)
-  return createPortal(cartBarContent, document.body);
+  return createPortal(bar, document.body);
 };
 
 export default MobileCartBar;

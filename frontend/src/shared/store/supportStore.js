@@ -13,8 +13,8 @@ export const useSupportStore = create((set, get) => ({
         pages: 1
     },
 
-    fetchTickets: async (params = {}) => {
-        set({ isLoading: true });
+    fetchTickets: async (params = {}, silent = false) => {
+        if (!silent) set({ isLoading: true });
         try {
             const response = await adminService.getAllTickets(params);
             set({
@@ -24,19 +24,21 @@ export const useSupportStore = create((set, get) => ({
             });
         } catch (error) {
             set({ error: error.message, isLoading: false });
-            toast.error(error.message || 'Failed to fetch tickets');
+            if (!silent) toast.error(error.message || 'Failed to fetch tickets');
         }
     },
 
-    fetchTicketById: async (id) => {
-        set({ isLoading: true });
+    fetchTicketById: async (id, silent = false) => {
+        if (!silent) set({ isLoading: true });
         try {
             const response = await adminService.getTicketById(id);
-            set({ isLoading: false });
+            if (!silent) set({ isLoading: false });
             return response.data;
         } catch (error) {
-            set({ isLoading: false });
-            toast.error(error.message || 'Failed to fetch ticket details');
+            if (!silent) {
+                set({ isLoading: false });
+                toast.error(error.message || 'Failed to fetch ticket details');
+            }
             return null;
         }
     },
@@ -46,7 +48,7 @@ export const useSupportStore = create((set, get) => ({
             await adminService.updateTicketStatus(id, status);
             set((state) => ({
                 tickets: state.tickets.map((t) =>
-                    t.id === id ? { ...t, status } : t
+                    (t.id === id || t._id === id) ? { ...t, status } : t
                 )
             }));
             toast.success('Status updated successfully');

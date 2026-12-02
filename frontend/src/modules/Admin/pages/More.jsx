@@ -6,7 +6,9 @@ import {
   FiUsers,
   FiPackage,
   FiTrendingUp,
+  FiTruck,
   FiImage,
+  FiPercent,
   FiMessageSquare,
   FiBarChart2,
   FiFileText,
@@ -17,7 +19,7 @@ const More = () => {
 
   const menuItems = [
     { 
-      path: '/admin/categories', 
+      path: '/admin/categories/manage-categories', 
       label: 'Categories', 
       icon: FiGrid, 
       gradient: 'from-blue-500 via-blue-600 to-blue-700',
@@ -27,7 +29,7 @@ const More = () => {
       description: 'Manage categories'
     },
     { 
-      path: '/admin/brands', 
+      path: '/admin/brands/manage-brands', 
       label: 'Brands', 
       icon: FiTag, 
       gradient: 'from-purple-500 via-purple-600 to-purple-700',
@@ -37,7 +39,7 @@ const More = () => {
       description: 'Manage brands'
     },
     { 
-      path: '/admin/customers', 
+      path: '/admin/customers/view-customers', 
       label: 'Customers', 
       icon: FiUsers, 
       gradient: 'from-emerald-500 via-emerald-600 to-emerald-700',
@@ -47,7 +49,7 @@ const More = () => {
       description: 'View customers'
     },
     { 
-      path: '/admin/inventory', 
+      path: '/admin/reports/inventory-report', 
       label: 'Inventory', 
       icon: FiPackage, 
       gradient: 'from-orange-500 via-orange-600 to-orange-700',
@@ -57,27 +59,47 @@ const More = () => {
       description: 'Track inventory'
     },
     { 
-      path: '/admin/campaigns', 
-      label: 'Campaigns', 
+      path: '/admin/promotions/campaigns', 
+      label: 'Campaigns & Sales', 
       icon: FiTrendingUp, 
       gradient: 'from-rose-500 via-rose-600 to-rose-700',
       lightGradient: 'from-rose-50 via-rose-100/80 to-rose-50',
       shadowColor: 'shadow-rose-500/20',
       hoverShadow: 'hover:shadow-rose-500/30',
-      description: 'Create campaigns'
+      description: 'Manage flash sales, daily deals & festivals'
     },
     { 
-      path: '/admin/banners', 
-      label: 'Banners', 
+      path: '/admin/promotions/delivery', 
+      label: 'Free Delivery', 
+      icon: FiTruck, 
+      gradient: 'from-amber-500 via-amber-600 to-amber-700',
+      lightGradient: 'from-amber-50 via-amber-100/80 to-amber-50',
+      shadowColor: 'shadow-amber-500/20',
+      hoverShadow: 'hover:shadow-amber-500/30',
+      description: 'Category & seller free delivery campaigns'
+    },
+    { 
+      path: '/admin/promotions/banners', 
+      label: 'Banners & Sliders', 
       icon: FiImage, 
       gradient: 'from-pink-500 via-pink-600 to-pink-700',
       lightGradient: 'from-pink-50 via-pink-100/80 to-pink-50',
       shadowColor: 'shadow-pink-500/20',
       hoverShadow: 'hover:shadow-pink-500/30',
-      description: 'Manage banners'
+      description: 'Homepage sliders & promo cards'
     },
     { 
-      path: '/admin/reviews', 
+      path: '/admin/promotions/coupons', 
+      label: 'Promo Codes', 
+      icon: FiPercent, 
+      gradient: 'from-emerald-500 via-emerald-600 to-emerald-700',
+      lightGradient: 'from-emerald-50 via-emerald-100/80 to-emerald-50',
+      shadowColor: 'shadow-emerald-500/20',
+      hoverShadow: 'hover:shadow-emerald-500/30',
+      description: 'Checkout discount coupons'
+    },
+    { 
+      path: '/admin/products/product-ratings', 
       label: 'Reviews', 
       icon: FiMessageSquare, 
       gradient: 'from-amber-500 via-amber-600 to-amber-700',

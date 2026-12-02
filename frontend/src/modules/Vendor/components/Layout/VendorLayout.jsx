@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { useApplyPanelTheme } from '../../../../shared/theme/panelTheme';
 import VendorSidebar from './VendorSidebar';
 import VendorHeader from './VendorHeader';
 import VendorBottomNav from './VendorBottomNav';
@@ -7,6 +8,7 @@ import useAdminHeaderHeight from '../../../Admin/hooks/useAdminHeaderHeight';
 
 const VendorLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  useApplyPanelTheme();
   const headerHeight = useAdminHeaderHeight();
 
   // Bottom nav height is 64px (h-16)
@@ -17,7 +19,7 @@ const VendorLayout = () => {
   const bottomPadding = bottomNavHeight + 8;
 
   return (
-    <div className="min-h-screen bg-gray-50 flex">
+    <div className="min-h-screen bg-gray-100 flex text-gray-900">
       {/* Sidebar */}
       <VendorSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
@@ -26,17 +28,14 @@ const VendorLayout = () => {
         {/* Header */}
         <VendorHeader onMenuClick={() => setSidebarOpen(true)} />
 
-        {/* Page Content - with dynamic padding to account for fixed header and bottom nav */}
+        {/* Page Content - responsive top/bottom spacing for header and mobile bottom nav */}
         <main
-          className="flex-1 p-3 sm:p-4 lg:p-6 overflow-y-auto overflow-x-hidden lg:pb-6 scrollbar-admin w-full min-w-0"
+          className="flex-1 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 lg:pt-[var(--panel-top)] pb-[calc(80px+env(safe-area-inset-bottom,0px))] lg:pb-8 overflow-y-auto overflow-x-hidden scrollbar-admin w-full min-w-0"
           style={{
-            // Mobile: Use calculated heights with safe area support
-            // Desktop: use the same computed top spacing for consistency
-            paddingTop: `${Math.max(topPadding, 80)}px`, // Use calculated height or 80px, whichever is larger
-            paddingBottom: `calc(${Math.max(bottomPadding, 80)}px + env(safe-area-inset-bottom, 0px))`, // Use calculated height + safe area or 80px + safe area, whichever is larger
+            '--panel-top': `${Math.max(topPadding + 16, 80)}px`,
           }}
         >
-          <div className="w-full max-w-full overflow-x-hidden min-w-0">
+          <div className="w-full max-w-[1440px] mx-auto overflow-x-hidden min-w-0">
             <Outlet />
           </div>
         </main>

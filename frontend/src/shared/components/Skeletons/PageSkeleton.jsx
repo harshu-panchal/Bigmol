@@ -1,6 +1,6 @@
 const PageSkeleton = () => {
   return (
-    <div className="min-h-screen bg-gradient-to-b from-gray-50 via-white to-gray-50 w-full overflow-x-hidden">
+    <div className="min-h-screen bg-gray-50 w-full overflow-x-hidden">
       {/* Header Skeleton */}
       <div className="bg-white border-b border-gray-200 animate-pulse">
         <div className="container mx-auto px-2 sm:px-4 py-4">

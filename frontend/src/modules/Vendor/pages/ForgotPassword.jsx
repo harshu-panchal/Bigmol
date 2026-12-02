@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { FiArrowLeft, FiCheck, FiMail, FiRefreshCw } from "react-icons/fi";
+import { FiArrowLeft, FiMail, FiRefreshCw } from "react-icons/fi";
 import toast from "react-hot-toast";
 import { useVendorAuthStore } from "../store/vendorAuthStore";
+import { appLogo } from "../../../data/logos";
 
 const OTP_LENGTH = 6;
 
@@ -24,13 +25,13 @@ const VendorForgotPassword = () => {
   const handleRequestOtp = async (e) => {
     e.preventDefault();
     if (!email.trim()) {
-      toast.error("Please enter your email.");
+      toast.error("Please enter your email");
       return;
     }
 
     try {
       await forgotPassword(email.trim().toLowerCase());
-      toast.success("If the email exists, reset OTP has been sent.");
+      toast.success("Reset OTP sent to your email");
       setStep("verify");
     } catch {
       // Global api interceptor shows toast
@@ -63,127 +64,136 @@ const VendorForgotPassword = () => {
     e.preventDefault();
     const otp = codes.join("");
     if (otp.length !== OTP_LENGTH) {
-      toast.error("Please enter the full OTP.");
+      toast.error("Please enter the full 6-digit OTP");
       return;
     }
 
     try {
       await verifyResetOtp(email.trim().toLowerCase(), otp);
-      toast.success("OTP verified. Please set your new password.");
-      navigate(
-        `/vendor/reset-password?email=${encodeURIComponent(
-          email.trim().toLowerCase()
-        )}`
-      );
+      toast.success("OTP verified");
+      navigate(`/vendor/reset-password?email=${encodeURIComponent(email.trim().toLowerCase())}`);
     } catch {
       // Global api interceptor shows toast
     }
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary-900 via-primary-800 to-primary-900 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4 sm:p-6 font-sans text-slate-800">
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="glass-card rounded-3xl p-8 w-full max-w-md shadow-2xl"
+        className="w-full max-w-md"
       >
-        <div className="text-center mb-8">
-          <div className="w-16 h-16 gradient-green rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-glow-green">
-            <FiMail className="text-white text-2xl" />
-          </div>
-          <h1 className="text-3xl font-extrabold text-gray-800 mb-2">
-            Forgot Password
+        {/* Brand Header */}
+        <div className="text-center mb-6">
+          <Link to="/home" className="inline-flex items-center gap-2 mb-3">
+            {appLogo?.src ? (
+              <img src={appLogo.src} alt="BigMol" className="h-9 w-auto object-contain mx-auto" />
+            ) : (
+              <span className="text-2xl font-black tracking-tight text-slate-900">
+                Big<span className="text-emerald-600">Mol</span>
+              </span>
+            )}
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Seller
+            </span>
+          </Link>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+            {step === "request" ? "Forgot Password" : "Enter Verification Code"}
           </h1>
-          <p className="text-gray-600">
+          <p className="text-sm text-slate-500 mt-1">
             {step === "request"
-              ? "Enter your vendor account email to receive an OTP."
-              : `Enter the OTP sent to ${email}`}
+              ? "Enter your registered email to receive a reset OTP"
+              : `Enter the 6-digit code sent to ${email}`}
           </p>
         </div>
 
-        {step === "request" ? (
-          <form onSubmit={handleRequestOtp} className="space-y-6">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Email Address
-              </label>
-              <div className="relative">
-                <FiMail className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="vendor@example.com"
-                  className="w-full pl-12 pr-4 py-3 bg-white border-2 border-gray-200 rounded-xl focus:outline-none focus:border-primary-500 text-gray-800 placeholder:text-gray-400"
-                  required
-                />
+        {/* Card */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 sm:p-8">
+          {step === "request" ? (
+            <form onSubmit={handleRequestOtp} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Store Email Address
+                </label>
+                <div className="relative">
+                  <FiMail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="seller@example.com"
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 transition-all"
+                    required
+                  />
+                </div>
               </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full gradient-green text-white py-3 rounded-xl font-semibold hover:shadow-glow-green transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isLoading ? "Sending OTP..." : "Send OTP"}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleVerifyOtp} className="space-y-6">
-            <div className="flex justify-center gap-3">
-              {codes.map((code, index) => (
-                <input
-                  key={index}
-                  ref={(el) => (inputRefs.current[index] = el)}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={1}
-                  value={code}
-                  onChange={(e) => handleCodeChange(index, e.target.value)}
-                  onKeyDown={(e) => handleKeyDown(index, e)}
-                  onPaste={index === 0 ? handlePaste : undefined}
-                  className="w-12 h-12 text-center text-xl font-bold bg-white border-2 border-gray-200 rounded-xl focus:outline-none focus:border-primary-500 text-gray-800"
-                />
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between">
               <button
-                type="button"
-                onClick={handleRequestOtp}
+                type="submit"
                 disabled={isLoading}
-                className="text-sm text-primary-600 hover:text-primary-700 font-medium disabled:text-gray-400 inline-flex items-center gap-2"
+                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm shadow-sm transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed mt-2"
               >
-                <FiRefreshCw />
-                Resend OTP
+                {isLoading ? "Sending OTP..." : "Send Verification Code"}
               </button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtp} className="space-y-5">
+              <div className="flex justify-center gap-2">
+                {codes.map((code, index) => (
+                  <input
+                    key={index}
+                    ref={(el) => (inputRefs.current[index] = el)}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={1}
+                    value={code}
+                    onChange={(e) => handleCodeChange(index, e.target.value)}
+                    onKeyDown={(e) => handleKeyDown(index, e)}
+                    onPaste={index === 0 ? handlePaste : undefined}
+                    className="w-11 h-12 text-center text-lg font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 text-slate-900 transition-all"
+                  />
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <button
+                  type="button"
+                  onClick={handleRequestOtp}
+                  disabled={isLoading}
+                  className="text-emerald-600 hover:text-emerald-700 font-semibold inline-flex items-center gap-1"
+                >
+                  <FiRefreshCw className={isLoading ? "animate-spin" : ""} />
+                  Resend Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStep("request")}
+                  className="hover:text-slate-800"
+                >
+                  Change Email
+                </button>
+              </div>
+
               <button
-                type="button"
-                onClick={() => setStep("request")}
-                className="text-sm text-gray-600 hover:text-gray-800 font-medium"
+                type="submit"
+                disabled={isLoading || codes.some((c) => !c)}
+                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm shadow-sm transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Change Email
+                {isLoading ? "Verifying..." : "Verify Code"}
               </button>
-            </div>
+            </form>
+          )}
 
-            <button
-              type="submit"
-              disabled={isLoading || codes.some((c) => !c)}
-              className="w-full gradient-green text-white py-3 rounded-xl font-semibold hover:shadow-glow-green transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          <div className="mt-5 pt-4 border-t border-slate-100 text-center">
+            <Link
+              to="/vendor/login"
+              className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 transition-colors"
             >
-              {isLoading ? "Verifying..." : <><FiCheck /> Verify OTP</>}
-            </button>
-          </form>
-        )}
-
-        <div className="text-center pt-6">
-          <Link
-            to="/vendor/login"
-            className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-gray-800 font-medium"
-          >
-            <FiArrowLeft />
-            Back to Login
-          </Link>
+              <FiArrowLeft className="w-3.5 h-3.5" />
+              Back to Sign In
+            </Link>
+          </div>
         </div>
       </motion.div>
     </div>

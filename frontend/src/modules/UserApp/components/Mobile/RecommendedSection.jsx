@@ -13,11 +13,11 @@ const RecommendedSection = ({ products = null }) => {
   if (!recommended.length) return null;
 
   return (
-    <div className="px-3 py-2 bg-gradient-to-br from-blue-50/60 via-white to-purple-50/40 rounded-xl mx-0">
+    <div className="px-3 py-2 bg-blue-50/60 rounded-xl mx-0">
       {/* Header */}
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-1.5">
-          <div className="p-1.5 bg-gradient-to-br from-blue-500 to-purple-500 rounded-lg shadow-sm">
+          <div className="p-1.5 bg-blue-500 rounded-lg shadow-sm">
             <FiThumbsUp className="text-white" style={{ fontSize: 11 }} />
           </div>
           <div>

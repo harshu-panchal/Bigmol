@@ -25,7 +25,7 @@ const RevenueChart = ({ data, period = 'month' }) => {
                 <div className="flex-1 min-w-0">
                   <div className="relative h-8 bg-gray-100 rounded-lg overflow-hidden">
                     <div
-                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-green-500 to-green-400 rounded-lg transition-all duration-500"
+                      className="absolute inset-y-0 left-0 bg-green-500 rounded-lg transition-all duration-500"
                       style={{ width: `${percentage}%` }}
                     />
                     <div className="absolute inset-0 flex items-center justify-between px-2 sm:px-3 text-xs font-semibold text-gray-700">

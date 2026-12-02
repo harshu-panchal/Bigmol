@@ -19,9 +19,15 @@ export const authorize = (...roles) =>
         next();
     };
 
+const isTokenIssuedBeforePasswordChange = (doc, decodedUser) => {
+    if (!doc?.passwordChangedAt || !decodedUser?.iat) return false;
+    const changedAtSec = Math.floor(new Date(doc.passwordChangedAt).getTime() / 1000);
+    return Number(decodedUser.iat) < changedAtSec;
+};
+
 /**
  * Enforce latest account state on every protected request.
- * Prevents stale tokens from bypassing suspension/deactivation.
+ * Prevents stale tokens from bypassing suspension/deactivation or password resets.
  */
 export const enforceAccountStatus = async (req, res, next) => {
     try {
@@ -32,25 +38,31 @@ export const enforceAccountStatus = async (req, res, next) => {
         const role = String(req.user.role).toLowerCase();
 
         if (role === 'customer') {
-            const user = await User.findById(req.user.id).select('isActive isVerified').lean();
+            const user = await User.findById(req.user.id).select('isActive isVerified passwordChangedAt').lean();
             if (!user) return next(new ApiError(401, 'Account not found.'));
             if (!user.isActive) return next(new ApiError(403, 'Account is deactivated. Contact support.'));
             if (!user.isVerified) return next(new ApiError(403, 'Please verify your email first.'));
+            if (isTokenIssuedBeforePasswordChange(user, req.user)) {
+                return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
+            }
             return next();
         }
 
         if (role === 'vendor') {
-            const vendor = await Vendor.findById(req.user.id).select('status isVerified').lean();
+            const vendor = await Vendor.findById(req.user.id).select('status isVerified passwordChangedAt').lean();
             if (!vendor) return next(new ApiError(401, 'Account not found.'));
             if (!vendor.isVerified) return next(new ApiError(403, 'Please verify your email first.'));
             if (vendor.status !== 'approved') {
                 return next(new ApiError(403, `Vendor account is ${vendor.status}.`));
             }
+            if (isTokenIssuedBeforePasswordChange(vendor, req.user)) {
+                return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
+            }
             return next();
         }
 
         if (role === 'delivery') {
-            const deliveryBoy = await DeliveryBoy.findById(req.user.id).select('applicationStatus isActive').lean();
+            const deliveryBoy = await DeliveryBoy.findById(req.user.id).select('applicationStatus isActive passwordChangedAt').lean();
             if (!deliveryBoy) return next(new ApiError(401, 'Account not found.'));
             if (deliveryBoy.applicationStatus !== 'approved') {
                 return next(new ApiError(403, `Delivery account is ${deliveryBoy.applicationStatus}.`));
@@ -58,13 +70,19 @@ export const enforceAccountStatus = async (req, res, next) => {
             if (!deliveryBoy.isActive) {
                 return next(new ApiError(403, 'Account is deactivated. Contact admin.'));
             }
+            if (isTokenIssuedBeforePasswordChange(deliveryBoy, req.user)) {
+                return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
+            }
             return next();
         }
 
         if (role === 'admin' || role === 'superadmin') {
-            const admin = await Admin.findById(req.user.id).select('isActive').lean();
+            const admin = await Admin.findById(req.user.id).select('isActive passwordChangedAt').lean();
             if (!admin) return next(new ApiError(401, 'Account not found.'));
             if (!admin.isActive) return next(new ApiError(403, 'Admin account is deactivated.'));
+            if (isTokenIssuedBeforePasswordChange(admin, req.user)) {
+                return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
+            }
             return next();
         }
 

@@ -13,6 +13,7 @@ import {
 } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import { getAllOrders } from '../services/adminService';
+import NeedsAttention from '../components/Orders/NeedsAttention';
 
 const Orders = () => {
   const navigate = useNavigate();
@@ -77,43 +78,43 @@ const Orders = () => {
       title: 'Total Orders',
       value: orderStats.total,
       icon: FiShoppingBag,
-      bgColor: 'bg-gradient-to-br from-blue-500 to-indigo-600',
-      cardBg: 'bg-gradient-to-br from-blue-50 to-indigo-50',
+      bgColor: 'bg-blue-500',
+      cardBg: 'bg-blue-50',
     },
     {
       title: 'Pending',
       value: orderStats.pending,
       icon: FiClock,
-      bgColor: 'bg-gradient-to-br from-yellow-500 to-amber-600',
-      cardBg: 'bg-gradient-to-br from-yellow-50 to-amber-50',
+      bgColor: 'bg-yellow-500',
+      cardBg: 'bg-yellow-50',
     },
     {
       title: 'Processing',
       value: orderStats.processing,
       icon: FiPackage,
-      bgColor: 'bg-gradient-to-br from-indigo-500 to-purple-600',
-      cardBg: 'bg-gradient-to-br from-indigo-50 to-purple-50',
+      bgColor: 'bg-indigo-500',
+      cardBg: 'bg-indigo-50',
     },
     {
       title: 'Shipped',
       value: orderStats.shipped,
       icon: FiTruck,
-      bgColor: 'bg-gradient-to-br from-cyan-500 to-blue-600',
-      cardBg: 'bg-gradient-to-br from-cyan-50 to-blue-50',
+      bgColor: 'bg-cyan-500',
+      cardBg: 'bg-cyan-50',
     },
     {
       title: 'Delivered',
       value: orderStats.delivered,
       icon: FiCheckCircle,
-      bgColor: 'bg-gradient-to-br from-green-500 to-emerald-600',
-      cardBg: 'bg-gradient-to-br from-green-50 to-emerald-50',
+      bgColor: 'bg-green-500',
+      cardBg: 'bg-green-50',
     },
     {
       title: 'Cancelled',
       value: orderStats.cancelled,
       icon: FiXCircle,
-      bgColor: 'bg-gradient-to-br from-red-500 to-rose-600',
-      cardBg: 'bg-gradient-to-br from-red-50 to-rose-50',
+      bgColor: 'bg-red-500',
+      cardBg: 'bg-red-50',
     },
   ];
 
@@ -156,6 +157,8 @@ const Orders = () => {
           Manage and track customer orders
         </p>
       </div>
+
+      <NeedsAttention />
 
       {/* Analytics Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">

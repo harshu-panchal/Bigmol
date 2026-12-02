@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import api from '../../../shared/utils/api';
-import { ensureFcmToken, removeCurrentFcmToken } from '../../../shared/firebase/messaging';
+import { useDeliveryNotificationStore } from './deliveryNotificationStore';
 
 const normalizeDeliveryBoy = (raw) => {
   if (!raw) return null;
@@ -20,12 +20,15 @@ const normalizeDeliveryBoy = (raw) => {
   };
 };
 
-const mapBackendStatusToUI = (status) => {
+const mapBackendStatusToUI = (status, assignmentStatus = 'accepted') => {
+  if (assignmentStatus === 'pending' && ['pending', 'processing'].includes(status)) {
+    return 'pending-acceptance';
+  }
   if (status === 'shipped') return 'in-transit';
   if (status === 'delivered') return 'completed';
   if (status === 'processing') return 'processing';
-  if (status === 'pending') return 'pending';
-  return status || 'pending';
+  if (status === 'pending') return 'processing';
+  return status || 'pending-acceptance';
 };
 
 const toAddressLine = (shippingAddress = {}) => {
@@ -42,7 +45,8 @@ const normalizeOrder = (raw) => {
   const shippingAddress = raw?.shippingAddress || {};
   const guestInfo = raw?.guestInfo || {};
   const backendStatus = raw?.status || 'pending';
-  const uiStatus = mapBackendStatusToUI(backendStatus);
+  const assignmentStatus = raw?.assignmentStatus || raw?.riderAcceptance?.status || 'accepted';
+  const uiStatus = mapBackendStatusToUI(backendStatus, assignmentStatus);
   const itemCount = Array.isArray(raw?.items)
     ? raw.items.length
     : typeof raw?.items === 'number'
@@ -62,6 +66,9 @@ const normalizeOrder = (raw) => {
     deliveryFee: Number(raw?.shipping ?? 0),
     status: uiStatus,
     rawStatus: backendStatus,
+    assignmentStatus,
+    pickupContacts: Array.isArray(raw?.pickupContacts) ? raw.pickupContacts : [],
+    requiresSellerPickupOtp: raw?.requiresSellerPickupOtp !== false,
     items: Array.isArray(raw?.items) ? raw.items : [],
     itemCount,
     distance: raw?.distance || '-',
@@ -88,6 +95,7 @@ export const useDeliveryAuthStore = create(
       isLoadingOrders: false,
       isLoadingOrder: false,
       isUpdatingStatus: false,
+      isUpdatingOrderStatus: false,
       locationTrackingInterval: null,
       earnings: {
         totalDeliveries: 0,
@@ -201,7 +209,9 @@ export const useDeliveryAuthStore = create(
             isAuthenticated: true,
             isLoading: false,
           });
-          ensureFcmToken({ forcePrompt: false }).catch(() => {});
+          import('../../../shared/firebase/messaging')
+            .then(({ ensureFcmToken }) => ensureFcmToken({ forcePrompt: false }))
+            .catch(() => {});
           window.dispatchEvent(new Event('fcm:prompt'));
 
           return { success: true, deliveryBoy: enriched };
@@ -213,8 +223,24 @@ export const useDeliveryAuthStore = create(
 
       // Delivery boy logout action
       logout: () => {
-        removeCurrentFcmToken().catch(() => {});
+        const accessToken = localStorage.getItem('delivery-token');
+        const refreshToken = localStorage.getItem('delivery-refresh-token');
+        if (accessToken) {
+          import('../../../shared/firebase/messaging')
+            .then(({ removeCurrentFcmToken }) =>
+              removeCurrentFcmToken({
+                role: 'delivery',
+                endpoint: '/delivery/notifications/fcm-token',
+                accessToken,
+              })
+            )
+            .catch(() => {});
+        }
+        if (refreshToken) {
+          api.post('/delivery/auth/logout', { refreshToken }).catch(() => {});
+        }
         get().stopLocationTracking();
+        useDeliveryNotificationStore.getState().reset();
         set({
           deliveryBoy: null,
           token: null,
@@ -334,17 +360,23 @@ export const useDeliveryAuthStore = create(
         const response = await api.get('/delivery/orders/dashboard-summary');
         const payload = response?.data ?? response ?? {};
         const recentRaw = Array.isArray(payload?.recentOrders) ? payload.recentOrders : [];
+        const recentOrders = recentRaw.map(normalizeOrder);
         return {
           totalOrders: Number(payload?.totalOrders || 0),
           completedToday: Number(payload?.completedToday || 0),
           openOrders: Number(payload?.openOrders || 0),
+          pendingAcceptanceCount: Number(
+            payload?.pendingAcceptanceCount ??
+              recentOrders.filter((o) => o.status === 'pending-acceptance').length
+          ),
           earnings: Number(payload?.earnings || 0),
-          recentOrders: recentRaw.map(normalizeOrder),
+          cashInHand: Number(payload?.cashInHand || 0),
+          recentOrders,
         };
       },
 
       fetchProfileSummary: async () => {
-        const response = await api.get('/delivery/orders/profile-summary');
+        const response = await api.get('/delivery/orders/profile-summary', { silent: true });
         const payload = response?.data ?? response ?? {};
         return {
           totalDeliveries: Number(payload?.totalDeliveries || 0),
@@ -398,20 +430,55 @@ export const useDeliveryAuthStore = create(
         }
       },
 
-      acceptOrder: async (id) => {
-        const state = get();
-        const current =
-          state.orders.find((order) => String(order.id) === String(id)) ||
-          (state.selectedOrder && String(state.selectedOrder.id) === String(id)
-            ? state.selectedOrder
-            : null);
-        
-        if (current) {
-          if (['shipped', 'delivered', 'cancelled', 'returned'].includes(current.rawStatus)) {
-            return current;
+      respondToOrder: async (id, action, reason = '') => {
+        set({ isUpdatingOrderStatus: true });
+        try {
+          const response = await api.patch(`/delivery/orders/${id}/respond`, {
+            action,
+            ...(reason ? { reason } : {}),
+          });
+          const payload = response?.data ?? response;
+          if (action === 'reject') {
+            set((state) => ({
+              orders: state.orders.filter((order) => String(order.id) !== String(id)),
+              selectedOrder:
+                state.selectedOrder && String(state.selectedOrder.id) === String(id)
+                  ? null
+                  : state.selectedOrder,
+              isUpdatingOrderStatus: false,
+            }));
+            return { rejected: true };
           }
+          const normalized = normalizeOrder(payload);
+          set((state) => ({
+            orders: state.orders.map((order) => (String(order.id) === String(id) ? normalized : order)),
+            selectedOrder:
+              state.selectedOrder && String(state.selectedOrder.id) === String(id)
+                ? normalized
+                : state.selectedOrder,
+            isUpdatingOrderStatus: false,
+          }));
+          return normalized;
+        } catch (error) {
+          set({ isUpdatingOrderStatus: false });
+          throw error;
         }
-        return get().updateOrderStatus(id, 'shipped');
+      },
+
+      acceptOrder: async (id, otp) => {
+        if (otp) {
+          return get().updateOrderStatus(id, 'shipped', { otp });
+        }
+        return get().respondToOrder(id, 'accept');
+      },
+
+      verifySellerPickup: async (id, otp) => {
+        return get().updateOrderStatus(id, 'shipped', { otp });
+      },
+
+      resendSellerPickupOtp: async (id) => {
+        await api.post(`/delivery/orders/${id}/resend-seller-pickup-otp`);
+        return true;
       },
 
       completeOrder: async (id, otp) => {
@@ -453,6 +520,9 @@ export const useDeliveryAuthStore = create(
             customer: p.userId?.name || 'Customer',
             address: toAddressLine(p.orderId?.shippingAddress),
             phone: p.userId?.phone || '',
+            vendorName: p.vendorId?.storeName || p.vendorId?.name || '',
+            vendorAddress: toAddressLine(p.vendorId?.address),
+            vendorPhone: p.vendorId?.phone || '',
             status: p.status === 'pickup_assigned' ? 'assigned' : p.status
           }));
           set({ pickups: list, isLoadingPickups: false });
@@ -522,49 +592,23 @@ export const useDeliveryAuthStore = create(
           const response = await api.post('/delivery/auth/avatar', formData, {
             headers: { 'Content-Type': 'multipart/form-data' },
           });
-          const payload = response.data || response;
+          const payload = response?.data ?? response ?? {};
+          const nextAvatar = payload?.avatar;
           const current = get().deliveryBoy;
-          if (current) {
-            set({ deliveryBoy: { ...current, avatar: payload.avatar } });
+          if (current && nextAvatar) {
+            set({ deliveryBoy: { ...current, avatar: nextAvatar } });
           }
           set({ isLoading: false });
-          return payload.avatar;
+          return nextAvatar;
         } catch (error) {
           set({ isLoading: false });
           throw error;
         }
       },
 
-      startLocationTracking: () => {
-        if (get().locationTrackingInterval) return;
-        
-        // Track immediately then every 30s
-        const update = () => {
-          if (!navigator.geolocation) return;
-          navigator.geolocation.getCurrentPosition(
-            (pos) => {
-              api.patch('/delivery/auth/location', {
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude
-              }).catch(() => {});
-            },
-            null,
-            { enableHighAccuracy: true }
-          );
-        };
+      startLocationTracking: () => {},
 
-        update();
-        const intervalId = setInterval(update, 30000);
-        set({ locationTrackingInterval: intervalId });
-      },
-
-      stopLocationTracking: () => {
-        const intervalId = get().locationTrackingInterval;
-        if (intervalId) {
-          clearInterval(intervalId);
-          set({ locationTrackingInterval: null });
-        }
-      },
+      stopLocationTracking: () => {},
     }),
     {
       name: 'delivery-auth-storage',

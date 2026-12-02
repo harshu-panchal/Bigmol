@@ -38,21 +38,16 @@ import Badge from "../../../shared/components/Badge";
 import ProductCard from "../../../shared/components/ProductCard";
 import { getVariantSignature } from "../../../shared/utils/variant";
 
-const resolveVariantPrice = (product, selectedVariant, isWholesaler = false) => {
-  const basePrice = Number(isWholesaler && product?.wholesalePrice ? product.wholesalePrice : product?.price) || 0;
-  if (!selectedVariant || (!product?.variants?.prices && !product?.variants?.wholesalePrices)) return basePrice;
+const resolveVariantPrice = (product, selectedVariant) => {
+  const basePrice = Number(product?.price) || 0;
+  if (!selectedVariant || !product?.variants?.prices) return basePrice;
 
   const retailEntries =
     product.variants.prices instanceof Map
       ? Array.from(product.variants.prices.entries())
       : Object.entries(product.variants.prices || {});
 
-  const wholesaleEntries =
-    product.variants.wholesalePrices instanceof Map
-      ? Array.from(product.variants.wholesalePrices.entries())
-      : Object.entries(product.variants.wholesalePrices || {});
-
-  const targetEntries = isWholesaler && wholesaleEntries.length > 0 ? wholesaleEntries : retailEntries;
+  const targetEntries = retailEntries;
 
   const dynamicKey = getVariantSignature(selectedVariant || {});
   if (dynamicKey) {
@@ -202,7 +197,7 @@ const DescriptionBlock = ({ description, productName, unit }) => {
 
   return (
     <div className="pt-2">
-      <h3 className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Description</h3>
+      <h3 className="text-[10px] font-bold text-gray-500  mb-1">Description</h3>
       <div className="bg-gray-50 rounded-xl px-3 py-2 border border-gray-100">
         <p className="text-[11px] text-gray-600 leading-relaxed">
           {isLong && !expanded ? `${text.slice(0, LIMIT)}…` : text}
@@ -258,15 +253,9 @@ const MobileProductDetail = () => {
   }, [product]);
 
   const isFavorite = product ? isInWishlist(product.id) : false;
-  const isWholesaler = user?.userType === "wholesaler";
-
   useEffect(() => {
-    if (isWholesaler && product?.minWholesaleQty) {
-      setQuantity(Math.max(1, product.minWholesaleQty));
-    } else {
-      setQuantity(1);
-    }
-  }, [isWholesaler, product?.minWholesaleQty]);
+    setQuantity(1);
+  }, [product?.id]);
   const selectedVariantSignature = getVariantSignature(selectedVariant || {});
   const isInCart = product
     ? items.some(
@@ -401,7 +390,7 @@ const MobileProductDetail = () => {
       return;
     }
 
-    const finalPrice = resolveVariantPrice(product, selectedVariant, isWholesaler);
+    const finalPrice = resolveVariantPrice(product, selectedVariant);
     const variantKey = getVariantSignature(selectedVariant || {});
     const variantStockValue = Number(
       product?.variants?.stockMap?.[variantKey] ??
@@ -423,7 +412,6 @@ const MobileProductDetail = () => {
       id: product.id,
       name: product.name,
       price: finalPrice,
-      isWholesale: isWholesaler && (!!product.wholesalePrice || (Array.isArray(product?.variants?.wholesalePrices) ? product.variants.wholesalePrices.length > 0 : !!product?.variants?.wholesalePrices)),
       image: product.image,
       quantity: quantity,
       variant: selectedVariant,
@@ -462,7 +450,7 @@ const MobileProductDetail = () => {
 
   const handleQuantityChange = (change) => {
     const newQuantity = quantity + change;
-    const minQty = isWholesaler && product?.minWholesaleQty ? product.minWholesaleQty : 1;
+    const minQty = 1;
     const variantKey = getVariantSignature(selectedVariant || {});
     const variantStockValue = Number(
       product?.variants?.stockMap?.[variantKey] ??
@@ -497,8 +485,8 @@ const MobileProductDetail = () => {
   }, [product, selectedVariant]);
 
   const currentPrice = useMemo(() => {
-    return resolveVariantPrice(product, selectedVariant, isWholesaler);
-  }, [product, selectedVariant, isWholesaler]);
+    return resolveVariantPrice(product, selectedVariant);
+  }, [product, selectedVariant]);
 
   const selectedAvailableStock = useMemo(() => {
     const variantKey = getVariantSignature(selectedVariant || {});
@@ -586,7 +574,7 @@ const MobileProductDetail = () => {
                             <img src={vendor.storeLogo} alt={vendor.storeName || vendor.name} className="w-full h-full object-cover" onError={(e) => { e.target.style.display = "none"; }} />
                           </div>
                         ) : (
-                          <div className="w-4 h-4 rounded-full bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center flex-shrink-0">
+                          <div className="w-4 h-4 rounded-full bg-primary-400 flex items-center justify-center flex-shrink-0">
                             <FiShoppingBag className="text-white" style={{ fontSize: 8 }} />
                           </div>
                         )}
@@ -635,7 +623,6 @@ const MobileProductDetail = () => {
                     <div className="flex items-end gap-2 mb-0.5">
                       <span className="text-xl font-extrabold text-gray-900">
                         {formatPrice(currentPrice)}
-                        {isWholesaler && product.wholesalePrice && <span className="text-[10px] text-primary-600 block leading-tight font-bold">(Wholesale Price)</span>}
                       </span>
                       {product.originalPrice && product.originalPrice > currentPrice && (
                         <span className="text-sm text-gray-400 line-through font-medium mb-0.5 mt-auto">
@@ -665,11 +652,11 @@ const MobileProductDetail = () => {
                   )}
 
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest flex-shrink-0">Qty</span>
+                    <span className="text-[10px] font-bold text-gray-500  flex-shrink-0">Qty</span>
                     <div className="flex items-center bg-gray-100 rounded-md p-0.5 border border-gray-200">
                       <button
                         onClick={() => handleQuantityChange(-1)}
-                        disabled={quantity <= (isWholesaler && product?.minWholesaleQty ? product.minWholesaleQty : 1)}
+                        disabled={quantity <= 1}
                         className="w-6 h-6 flex items-center justify-center rounded bg-white shadow-sm disabled:shadow-none disabled:bg-transparent disabled:opacity-40 transition-all text-gray-600"
                       >
                         <FiMinus style={{ fontSize: 9 }} />
@@ -796,7 +783,7 @@ const MobileProductDetail = () => {
                         <div key={review.id} className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm">
                           <div className="flex items-center justify-between mb-2">
                             <div className="flex items-center gap-2">
-                              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-gray-200 to-gray-300 flex items-center justify-center text-xs font-bold text-gray-600">
+                              <div className="w-8 h-8 rounded-full bg-gray-200 flex items-center justify-center text-xs font-bold text-gray-600">
                                 {review.user.charAt(0)}
                               </div>
                               <span className="text-sm font-bold text-gray-900">

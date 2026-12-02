@@ -51,8 +51,12 @@ const NotificationWindow = ({ isOpen, onClose, position = 'right' }) => {
   const handleNotificationClick = (notification) => {
     markAsRead(notification._id);
     const orderId = notification.orderId || notification.data?.orderId;
-    if (orderId) {
-      navigate('/admin/orders');
+    const returnRequestId = notification.data?.returnRequestId;
+    if (returnRequestId) {
+      navigate(`/admin/return-requests/${returnRequestId}`);
+      onClose();
+    } else if (orderId) {
+      navigate(`/admin/orders/${orderId}`);
       onClose();
     }
   };
@@ -83,7 +87,7 @@ const NotificationWindow = ({ isOpen, onClose, position = 'right' }) => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.95 }}
             transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-            className={`fixed lg:absolute ${positionClasses[position]} top-[calc(4rem-40px)] lg:top-full lg:-mt-[38px] right-[11px] lg:-right-[5px] z-[10000] w-[calc(100vw-2rem)] sm:w-96 max-w-md bg-white rounded-xl shadow-2xl border border-gray-200 max-h-[calc(100vh-8rem)] flex flex-col overflow-hidden`}
+            className={`fixed lg:absolute ${positionClasses[position]} inset-x-3 sm:inset-x-auto top-16 lg:top-full lg:mt-2 sm:right-4 lg:right-0 z-[10000] w-auto sm:w-96 max-w-md bg-white rounded-xl shadow-2xl border border-gray-200 max-h-[calc(100vh-8rem)] flex flex-col overflow-hidden`}
             style={{ willChange: 'transform' }}
           >
             {/* Header */}

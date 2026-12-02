@@ -1,5 +1,4 @@
 import { FiHeart, FiShoppingBag, FiStar, FiTrash2 } from "react-icons/fi";
-import { motion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
 import { useCartStore, useUIStore } from "../store/useStore";
 import { useAuthStore } from "../store/authStore";
@@ -25,8 +24,7 @@ const ProductCard = ({ product, hideRating = false, isFlashSale = false }) => {
     isInWishlist,
   } = useWishlistStore();
   
-  const isWholesaler = user?.userType === 'wholesaler';
-  const displayPrice = isWholesaler && product.wholesalePrice ? product.wholesalePrice : product.price;
+  const displayPrice = product.price;
 
   const hasNoVariant = (cartItem) => !getVariantSignature(cartItem?.variant || {});
   const isFavorite = isInWishlist(product.id);
@@ -95,16 +93,15 @@ const ProductCard = ({ product, hideRating = false, isFlashSale = false }) => {
       id: product.id,
       name: product.name,
       price: displayPrice,
-      isWholesale: isWholesaler && !!product.wholesalePrice,
       image: product.image,
-      quantity: isWholesaler && product.minWholesaleQty ? Math.max(1, product.minWholesaleQty) : 1,
+      quantity: 1,
       stockQuantity: product.stockQuantity,
       vendorId: product.vendorId,
       vendorName: product.vendorName,
     });
     if (!addedToCart) return;
     triggerCartAnimation();
-    toast.success("Added to cart!");
+    toast.success("Added to cart");
   };
 
   const handleRemoveFromCart = (e) => {
@@ -113,7 +110,7 @@ const ProductCard = ({ product, hideRating = false, isFlashSale = false }) => {
       e.stopPropagation();
     }
     removeItem(product.id, {});
-    toast.success("Removed from cart!");
+    toast.success("Removed from cart");
   };
 
   const handleLongPress = (e) => {
@@ -143,180 +140,118 @@ const ProductCard = ({ product, hideRating = false, isFlashSale = false }) => {
         id: product.id,
         name: product.name,
         price: displayPrice,
-        isWholesale: isWholesaler && !!product.wholesalePrice,
         image: product.image,
       });
       if (addedToWishlist) toast.success("Added to wishlist");
     }
   };
 
+  const outOfStock = product.stock === "out_of_stock";
+  const lowStock =
+    isFlashSale && Number.isFinite(product.stockQuantity) && product.stockQuantity > 0 && product.stockQuantity <= 20;
+
   return (
     <>
-      <motion.div
-        whileTap={{ scale: 0.97 }}
-        whileHover={{ y: -2, boxShadow: "0 8px 24px rgba(0,0,0,0.10)" }}
-        style={{ willChange: "transform", transform: "translateZ(0)" }}
-        className={`bg-white rounded-xl overflow-hidden cursor-pointer h-full flex flex-col transition-all duration-300 shadow-sm border border-gray-100 ${isFlashSale ? "border-red-100" : ""}`}
+      <div
+        className="group bg-white rounded-xl overflow-hidden cursor-pointer h-full flex flex-col border border-gray-200 transition-shadow duration-150 hover:shadow-lg"
         {...longPressHandlers}
       >
-        {/* ── Image Area ── */}
+        {/* Image */}
         <Link to={productLink} className="block relative">
-          <div className="w-full aspect-square overflow-hidden bg-gray-50 relative">
+          <div className="w-full aspect-square overflow-hidden bg-gray-100 relative">
             <LazyImage
               src={product.image}
               alt={product.name}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-              style={{ willChange: "transform" }}
+              className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${outOfStock ? "opacity-60" : ""}`}
               onError={(e) => { e.target.src = getPlaceholderImage(300, 300, "Product Image"); }}
             />
 
-            {/* Discount Badge — top-left */}
             {discountPercent && (
-              <div
-                className={`absolute top-1.5 left-1.5 text-white text-[8px] font-extrabold px-1.5 py-0.5 rounded-full shadow-sm ${
-                  isFlashSale
-                    ? "bg-gradient-to-r from-red-600 to-orange-500"
-                    : "bg-red-500"
-                }`}
-              >
-                {discountPercent}% OFF
-              </div>
+              <span className="absolute top-2 left-2 h-5 px-1.5 inline-flex items-center rounded-md bg-discount-500 text-white text-[11px] font-semibold tabular-nums">
+                {discountPercent}% off
+              </span>
             )}
 
-            {/* Flash Sale "Hot Deal" pill */}
-            {isFlashSale && (
-              <div className="absolute top-1.5 right-8 bg-yellow-400 text-gray-900 text-[7px] font-black px-1 py-0.5 rounded-full animate-pulse uppercase tracking-tighter">
-                Hot
-              </div>
-            )}
-
-            {/* Wishlist Button — top-right */}
             <button
+              type="button"
               onClick={handleFavorite}
-              className="absolute top-1.5 right-1.5 p-1 bg-white/80 backdrop-blur-sm rounded-full shadow transition-all duration-200 hover:bg-white hover:scale-110"
+              aria-label={isFavorite ? "Remove from wishlist" : "Add to wishlist"}
+              aria-pressed={isFavorite}
+              className="absolute top-1.5 right-1.5 w-8 h-8 flex items-center justify-center bg-white/90 rounded-full text-gray-600 hover:text-gray-900 transition-colors"
             >
               <FiHeart
-                className={`text-[11px] transition-all duration-200 ${
-                  isFavorite ? "text-red-500 fill-red-500" : "text-gray-400"
-                }`}
+                className={`text-sm ${isFavorite ? "text-discount-500 fill-discount-500" : ""}`}
               />
             </button>
 
-            {/* Rating overlay on image — bottom-left */}
             {product.rating && !hideRating && (
-              <div className="absolute bottom-1.5 left-1.5 flex items-center gap-0.5 bg-white/90 backdrop-blur-sm px-1.5 py-px rounded-full shadow-sm">
-                <FiStar className="text-[8px] text-yellow-500 fill-yellow-500" />
-                <span className="text-[8px] font-bold text-gray-700">{product.rating}</span>
-              </div>
+              <span className="absolute bottom-2 left-2 h-5 inline-flex items-center gap-1 bg-white/95 px-1.5 rounded-md text-[11px] font-medium text-gray-800 tabular-nums">
+                <FiStar className="text-[10px] text-amber-500 fill-amber-500" aria-hidden />
+                {Number(product.rating).toFixed(1)}
+              </span>
             )}
           </div>
         </Link>
 
-        {/* ── Info Area ── */}
-        <div className="px-2 pt-1.5 pb-2 flex flex-col flex-1 gap-0.5">
-          {/* Category / Unit chip */}
-          {(product.category || product.unit) && (
-            <span className="inline-block text-[8px] font-semibold text-primary-600 bg-primary-50 border border-primary-100 px-1.5 py-px rounded-full uppercase tracking-wide leading-tight w-fit">
-              {product.category || product.unit}
+        {/* Info */}
+        <div className="p-2.5 sm:p-3 flex flex-col flex-1 gap-1">
+          {(product.vendorName || product.category || product.unit) && (
+            <span className="text-[11px] leading-4 text-gray-500 truncate">
+              {product.vendorName || product.category || product.unit}
             </span>
           )}
 
-          {/* Product Name */}
           <Link to={productLink}>
-            <h3 className="font-semibold text-gray-800 text-[10px] leading-tight line-clamp-2 hover:text-primary-600 transition-colors">
+            <h3 className="text-[13px] sm:text-sm leading-[18px] sm:leading-5 font-medium text-gray-900 line-clamp-2 min-h-[36px] sm:min-h-[40px]">
               {product.name}
             </h3>
           </Link>
 
-          {/* Flash Sale progress */}
-          {isFlashSale && (
-            <div className="space-y-0.5">
-              <div className="flex justify-between text-[7px] font-bold">
-                <span className="text-gray-500 uppercase">Available</span>
-                <span className="text-orange-600">
-                  {Math.min(95, Math.floor(100 - (product.stockQuantity / 2)))}% Sold
-                </span>
-              </div>
-              <div className="h-1 w-full bg-gray-100 rounded-full overflow-hidden">
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${Math.min(95, Math.floor(100 - (product.stockQuantity / 2)))}%` }}
-                  transition={{ duration: 1, delay: 0.2 }}
-                  className="h-full bg-gradient-to-r from-red-500 to-orange-400"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex flex-col mt-auto">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className={`text-[11px] font-extrabold ${isFlashSale ? "text-red-600" : "text-gray-900"}`}>
+          <div className="mt-auto pt-1">
+            <div className="flex items-baseline gap-1.5 flex-wrap">
+              <span className={`text-[15px] sm:text-base font-semibold tabular-nums ${isFlashSale ? "text-discount-600" : "text-gray-900"}`}>
                 {formatPrice(displayPrice)}
               </span>
               {product.originalPrice && product.originalPrice > displayPrice && (
-                <span className="text-[8px] text-gray-400 line-through font-medium">
+                <span className="text-xs text-gray-400 line-through tabular-nums">
                   {formatPrice(product.originalPrice)}
                 </span>
               )}
-              {discountPercent && (
-                <span className={`text-[7px] font-bold px-1.5 py-0.5 rounded-md ${isFlashSale ? "bg-red-50 text-red-600" : "bg-green-50 text-green-700"}`}>
-                  {discountPercent}% OFF
-                </span>
-              )}
             </div>
-            {isWholesaler && product.wholesalePrice && (
-              <div className="flex items-center gap-1 mt-0.5">
-                <span className="text-[7.5px] font-black bg-blue-50 text-blue-600 px-1.5 py-px rounded uppercase tracking-tighter">Wholesale Rate</span>
-                <span className="text-[7.5px] text-gray-400 font-medium">Min Qty: {product.minWholesaleQty || 1}</span>
-              </div>
+            {lowStock && (
+              <p className="text-[11px] leading-4 text-discount-600 mt-0.5 tabular-nums">
+                Only {product.stockQuantity} left
+              </p>
             )}
           </div>
 
-          {/* Add / Remove Button */}
           {isInCart ? (
-            <motion.button
+            <button
               type="button"
               onClick={handleRemoveFromCart}
-              whileTap={{ scale: 0.95 }}
-              className="w-full py-1 rounded-lg font-bold text-[9px] bg-red-50 text-red-600 border border-red-100 hover:bg-red-100 transition-all duration-200 flex items-center justify-center gap-1"
+              className="mt-2 w-full h-9 rounded-lg text-[13px] font-medium bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 transition-colors flex items-center justify-center gap-1.5"
             >
-              <FiTrash2 className="text-[9px]" />
+              <FiTrash2 className="text-sm" aria-hidden />
               Remove
-            </motion.button>
+            </button>
           ) : (
-            <motion.button
+            <button
               ref={buttonRef}
               type="button"
               onClick={handleAddToCart}
-              disabled={product.stock === "out_of_stock" || isAdding}
-              whileTap={{ scale: 0.95 }}
-              animate={isAdding ? { scale: [1, 1.06, 1] } : {}}
-              style={{ willChange: "transform" }}
-              className={`w-full py-1 rounded-lg font-bold text-[9px] transition-all duration-200 flex items-center justify-center gap-1 ${
-                product.stock === "out_of_stock"
+              disabled={outOfStock || isAdding}
+              className={`mt-2 w-full h-9 rounded-lg text-[13px] font-medium transition-colors flex items-center justify-center gap-1.5 ${
+                outOfStock
                   ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                  : isFlashSale
-                  ? "bg-gradient-to-r from-red-500 to-orange-500 text-white shadow-sm"
-                  : "gradient-green text-white shadow-sm"
+                  : "bg-primary-600 text-white hover:bg-primary-700"
               }`}
             >
-              <motion.div
-                animate={isAdding ? { rotate: [0, -10, 10, -10, 0] } : {}}
-                transition={{ duration: 0.5 }}
-              >
-                <FiShoppingBag className="text-[9px]" />
-              </motion.div>
-              <span>
-                {product.stock === "out_of_stock"
-                  ? "Out of Stock"
-                  : isAdding
-                  ? "Adding…"
-                  : "Add"}
-              </span>
-            </motion.button>
+              {!outOfStock && <FiShoppingBag className="text-sm" aria-hidden />}
+              {outOfStock ? "Out of stock" : isAdding ? "Adding" : "Add to cart"}
+            </button>
           )}
         </div>
-      </motion.div>
+      </div>
 
       <LongPressMenu
         isOpen={showLongPressMenu}

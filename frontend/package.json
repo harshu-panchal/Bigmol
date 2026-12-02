@@ -14,8 +14,8 @@
     "@tanstack/react-query-devtools": "^5.100.1",
     "axios": "^1.6.2",
     "canvas-confetti": "^1.9.4",
-    "framer-motion": "^10.16.16",
     "firebase": "^10.13.2",
+    "framer-motion": "^10.16.16",
     "gsap": "^3.12.2",
     "lottie-react": "^2.4.1",
     "lucide-react": "^0.556.0",
@@ -34,6 +34,7 @@
     "@types/react-dom": "^18.2.17",
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.16",
+    "baseline-browser-mapping": "^2.11.40",
     "postcss": "^8.4.32",
     "tailwindcss": "^3.3.6",
     "vite": "^5.0.8"
