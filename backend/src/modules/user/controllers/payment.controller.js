@@ -4,7 +4,8 @@ import ApiError from '../../../utils/ApiError.js';
 import Order from '../../../models/Order.model.js';
 import razorpayInstance from '../../../config/razorpay.js';
 import crypto from 'crypto';
-import { recordPaymentCaptured, recordHistory } from '../../../services/orderLifecycle.service.js';
+import { recordPaymentCaptured, recordHistory, syncRefundPaymentStatus } from '../../../services/orderLifecycle.service.js';
+import { emitOrderRealtime } from '../../../services/realtime.service.js';
 
 const sameHexSignature = (provided, expectedHex) => {
     if (!provided || !expectedHex) return false;
@@ -97,6 +98,46 @@ export const handleWebhook = asyncHandler(async (req, res) => {
     }
 
     const event = req.body.event;
+    if (event === 'refund.processed' || event === 'refund.failed') {
+        const refundEntity = req.body?.payload?.refund?.entity;
+        if (!refundEntity?.payment_id && !refundEntity?.id) {
+            return res.status(200).json({ status: 'ignored' });
+        }
+        const order = await Order.findOne({
+            $or: [
+                ...(refundEntity.id ? [{ 'refunds.razorpayRefundId': refundEntity.id }] : []),
+                ...(refundEntity.payment_id ? [{ razorpayPaymentId: refundEntity.payment_id }] : []),
+            ],
+            isDeleted: { $ne: true },
+        });
+        if (!order) return res.status(200).send('Order not found');
+
+        const refundAmountRupees = Math.round(Number(refundEntity.amount || 0)) / 100;
+        const target =
+            (refundEntity.id && (order.refunds || []).find((r) => r.razorpayRefundId === refundEntity.id))
+            || (order.refunds || []).find(
+                (r) => ['processing', 'pending', 'failed'].includes(r.status)
+                    && Math.abs(Number(r.amount || 0) - refundAmountRupees) <= 0.05
+            );
+        if (target) {
+            if (event === 'refund.processed') {
+                target.status = 'processed';
+                target.razorpayRefundId = refundEntity.id || target.razorpayRefundId;
+                target.processedAt = target.processedAt || new Date();
+                target.processingStartedAt = undefined;
+                target.error = undefined;
+            } else {
+                target.status = 'failed';
+                target.processingStartedAt = undefined;
+                target.error = String(refundEntity.error_description || refundEntity.error_reason || refundEntity.status || 'Refund failed at gateway').slice(0, 300);
+            }
+            syncRefundPaymentStatus(order);
+            await order.save();
+            emitOrderRealtime(order, { event: 'refund_updated' });
+        }
+        return res.status(200).json({ status: 'ok' });
+    }
+
     const payment = req.body?.payload?.payment?.entity;
     if (!payment?.order_id) return res.status(200).json({ status: 'ignored' });
 
@@ -127,6 +168,7 @@ export const handleWebhook = asyncHandler(async (req, res) => {
         recordHistory(order, { scope: 'payment', from: 'pending', to: 'failed', role: 'system', note: payment.error_description || 'Payment failed' });
         order.paymentStatus = 'failed';
         await order.save();
+        emitOrderRealtime(order, { event: 'payment_failed' });
     }
 
     res.status(200).json({ status: 'ok' });

@@ -119,31 +119,51 @@ export const deepMerge = (base, patch) => {
 
 let cache = null;
 let cacheAt = 0;
+let settingsInFlight = null;
 const TTL_MS = 30_000;
 
 /** All settings, merged over defaults. Cached; saving through updateSettings clears the cache. */
 export const getSettings = async () => {
     if (cache && Date.now() - cacheAt < TTL_MS) return cache;
-    const docs = await Settings.find({ key: { $in: Object.keys(SETTINGS_DEFAULTS) } }).lean();
-    const stored = Object.fromEntries(docs.map((d) => [d.key, d.value]));
-    cache = Object.fromEntries(
-        Object.entries(SETTINGS_DEFAULTS).map(([key, defaults]) => [key, deepMerge(defaults, stored[key] || {})]),
-    );
-    cacheAt = Date.now();
-    return cache;
+    if (settingsInFlight) return settingsInFlight;
+    settingsInFlight = Settings.find({ key: { $in: Object.keys(SETTINGS_DEFAULTS) } })
+        .lean()
+        .then((docs) => {
+            const stored = Object.fromEntries(docs.map((d) => [d.key, d.value]));
+            cache = Object.fromEntries(
+                Object.entries(SETTINGS_DEFAULTS).map(([key, defaults]) => [key, deepMerge(defaults, stored[key] || {})]),
+            );
+            cacheAt = Date.now();
+            return cache;
+        })
+        .finally(() => {
+            settingsInFlight = null;
+        });
+    return settingsInFlight;
 };
 
 /** Merge a partial patch ({ section: { field } }) into what is stored. Unknown sections are ignored. */
 export const updateSettings = async (patch = {}) => {
     const current = await getSettings();
+    const ops = [];
     for (const [key, value] of Object.entries(patch)) {
         if (!SETTINGS_DEFAULTS[key] || !isPlainObject(value)) continue;
         const next = deepMerge(current[key], value);
         // An empty password field means "keep the saved one".
         if (key === 'email' && !value.smtpPassword) next.smtpPassword = current.email.smtpPassword;
-        await Settings.findOneAndUpdate({ key }, { key, value: next }, { upsert: true });
+        ops.push({
+            updateOne: {
+                filter: { key },
+                update: { $set: { key, value: next } },
+                upsert: true,
+            },
+        });
+    }
+    if (ops.length) {
+        await Settings.bulkWrite(ops);
     }
     cache = null;
+    cacheAt = 0;
     return getSettings();
 };
 

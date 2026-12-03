@@ -18,14 +18,15 @@ import { getRootCategories, iconForDepartment } from '../lib/categoryIcons';
 import { Container } from '../layout/StoreLayout';
 import MarketplaceHero from '../components/MarketplaceHero';
 import { ProductCardSkeleton, ProductGrid, RailCard } from '../components/ProductCard';
-import { Chip, Rail, SectionHeader, Skeleton, cx } from '../ui';
+import { Chip, Rail, SectionHeader, Skeleton, cx, useIsDesktop } from '../ui';
 import { useStoreSettings } from '../lib/storeSettings';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 
 const Section = ({ children, className = '' }) => <section className={cx('mt-6 sm:mt-14', className)}>{children}</section>;
 
 /* ---------------- Safe studio image ---------------- */
 
-const StudioImg = ({ src, alt = '', className, fallback: Fallback = FiShoppingBag, priority = false }) => {
+const StudioImg = ({ src, alt = '', className, fallback: Fallback = FiShoppingBag, priority = false, width = 400 }) => {
   const [err, setErr] = useState(false);
   useEffect(() => setErr(false), [src]);
   if (!src || err) {
@@ -37,7 +38,7 @@ const StudioImg = ({ src, alt = '', className, fallback: Fallback = FiShoppingBa
   }
   return (
     <img
-      src={src}
+      src={withMediaWidth(src, width)}
       alt={alt}
       loading={priority ? 'eager' : 'lazy'}
       fetchPriority={priority ? 'high' : 'auto'}
@@ -58,7 +59,7 @@ const DepartmentShowcase = ({ categories, loading, countsByCat }) => {
   }, [categories]);
 
   return (
-    <Section className="hidden md:block">
+    <Section>
       <SectionHeader
         title="Shop by department"
         subtitle="Explore categories curated across our seller network"
@@ -88,7 +89,6 @@ const DepartmentShowcase = ({ categories, loading, countsByCat }) => {
                       <StudioImg
                         src={c.image}
                         alt=""
-                        priority
                         fallback={FallbackIcon}
                         className="transition-transform duration-300 group-hover:scale-[1.05]"
                       />
@@ -181,7 +181,7 @@ const StoreWindowCard = ({ vendor, vendorProducts }) => {
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <span className="w-12 h-12 rounded-xl bg-[#F4F3F0] border border-gray-200/70 overflow-hidden flex items-center justify-center flex-shrink-0 text-lg font-bold text-gray-700">
-            {vendor.storeLogo || vendor.logo ? <StudioImg src={vendor.storeLogo || vendor.logo} priority alt="" /> : vendor.name?.charAt(0)}
+            {vendor.storeLogo || vendor.logo ? <StudioImg src={vendor.storeLogo || vendor.logo} alt="" /> : vendor.name?.charAt(0)}
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -227,7 +227,7 @@ const StoreWindowCard = ({ vendor, vendorProducts }) => {
               className="group rounded-xl border border-gray-200/80 bg-[#FAFAF8] hover:border-primary-300 overflow-hidden p-1.5 flex flex-col min-w-0 transition-colors"
             >
               <div className="aspect-square rounded-lg bg-white overflow-hidden p-1">
-                <StudioImg src={p.image} alt="" priority className="!object-contain transition-transform duration-300 group-hover:scale-105" />
+                <StudioImg src={p.image} alt="" className="!object-contain transition-transform duration-300 group-hover:scale-105" />
               </div>
               <p className="mt-1.5 text-[11px] font-medium text-gray-800 truncate">{p.name}</p>
               <p className="text-[11px] font-bold text-gray-900 tabular-nums">{formatPrice(p.price)}</p>
@@ -308,7 +308,7 @@ const StorefrontsShowcase = ({ vendors, products, loading }) => {
                   className="group rounded-2xl bg-white border border-gray-200/90 hover:border-primary-300 hover:shadow-sm p-2.5 flex flex-col min-w-0 transition-all"
                 >
                   <div className="aspect-[4/3] sm:aspect-square rounded-xl bg-[#FAFAF8] p-2 overflow-hidden">
-                    <StudioImg src={item.image} alt="" priority className="!object-contain transition-transform duration-300 group-hover:scale-105" />
+                    <StudioImg src={item.image} alt="" className="!object-contain transition-transform duration-300 group-hover:scale-105" />
                   </div>
                   <p className="mt-2 text-xs font-semibold text-gray-900 truncate group-hover:text-primary-700">{item.name}</p>
                   <p className="text-xs font-bold text-gray-900 tabular-nums mt-0.5">{formatPrice(item.price)}</p>
@@ -352,7 +352,7 @@ const BrandTile = ({ brand }) => {
           alt={brand.name}
           onError={() => setImgErr(true)}
           className="max-h-8 max-w-full object-contain"
-          loading="eager"
+          loading="lazy"
           decoding="async"
         />
       ) : (
@@ -371,14 +371,18 @@ const BUDGET_PRESETS = [
 ];
 
 const Home = () => {
+  const isDesktop = useIsDesktop('(min-width: 768px)');
   const {
     data: productsData,
     isLoading: productsLoading,
     isError: productsError,
     refetch: refetchProducts,
   } = useProducts({ page: 1, limit: 72 });
-  const { data: vendorsData, isLoading: vendorsLoading } = useVendors({ status: 'approved', page: 1, limit: 24 });
-  const { data: brandsData } = useBrands();
+  const { data: vendorsData, isLoading: vendorsLoading } = useVendors(
+    { status: 'approved', page: 1, limit: 24 },
+    { enabled: isDesktop },
+  );
+  const { data: brandsData } = useBrands({ enabled: isDesktop });
   const {
     data: bannersData,
     isLoading: bannersLoading,
@@ -388,6 +392,7 @@ const Home = () => {
 
   const { categories, initialize, isLoading: categoriesLoading } = useCategoryStore();
   const settingsLoaded = useStoreSettings((st) => st.hasLoaded);
+  const settingsCached = useStoreSettings((st) => st.hasCached);
   const loadSettings = useStoreSettings((st) => st.load);
   const { homepage, features, shipping, orders } = useStoreSettings((st) => st.settings);
   const show = (key) => homepage.sections?.[key]?.enabled !== false;
@@ -478,21 +483,32 @@ const Home = () => {
     [deals, selectedCat],
   );
 
+  const [heroTimedOut, setHeroTimedOut] = useState(false);
+  useEffect(() => {
+    if (settingsLoaded || settingsCached) return undefined;
+    const timer = setTimeout(() => setHeroTimedOut(true), 2200);
+    return () => clearTimeout(timer);
+  }, [settingsLoaded, settingsCached]);
+
   const activeHeroBanner = heroOn ? banners.hero[0] : null;
   const uploadedHeroUrl = heroOn ? String(homepage.heroImage || '').trim() : '';
-  const heroReady = settingsLoaded && (Boolean(uploadedHeroUrl) || !heroOn || !bannersLoading);
+  const heroReady =
+    ((settingsLoaded || settingsCached) && (Boolean(uploadedHeroUrl) || !heroOn || !bannersLoading)) ||
+    heroTimedOut;
   const mobileFiltered = selectedCat !== 'all';
 
   return (
     <>
-      <MarketplaceHero
-        shipping={shipping}
-        returnWindowDays={orders?.returnWindowDays || 7}
-        heroBanner={activeHeroBanner}
-        heroImage={uploadedHeroUrl}
-        heroReady={heroReady}
-        dealsOn={dealsOn}
-      />
+      {isDesktop && (
+        <MarketplaceHero
+          shipping={shipping}
+          returnWindowDays={orders?.returnWindowDays || 7}
+          heroBanner={activeHeroBanner}
+          heroImage={uploadedHeroUrl}
+          heroReady={heroReady}
+          dealsOn={dealsOn}
+        />
+      )}
 
       <Container className="pt-3 md:pt-6 pb-6 flex flex-col">
 
@@ -514,7 +530,7 @@ const Home = () => {
       )}
 
       {/* 2. Visual Department Grid (desktop/tablet; mobile uses header category tabs) */}
-      {show('categories') && (categoriesLoading || rootCategories.length > 0) && (
+      {isDesktop && show('categories') && (categoriesLoading || rootCategories.length > 0) && (
         <DepartmentShowcase
           categories={rootCategories}
           loading={categoriesLoading && !rootCategories.length}
@@ -596,28 +612,24 @@ const Home = () => {
           </div>
 
           {curatedCatalog.length > 0 || productsLoading ? (
-            <>
-              <div className="md:hidden">
-                <Rail>
-                  {productsLoading
-                    ? Array.from({ length: 4 }).map((_, i) => (
-                        <div key={i} className="w-[152px] flex-shrink-0 flex">
-                          <ProductCardSkeleton />
-                        </div>
-                      ))
-                    : curatedCatalog.map((p) => <RailCard key={p.id} product={p} />)}
-                </Rail>
-              </div>
-              <div className="hidden md:block">
-                <ProductGrid
-                  products={curatedCatalog}
-                  loading={productsLoading}
-                  eager
-                  skeletonCount={8}
-                  className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4"
-                />
-              </div>
-            </>
+            !isDesktop ? (
+              <Rail>
+                {productsLoading
+                  ? Array.from({ length: 4 }).map((_, i) => (
+                      <div key={i} className="w-[152px] flex-shrink-0 flex">
+                        <ProductCardSkeleton />
+                      </div>
+                    ))
+                  : curatedCatalog.map((p, idx) => <RailCard key={p.id} product={p} eager={idx < 3} />)}
+              </Rail>
+            ) : (
+              <ProductGrid
+                products={curatedCatalog}
+                loading={productsLoading}
+                skeletonCount={8}
+                className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4"
+              />
+            )
           ) : (
             <div className="rounded-2xl border border-gray-200 bg-[#F4F3F0]/60 p-8 text-center">
               <FiShoppingBag className="mx-auto mb-2 text-2xl text-gray-500" aria-hidden="true" />
@@ -638,8 +650,8 @@ const Home = () => {
       )}
 
       {/* 5. Framed Seasonal Events Showcase (desktop/tablet) */}
-      {heroOn && banners.promo.length > 0 && (
-        <Section className="hidden md:block">
+      {isDesktop && heroOn && banners.promo.length > 0 && (
+        <Section>
           <SectionHeader
             title="Seasonal events & edits"
             subtitle="Curated promotional events across participating stores"
@@ -666,9 +678,9 @@ const Home = () => {
                   </div>
                   <div className="bg-[#EFECE5] aspect-[16/9] sm:aspect-auto sm:min-h-[195px] overflow-hidden border-t sm:border-t-0 sm:border-l border-gray-200/80">
                     <img
-                      src={b.image}
+                      src={withMediaWidth(b.image, 800)}
                       alt={b.title || 'Seasonal campaign'}
-                      loading="eager"
+                      loading="lazy"
                       decoding="async"
                       className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]"
                     />
@@ -706,9 +718,9 @@ const Home = () => {
       )}
 
       {/* Mobile Category Shelves (each horizontal scroll + See all) */}
-      {!mobileFiltered &&
+      {!isDesktop && !mobileFiltered &&
         mobileCategoryShelves.map(({ cat, items }) => (
-          <Section key={cat.id} className="order-4 md:hidden">
+          <Section key={cat.id} className="order-4">
             <SectionHeader title={cat.name} to={`/category/${cat.id}`} action="See all" />
             <Rail>
               {items.map((p) => (
@@ -719,15 +731,13 @@ const Home = () => {
         ))}
 
       {/* 7. Multi-Store Storefront Directory (desktop/tablet) */}
-      {show('sellers') && (
-        <div className="hidden md:block">
-          <StorefrontsShowcase vendors={vendors} products={products} loading={vendorsLoading && !vendors.length} />
-        </div>
+      {isDesktop && show('sellers') && (
+        <StorefrontsShowcase vendors={vendors} products={products} loading={vendorsLoading && !vendors.length} />
       )}
 
       {/* 8. Official & Featured Brands (desktop/tablet) */}
-      {show('brands') && brands.length > 0 && (
-        <Section className="hidden md:block">
+      {isDesktop && show('brands') && brands.length > 0 && (
+        <Section>
           <SectionHeader title="Featured labels & brands" subtitle="Explore official storefronts and labels" />
           <Rail showArrows>
             {brands.slice(0, 16).map((b) => (

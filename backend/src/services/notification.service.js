@@ -25,7 +25,7 @@ export const createNotification = async ({ recipientId, recipientType, title, me
  * Get unread notifications for a recipient
  */
 export const getUnreadNotifications = async (recipientId, recipientType) => {
-    return Notification.find({ recipientId, recipientType, isRead: false }).sort({ createdAt: -1 }).limit(20);
+    return Notification.find({ recipientId, recipientType, isRead: false }).sort({ createdAt: -1 }).limit(20).lean();
 };
 
 /**

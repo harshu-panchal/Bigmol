@@ -58,10 +58,10 @@ export const clearCatalogVisibilityCache = () => {
 /** Mongo condition that leaves out products in hidden categories or brands. */
 export const notInHiddenCatalog = async () => {
     const { categoryIds, brandIds } = await hiddenCatalogIds();
-    const nor = [];
-    if (categoryIds.length) nor.push({ categoryId: { $in: categoryIds } });
-    if (brandIds.length) nor.push({ brandId: { $in: brandIds } });
-    return nor.length ? { $nor: nor } : {};
+    const and = [];
+    if (categoryIds.length) and.push({ categoryId: { $nin: categoryIds } });
+    if (brandIds.length) and.push({ brandId: { $nin: brandIds } });
+    return and.length ? { $and: and } : {};
 };
 
 /** True when this product's category or brand is switched off. */

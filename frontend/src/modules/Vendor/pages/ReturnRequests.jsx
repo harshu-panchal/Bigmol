@@ -25,6 +25,7 @@ import {
   updateVendorReturnRequestStatus,
 } from "../services/vendorService";
 import toast from "react-hot-toast";
+import { useRealtimeStream } from "../../../shared/utils/realtime";
 
 const PRESET_REJECTION_REASONS = [
   "Item returned with missing tags or altered packaging",
@@ -94,6 +95,20 @@ const ReturnRequests = () => {
   useEffect(() => {
     fetchReturnRequests();
   }, [vendorId]);
+
+  useRealtimeStream(
+    "vendor",
+    () => {
+      if (!vendorId) return;
+      getAllVendorReturnRequests({ limit: 100 })
+        .then((res) => {
+          const payload = res?.data ?? res;
+          setReturnRequests(Array.isArray(payload?.returnRequests) ? payload.returnRequests : []);
+        })
+        .catch(() => {});
+    },
+    { enabled: Boolean(vendorId), events: ["return:update"] },
+  );
 
   // Defensive Filtered Return Requests
   const filteredRequests = useMemo(() => {

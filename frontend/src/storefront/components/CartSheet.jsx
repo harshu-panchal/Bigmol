@@ -85,7 +85,10 @@ const CartSheet = () => {
   const isCartOpen = useUIStore((s) => s.isCartOpen);
   const toggleCart = useUIStore((s) => s.toggleCart);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const { items, getTotal, getItemsByVendor, clearCart } = useCartStore();
+  const items = useCartStore((s) => s.items);
+  const getTotal = useCartStore((s) => s.getTotal);
+  const getItemsByVendor = useCartStore((s) => s.getItemsByVendor);
+  const clearCart = useCartStore((s) => s.clearCart);
 
   useEffect(() => {
     if (!isAuthenticated && items.length > 0) clearCart();
@@ -99,22 +102,25 @@ const CartSheet = () => {
   const cartKey = JSON.stringify(items.map((i) => [i.productId || i.id, i.quantity, i.variant]));
   useEffect(() => {
     if (!isCartOpen || !items.length) return undefined;
-    let alive = true;
+    const controller = new AbortController();
     let pin = '';
     try {
       pin = localStorage.getItem('bm-delivery-pin') || '';
     } catch {
       pin = '';
     }
-    api
-      .post('/shipping/estimate', {
-        items: items.map((i) => ({ productId: i.productId || i.id, quantity: Number(i.quantity || 1), variant: i.variant })),
-        shippingAddress: { zipCode: pin, country: 'India' },
-      }, { silent: true })
-      .then((res) => alive && setDelivery(res?.data?.details || {}))
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      api
+        .post('/shipping/estimate', {
+          items: items.map((i) => ({ productId: i.productId || i.id, quantity: Number(i.quantity || 1), variant: i.variant })),
+          shippingAddress: { zipCode: pin, country: 'India' },
+        }, { silent: true, signal: controller.signal })
+        .then((res) => !controller.signal.aborted && setDelivery(res?.data?.details || {}))
+        .catch(() => {});
+    }, 100);
     return () => {
-      alive = false;
+      clearTimeout(timer);
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCartOpen, cartKey]);

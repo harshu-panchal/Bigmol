@@ -75,6 +75,9 @@ export const getOrdersNeedingAttention = () =>
 export const actOnOrderRefund = (orderId, refundId, action, note) =>
     api.post(`/admin/orders/${orderId}/refunds/${refundId}`, { action, ...(note ? { note } : {}) });
 
+export const settleOrderEmi = (orderId, note) =>
+    api.post(`/admin/orders/${orderId}/settle-emi`, { ...(note ? { note } : {}) });
+
 export const assignDeliveryBoy = (id, deliveryBoyId) =>
     api.patch(`/admin/orders/${id}/assign-delivery`, { deliveryBoyId });
 

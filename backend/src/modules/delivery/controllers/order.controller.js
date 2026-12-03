@@ -13,10 +13,11 @@ import { sendEmail } from '../../../services/email.service.js';
 import { createNotification } from '../../../services/notification.service.js';
 
 import {
-    applyDeliveryProgress, hashDeliveryOtp, issueDeliveryCode, issueSellerPickupCode,
-    respondToDeliveryAssignment, sendDeliveryCodeEmail, sendSellerPickupCodeEmail,
-    verifySellerPickupAndShip,
+    applyDeliveryProgress, getRiderCodSummaryForOrder, hashDeliveryOtp, issueDeliveryCode, issueGroupDeliveryCode,
+    issueSellerPickupCode, respondToDeliveryAssignment, sendDeliveryCodeEmail, sendSellerPickupCodeEmail,
+    usesPerGroupDeliveryOtp, verifySellerPickupAndShip,
 } from '../../../services/orderLifecycle.service.js';
+import { emitOrderRealtime, emitReturnRealtime } from '../../../services/realtime.service.js';
 
 const DELIVERY_OTP_MAX_ATTEMPTS = 5;
 const DELIVERY_OTP_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -107,6 +108,12 @@ const sanitizeGroupForRider = (g) => {
         sellerPickupOtpSentAt,
         sellerPickupCode,
         sellerPickupOtpAttempts,
+        deliveryOtpHash,
+        deliveryOtpExpiry,
+        deliveryOtpSentAt,
+        deliveryOtpDebug,
+        deliveryCode,
+        deliveryOtpAttempts,
         ...safe
     } = g;
     return safe;
@@ -190,28 +197,68 @@ const formatOrderForRider = (orderDoc, riderId, pickupMap = new Map()) => {
 export const getAssignedOrders = asyncHandler(async (req, res) => {
     const { status, page, limit } = req.query;
     const riderId = req.user.id;
-    const filter = { ...riderMatch(riderId), isDeleted: { $ne: true } };
+    const hasPaginationParams = page !== undefined || limit !== undefined;
+    const numericPage = Math.max(1, Number(page) || 1);
+    const requestedLimit = Number(limit) || 20;
+    const numericLimit = Math.min(Math.max(1, requestedLimit), 100);
+    const skip = (numericPage - 1) * numericLimit;
 
-    const allAssigned = await Order.find(filter).sort({ createdAt: -1 }).lean();
+    if (!status || status === 'all') {
+        const filter = { ...riderMatch(riderId), isDeleted: { $ne: true } };
+        if (hasPaginationParams) {
+            const [pageDocs, total] = await Promise.all([
+                Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(numericLimit).lean(),
+                Order.countDocuments(filter),
+            ]);
+            const pickupMap = await loadPickupMap(pageDocs);
+            const orders = pageDocs.map((o) => formatOrderForRider(o, riderId, pickupMap));
+            return res.status(200).json(
+                new ApiResponse(
+                    200,
+                    {
+                        orders,
+                        pagination: {
+                            total,
+                            page: numericPage,
+                            limit: numericLimit,
+                            pages: Math.ceil(total / numericLimit) || 1,
+                        },
+                    },
+                    'Assigned orders fetched.'
+                )
+            );
+        }
+
+        const allAssigned = await Order.find(filter).sort({ createdAt: -1 }).limit(500).lean();
+        const pickupMap = await loadPickupMap(allAssigned);
+        const scoped = allAssigned.map((o) => formatOrderForRider(o, riderId, pickupMap));
+        return res.status(200).json(new ApiResponse(200, scoped, 'Assigned orders fetched.'));
+    }
+
+    const dbStatuses = (status === 'pending_acceptance' || status === 'open')
+        ? ['pending', 'processing']
+        : [status];
+    const filter = {
+        isDeleted: { $ne: true },
+        $and: [
+            riderMatch(riderId),
+            { $or: [{ status: { $in: dbStatuses } }, { 'vendorItems.status': { $in: dbStatuses } }] },
+        ],
+    };
+
+    const allAssigned = await Order.find(filter).sort({ createdAt: -1 }).limit(500).lean();
     const pickupMap = await loadPickupMap(allAssigned);
     const scoped = allAssigned.map((o) => formatOrderForRider(o, riderId, pickupMap));
     const filtered = status === 'pending_acceptance'
         ? scoped.filter((o) => o.assignmentStatus === 'pending' && ['pending', 'processing'].includes(o.status))
         : status === 'open'
             ? scoped.filter((o) => o.assignmentStatus === 'accepted' && ['pending', 'processing'].includes(o.status))
-            : (status && status !== 'all')
-                ? scoped.filter((o) => o.status === status)
-                : scoped;
+            : scoped.filter((o) => o.status === status);
 
-    const hasPaginationParams = page !== undefined || limit !== undefined;
     if (!hasPaginationParams) {
         return res.status(200).json(new ApiResponse(200, filtered, 'Assigned orders fetched.'));
     }
 
-    const numericPage = Math.max(1, Number(page) || 1);
-    const requestedLimit = Number(limit) || 20;
-    const numericLimit = Math.min(Math.max(1, requestedLimit), 100);
-    const skip = (numericPage - 1) * numericLimit;
     const total = filtered.length;
     const orders = filtered.slice(skip, skip + numericLimit);
 
@@ -233,7 +280,7 @@ export const getAssignedOrders = asyncHandler(async (req, res) => {
 });
 
 const ORDER_METRICS_SELECT =
-    'orderId status total subtotal shipping paymentMethod isCashSettled deliveredAt updatedAt createdAt deliveryBoyId riderAcceptance vendorItems.vendorId vendorItems.vendorName vendorItems.deliveryBoyId vendorItems.status vendorItems.subtotal vendorItems.shipping vendorItems.codCharge vendorItems.riderAcceptance vendorItems.sellerPickupVerifiedAt';
+    'orderId status total subtotal shipping discount tax codCharge paymentMethod isCashSettled deliveredAt updatedAt createdAt deliveryBoyId riderAcceptance vendorItems.vendorId vendorItems.vendorName vendorItems.deliveryBoyId vendorItems.status vendorItems.subtotal vendorItems.shipping vendorItems.codCharge vendorItems.tax vendorItems.isCashSettled vendorItems.riderAcceptance vendorItems.sellerPickupVerifiedAt';
 
 // GET /api/delivery/orders/dashboard-summary
 export const getDashboardSummary = asyncHandler(async (req, res) => {
@@ -254,7 +301,9 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     let cashInHand = 0;
     let pendingAcceptanceCount = 0;
 
-    for (const o of scopedMetrics) {
+    for (let i = 0; i < scopedMetrics.length; i += 1) {
+        const o = scopedMetrics[i];
+        const raw = metricRows[i];
         const st = String(o.status || 'pending');
         countByStatus[st] = (countByStatus[st] || 0) + 1;
         if (o.assignmentStatus === 'pending' && ['pending', 'processing'].includes(st)) {
@@ -264,10 +313,8 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
             earnings += Number(o.shipping || 0);
             const doneAt = o.deliveredAt || o.updatedAt;
             if (doneAt && new Date(doneAt) >= todayStart) completedToday += 1;
-            if (['cod', 'cash'].includes(o.paymentMethod) && !o.isCashSettled) {
-                cashInHand += Number(o.total || 0);
-            }
         }
+        cashInHand += getRiderCodSummaryForOrder(raw, deliveryBoyId).unsettledAmount;
     }
 
     const pickupMap = await loadPickupMap(recentRaw);
@@ -364,6 +411,10 @@ export const respondOrder = asyncHandler(async (req, res) => {
     await order.save();
 
     if (result.changed) {
+        emitOrderRealtime(order, {
+            event: result.action === 'accept' ? 'rider_accepted' : 'rider_rejected',
+            extraRiderIds: result.action === 'reject' ? [req.user.id] : [],
+        });
         const rider = await DeliveryBoy.findById(req.user.id).select('name phone vendorId').lean();
         const tasks = [];
         if (result.action === 'accept') {
@@ -445,6 +496,7 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
 
     const order = await Order.findOne(query).select(
         '+deliveryOtpHash +deliveryOtpExpiry +deliveryOtpSentAt +deliveryOtpAttempts +deliveryOtpDebug ' +
+        '+vendorItems.deliveryOtpHash +vendorItems.deliveryOtpExpiry +vendorItems.deliveryOtpSentAt +vendorItems.deliveryOtpAttempts +vendorItems.deliveryOtpDebug ' +
         '+vendorItems.sellerPickupOtpHash +vendorItems.sellerPickupOtpExpiry +vendorItems.sellerPickupOtpSentAt +vendorItems.sellerPickupCode +vendorItems.sellerPickupOtpAttempts'
     );
     if (!order) throw new ApiError(404, 'Order not found.');
@@ -467,26 +519,51 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
         deliveryCode = pickupRes.deliveryCode;
         updatedVendorIds = pickupRes.updatedVendorIds || [];
         await order.save();
+        emitOrderRealtime(order, { event: 'delivery_shipped' });
         if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
     } else {
         const normalizedOtp = String(otp || '').trim();
         if (!/^\d{6}$/.test(normalizedOtp)) {
             throw new ApiError(400, 'Delivery code is required to complete delivery.');
         }
-        if (!order.deliveryOtpHash || !order.deliveryOtpExpiry) {
-            throw new ApiError(400, 'No delivery code exists for this order yet. Use "Resend code".');
-        }
-        if (order.deliveryOtpExpiry < new Date()) {
-            throw new ApiError(400, 'Delivery code has expired. Use "Resend code".');
-        }
-        const attempts = Number(order.deliveryOtpAttempts || 0);
-        if (attempts >= DELIVERY_OTP_MAX_ATTEMPTS) {
-            throw new ApiError(429, 'Too many wrong codes. Use "Resend code" to get a new one.');
-        }
-        if (order.deliveryOtpHash !== hashDeliveryOtp(normalizedOtp)) {
-            order.deliveryOtpAttempts = attempts + 1;
-            await order.save();
-            throw new ApiError(400, 'Invalid delivery code.');
+        const shippedRiderGroups = riderGroupsForOrder(order, req.user.id).filter((g) => g.status === 'shipped');
+        const groupOtpTargets = shippedRiderGroups.filter((g) => Boolean(g.deliveryOtpHash));
+        const useGroupOtp = groupOtpTargets.length > 0;
+        const now = new Date();
+
+        if (useGroupOtp) {
+            const validNonExpired = groupOtpTargets.filter((g) => g.deliveryOtpExpiry && new Date(g.deliveryOtpExpiry) >= now);
+            if (validNonExpired.length === 0) {
+                throw new ApiError(400, 'Delivery code has expired. Use "Resend code".');
+            }
+            if (validNonExpired.every((g) => Number(g.deliveryOtpAttempts || 0) >= DELIVERY_OTP_MAX_ATTEMPTS)) {
+                throw new ApiError(429, 'Too many wrong codes. Use "Resend code" to get a new one.');
+            }
+            const otpHash = hashDeliveryOtp(normalizedOtp);
+            const matched = validNonExpired.some((g) => g.deliveryOtpHash === otpHash && Number(g.deliveryOtpAttempts || 0) < DELIVERY_OTP_MAX_ATTEMPTS);
+            if (!matched) {
+                validNonExpired.forEach((g) => {
+                    g.deliveryOtpAttempts = Number(g.deliveryOtpAttempts || 0) + 1;
+                });
+                await order.save();
+                throw new ApiError(400, 'Invalid delivery code.');
+            }
+        } else {
+            if (!order.deliveryOtpHash || !order.deliveryOtpExpiry) {
+                throw new ApiError(400, 'No delivery code exists for this order yet. Use "Resend code".');
+            }
+            if (order.deliveryOtpExpiry < now) {
+                throw new ApiError(400, 'Delivery code has expired. Use "Resend code".');
+            }
+            const attempts = Number(order.deliveryOtpAttempts || 0);
+            if (attempts >= DELIVERY_OTP_MAX_ATTEMPTS) {
+                throw new ApiError(429, 'Too many wrong codes. Use "Resend code" to get a new one.');
+            }
+            if (order.deliveryOtpHash !== hashDeliveryOtp(normalizedOtp)) {
+                order.deliveryOtpAttempts = attempts + 1;
+                await order.save();
+                throw new ApiError(400, 'Invalid delivery code.');
+            }
         }
 
         const resProg = applyDeliveryProgress(order, req.user.id, 'delivered', {
@@ -496,6 +573,7 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
         deliveryCode = resProg.deliveryCode;
         updatedVendorIds = resProg.updatedVendorIds || [];
         await order.save();
+        emitOrderRealtime(order, { event: 'delivered' });
         if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
         await DeliveryBoy.findByIdAndUpdate(req.user.id, { $inc: { totalDeliveries: 1 } });
     }
@@ -595,6 +673,7 @@ export const resendSellerPickupOtp = asyncHandler(async (req, res) => {
         codes.push({ vendorId: String(g.vendorId), code });
     }
     await order.save();
+    emitOrderRealtime(order, { event: 'seller_pickup_otp_resent' });
 
     const vendors = await Vendor.find({ _id: { $in: codes.map((c) => c.vendorId) } }).select('email').lean();
     const emailMap = new Map(vendors.map((v) => [String(v._id), v.email]));
@@ -629,22 +708,34 @@ export const resendDeliveryOtp = asyncHandler(async (req, res) => {
         ],
     };
 
-    const order = await Order.findOne(query);
+    const order = await Order.findOne(query).select(
+        '+deliveryOtpSentAt +vendorItems.deliveryOtpHash +vendorItems.deliveryOtpSentAt'
+    );
     if (!order) throw new ApiError(404, 'Order not found.');
 
     if (riderPartStatus(order, req.user.id) !== 'shipped' && order.status !== 'shipped') {
         throw new ApiError(409, 'OTP can only be resent when order is in shipped state.');
     }
 
-    if (
-        order.deliveryOtpSentAt &&
-        new Date(order.deliveryOtpSentAt).getTime() + DELIVERY_OTP_RESEND_COOLDOWN_MS > Date.now()
-    ) {
+    const shippedGroups = riderGroupsForOrder(order, req.user.id).filter((g) => g.status === 'shipped');
+    const useGroupOtp = shippedGroups.some((g) => Boolean(g.deliveryOtpHash)) || usesPerGroupDeliveryOtp(order);
+    const recentlySent = useGroupOtp
+        ? shippedGroups.some((g) => g.deliveryOtpSentAt && new Date(g.deliveryOtpSentAt).getTime() + DELIVERY_OTP_RESEND_COOLDOWN_MS > Date.now())
+        : (order.deliveryOtpSentAt && new Date(order.deliveryOtpSentAt).getTime() + DELIVERY_OTP_RESEND_COOLDOWN_MS > Date.now());
+
+    if (recentlySent) {
         throw new ApiError(429, 'Please wait before requesting another OTP.');
     }
 
-    const code = issueDeliveryCode(order);
+    let code;
+    if (useGroupOtp && shippedGroups.length > 0) {
+        code = String(crypto.randomInt(100000, 1000000));
+        for (const g of shippedGroups) issueGroupDeliveryCode(g, code);
+    } else {
+        code = issueDeliveryCode(order);
+    }
     await order.save();
+    emitOrderRealtime(order, { event: 'delivery_otp_resent' });
     const sent = await sendDeliveryCodeEmail(order, code);
     if (!sent) {
         throw new ApiError(400, 'Could not email the customer. They can also see the code on their order page.');
@@ -675,13 +766,17 @@ export const getDeliveryOtpForDebug = asyncHandler(async (req, res) => {
         ],
     };
 
-    const order = await Order.findOne(query).select('+deliveryOtpDebug +deliveryOtpExpiry status orderId vendorItems');
+    const order = await Order.findOne(query).select(
+        '+deliveryOtpDebug +deliveryOtpExpiry +vendorItems.deliveryOtpDebug +vendorItems.deliveryOtpExpiry status orderId vendorItems deliveryBoyId'
+    );
     if (!order) throw new ApiError(404, 'Order not found.');
     if (riderPartStatus(order, req.user.id) !== 'shipped' && order.status !== 'shipped') {
         throw new ApiError(409, 'Debug OTP is only available while order is in shipped state.');
     }
 
-    const otp = String(order.deliveryOtpDebug || '').trim();
+    const shippedGroup = riderGroupsForOrder(order, req.user.id).find((g) => g.status === 'shipped' && g.deliveryOtpDebug);
+    const otp = String(shippedGroup?.deliveryOtpDebug || order.deliveryOtpDebug || '').trim();
+    const expiresAt = shippedGroup?.deliveryOtpExpiry || order.deliveryOtpExpiry;
     if (!otp) {
         throw new ApiError(404, 'Delivery OTP debug value is not available.');
     }
@@ -689,7 +784,7 @@ export const getDeliveryOtpForDebug = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, {
         orderId: order.orderId,
         otp,
-        expiresAt: order.deliveryOtpExpiry,
+        expiresAt,
     }, 'Debug OTP fetched.'));
 });
 
@@ -718,29 +813,28 @@ export const getEarnings = asyncHandler(async (req, res) => {
     }
 
     const rawOrders = await Order.find(filter).select(ORDER_METRICS_SELECT).lean();
-    const delivered = rawOrders
-        .map((o) => formatOrderForRider(o, deliveryBoyId))
-        .filter((o) => o.status === 'delivered')
-        .filter((o) => {
-            if (!dateFrom) return true;
-            const d = o.deliveredAt || o.updatedAt;
-            return d && new Date(d) >= dateFrom;
-        });
+    const filteredRaw = rawOrders.filter((raw) => {
+        const scopedOrder = formatOrderForRider(raw, deliveryBoyId);
+        if (scopedOrder.status !== 'delivered') return false;
+        if (!dateFrom) return true;
+        const d = scopedOrder.deliveredAt || scopedOrder.updatedAt;
+        return d && new Date(d) >= dateFrom;
+    });
+    const delivered = filteredRaw.map((raw) => formatOrderForRider(raw, deliveryBoyId));
 
     const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+    let pendingCash = 0;
+    let settledCash = 0;
+    for (const raw of filteredRaw) {
+        const cod = getRiderCodSummaryForOrder(raw, deliveryBoyId);
+        pendingCash = round2(pendingCash + cod.unsettledAmount);
+        settledCash = round2(settledCash + cod.settledAmount);
+    }
     const result = {
         totalDeliveries: delivered.length,
         totalEarnings: round2(delivered.reduce((s, o) => s + Number(o.shipping || 0), 0)),
-        pendingCash: round2(
-            delivered
-                .filter((o) => ['cod', 'cash'].includes(o.paymentMethod) && !o.isCashSettled)
-                .reduce((s, o) => s + Number(o.total || 0), 0)
-        ),
-        settledCash: round2(
-            delivered
-                .filter((o) => o.isCashSettled)
-                .reduce((s, o) => s + Number(o.total || 0), 0)
-        ),
+        pendingCash,
+        settledCash,
     };
 
     res.status(200).json(new ApiResponse(200, result, 'Earnings fetched.'));
@@ -826,9 +920,11 @@ export const sendPickupOtp = asyncHandler(async (req, res) => {
     pickup.pickupOtpExpiry = new Date(Date.now() + (15 * 60 * 1000)); // 15 mins
     pickup.pickupOtpSentAt = new Date();
     pickup.pickupOtpAttempts = 0;
+    pickup.pickupCode = generatedOtp;
     pickup.pickupOtpDebug = IS_PRODUCTION ? undefined : generatedOtp;
     
     await pickup.save();
+    emitReturnRealtime(pickup, { event: 'return_pickup_otp_sent' });
 
     if (pickup.userId?._id) {
         await createNotification({
@@ -912,9 +1008,11 @@ export const completePickup = asyncHandler(async (req, res) => {
     pickup.pickupOtpExpiry = undefined;
     pickup.pickupOtpSentAt = undefined;
     pickup.pickupOtpAttempts = 0;
+    pickup.pickupCode = undefined;
     pickup.pickupOtpDebug = undefined;
     
     await pickup.save();
+    emitReturnRealtime(pickup, { event: 'return_picked_up' });
 
     // Notify user, vendor, and active admins
     const notificationTasks = [];

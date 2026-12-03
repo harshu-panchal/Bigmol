@@ -124,10 +124,17 @@ const DeliveryOptions = ({ quote, loading, hasPin, option, onOption }) => {
 
 const Checkout = () => {
   const navigate = useNavigate();
-  const { items, getTotal, clearCart } = useCartStore();
-  const { user, isAuthenticated } = useAuthStore();
-  const { addresses, isLoading: addressesLoading, getDefaultAddress, addAddress, fetchAddresses } = useAddressStore();
-  const { createOrder } = useOrderStore();
+  const items = useCartStore((s) => s.items);
+  const getTotal = useCartStore((s) => s.getTotal);
+  const clearCart = useCartStore((s) => s.clearCart);
+  const user = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const addresses = useAddressStore((s) => s.addresses);
+  const addressesLoading = useAddressStore((s) => s.isLoading);
+  const getDefaultAddress = useAddressStore((s) => s.getDefaultAddress);
+  const addAddress = useAddressStore((s) => s.addAddress);
+  const fetchAddresses = useAddressStore((s) => s.fetchAddresses);
+  const createOrder = useOrderStore((s) => s.createOrder);
 
   const [shippingAddress, setShippingAddress] = useState(() => getDefaultAddress() || null);
   const [addressSheet, setAddressSheet] = useState(false);
@@ -142,7 +149,10 @@ const Checkout = () => {
   const [applying, setApplying] = useState(false);
 
   const { payment, orders: orderRules, features, tax: taxSettings } = useStoreSettings((st) => st.settings);
-  const methods = PAYMENT_METHODS.filter((m) => payment[{ online: 'onlineEnabled', cod: 'codEnabled', emi: 'emiEnabled' }[m.id]] !== false);
+  const methods = useMemo(
+    () => PAYMENT_METHODS.filter((m) => payment[{ online: 'onlineEnabled', cod: 'codEnabled', emi: 'emiEnabled' }[m.id]] !== false),
+    [payment],
+  );
   const couponsOn = features.couponCodesEnabled !== false;
   const [paymentMethod, setPaymentMethod] = useState('online');
   const [quote, setQuote] = useState(null);
@@ -192,38 +202,47 @@ const Checkout = () => {
   ]);
   useEffect(() => {
     if (!items.length) return undefined;
-    let alive = true;
+    const controller = new AbortController();
     setShippingLoading(true);
     setShippingError(false);
-    api
-      .post('/shipping/estimate', {
-        items: items.map((i) => ({ productId: i.productId || i.id, quantity: Number(i.quantity || 1), variant: i.variant })),
-        shippingAddress: {
-          zipCode: shippingAddress?.zipCode || '',
-          state: shippingAddress?.state || '',
-          city: shippingAddress?.city || '',
-          country: shippingAddress?.country || 'India',
-        },
-        shippingOption,
-        paymentMethod: 'cod',
-        couponType: appliedCoupon?.type || null,
-        couponDiscount: discount || 0,
-      })
-      .then((res) => {
-        if (!alive) return;
-        const data = res?.data || {};
-        setShippingError(false);
-        setQuote(data);
-        if (Array.isArray(data.methods) && !data.methods.includes(shippingOption)) setShippingOption('standard');
-      })
-      .catch(() => {
-        if (!alive) return;
-        setQuote(null);
-        setShippingError(true);
-      })
-      .finally(() => alive && setShippingLoading(false));
+    const timer = setTimeout(() => {
+      api
+        .post(
+          '/shipping/estimate',
+          {
+            items: items.map((i) => ({ productId: i.productId || i.id, quantity: Number(i.quantity || 1), variant: i.variant })),
+            shippingAddress: {
+              zipCode: shippingAddress?.zipCode || '',
+              state: shippingAddress?.state || '',
+              city: shippingAddress?.city || '',
+              country: shippingAddress?.country || 'India',
+            },
+            shippingOption,
+            paymentMethod: 'cod',
+            couponType: appliedCoupon?.type || null,
+            couponDiscount: discount || 0,
+          },
+          { signal: controller.signal },
+        )
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          const data = res?.data || {};
+          setShippingError(false);
+          setQuote(data);
+          if (Array.isArray(data.methods) && !data.methods.includes(shippingOption)) setShippingOption('standard');
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setQuote(null);
+          setShippingError(true);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setShippingLoading(false);
+        });
+    }, 120);
     return () => {
-      alive = false;
+      clearTimeout(timer);
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shippingKey]);

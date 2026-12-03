@@ -16,23 +16,8 @@ const ScrollToTop = () => {
       behavior: 'instant', // Use 'instant' for immediate scroll, or 'smooth' for animated
     });
 
-    // Also handle scrollable main containers in admin layouts
-    // Use setTimeout to ensure DOM is updated after route change
-    setTimeout(() => {
-      // Scroll main elements that have overflow (admin layouts have scrollable main containers)
-      const mainElements = document.querySelectorAll('main');
-      mainElements.forEach((main) => {
-        const styles = window.getComputedStyle(main);
-        if (styles.overflowY === 'auto' || styles.overflowY === 'scroll') {
-          main.scrollTo({
-            top: 0,
-            left: 0,
-            behavior: 'instant',
-          });
-        }
-      });
-
-      // Also handle any scrollable containers with data attribute
+    // Also handle scrollable panel containers marked with [data-scroll-container]
+    const frameId = requestAnimationFrame(() => {
       const scrollableContainers = document.querySelectorAll('[data-scroll-container]');
       scrollableContainers.forEach((container) => {
         container.scrollTo({
@@ -41,7 +26,8 @@ const ScrollToTop = () => {
           behavior: 'instant',
         });
       });
-    }, 0);
+    });
+    return () => cancelAnimationFrame(frameId);
   }, [pathname]);
 
   return null;

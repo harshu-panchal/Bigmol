@@ -14,6 +14,7 @@ import {
 import { motion } from 'framer-motion';
 import { useVendorAuthStore } from '../store/vendorAuthStore';
 import { appLogo } from '../../../data/logos';
+import AbstractWaveBg from '../../../shared/components/Auth/AbstractWaveBg';
 import toast from 'react-hot-toast';
 
 const VendorRegister = () => {
@@ -113,11 +114,13 @@ const VendorRegister = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center py-10 px-4 sm:px-6 font-sans text-slate-800">
+    <div className="relative min-h-screen overflow-hidden bg-[#FAFAF8] flex flex-col justify-center items-center py-10 px-4 sm:px-6 font-sans text-slate-800">
+      <AbstractWaveBg />
+
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-2xl"
+        className="relative z-10 w-full max-w-2xl"
       >
         {/* Brand Header */}
         <div className="text-center mb-6">
@@ -138,7 +141,7 @@ const VendorRegister = () => {
         </div>
 
         {/* Form Card */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 sm:p-8">
+        <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-emerald-100/90 shadow-[0_14px_40px_-16px_rgba(16,87,62,0.16)] p-6 sm:p-8">
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Section 1: Store Information */}
             <div>
@@ -431,17 +434,17 @@ const VendorRegister = () => {
         </div>
 
         {/* Login link & Back to store */}
-        <div className="text-center mt-5 space-y-2">
-          <p className="text-xs text-slate-600">
-            Already have a seller account?{' '}
-            <Link to="/vendor/login" className="font-semibold text-emerald-600 hover:text-emerald-700">
-              Sign In
-            </Link>
-          </p>
-          <div>
+        <div className="text-center mt-5">
+          <div className="inline-flex flex-col items-center gap-1.5 bg-white/90 backdrop-blur-md border border-slate-200/80 rounded-2xl px-5 py-2.5 shadow-sm">
+            <p className="text-xs text-slate-700">
+              Already have a seller account?{' '}
+              <Link to="/vendor/login" className="font-semibold text-emerald-700 hover:text-emerald-800">
+                Sign In
+              </Link>
+            </p>
             <Link
               to="/home"
-              className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 transition-colors"
+              className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
             >
               <FiArrowLeft className="w-3.5 h-3.5" />
               Back to store

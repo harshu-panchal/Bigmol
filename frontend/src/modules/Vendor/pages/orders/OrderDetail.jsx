@@ -18,6 +18,7 @@ import {
 } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import { useVendorAuthStore } from '../../store/vendorAuthStore';
+import { matchesRealtimeOrder, useRealtimeStream } from '../../../../shared/utils/realtime';
 import {
     getVendorOrderById,
     updateVendorOrderStatus,
@@ -449,13 +450,23 @@ const OrderDetail = () => {
         (currentStatus === 'processing' && (isVendorManual || usesAdminRider)) ||
         currentStatus === 'shipped';
 
-    // Live updates while courier or manual rider is handling the parcel.
+    // Live updates via SSE realtime stream + 60s fallback while courier or manual rider is active.
+    useRealtimeStream(
+        'vendor',
+        (evt) => {
+            if (matchesRealtimeOrder(evt, order || id)) {
+                refresh().catch(() => {});
+            }
+        },
+        { enabled: Boolean(vendorId && id), events: ['order:update', 'return:update'] },
+    );
+
     useEffect(() => {
         if (!shouldAutoRefresh) return undefined;
         const t = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             refresh().catch(() => {});
-        }, 15000);
+        }, 60000);
         return () => clearInterval(t);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [shouldAutoRefresh, id]);

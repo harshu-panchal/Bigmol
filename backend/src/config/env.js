@@ -3,9 +3,6 @@ const requiredEnvVars = [
     'MONGO_URI',
     'JWT_SECRET',
     'JWT_REFRESH_SECRET',
-    'CLOUDINARY_CLOUD_NAME',
-    'CLOUDINARY_API_KEY',
-    'CLOUDINARY_API_SECRET',
     'FIREBASE_SERVICE_ACCOUNT',
 ];
 

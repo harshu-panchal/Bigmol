@@ -5,7 +5,7 @@ import Order from '../../../models/Order.model.js';
 import Product from '../../../models/Product.model.js';
 import Coupon from '../../../models/Coupon.model.js';
 import Commission from '../../../models/Commission.model.js';
-import ReturnRequest from '../../../models/ReturnRequest.model.js';
+import ReturnRequest, { ensureReturnIndexes } from '../../../models/ReturnRequest.model.js';
 import Admin from '../../../models/Admin.model.js';
 import DeliveryBoy from '../../../models/DeliveryBoy.model.js';
 import { generateOrderId } from '../../../utils/generateOrderId.js';
@@ -25,6 +25,7 @@ import {
     ONLINE_METHODS, PAYMENT_WINDOW_MS, cancelOrder as cancelOrderLifecycle, announceNewOrder, alertLowStock,
 } from '../../../services/orderLifecycle.service.js';
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
+import { emitOrderRealtime, emitReturnRealtime } from '../../../services/realtime.service.js';
 
 
 const resolveVariantSelection = (product, selectedVariant) => {
@@ -184,7 +185,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
         : `guest:${normalizedGuestEmail || normalizedGuestPhone || 'anonymous'}`;
 
     if (idempotencyKey) {
-        const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey })
+        const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey, status: { $ne: 'cancelled' } })
             .select('orderId total trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails')
             .lean();
         if (existingOrder) {
@@ -214,10 +215,9 @@ export const placeOrder = asyncHandler(async (req, res) => {
 
     // Live campaign discounts for everything in the cart, looked up once.
     const productIds = [...new Set(items.map((i) => String(i.productId)))];
-    const productDocs = await Product.find({ _id: { $in: productIds } }).populate(
-        'vendorId',
-        `commissionRate storeName status ${VENDOR_SHIPPING_FIELDS}`
-    );
+    const productDocs = await Product.find({ _id: { $in: productIds } })
+        .populate('vendorId', `commissionRate storeName status ${VENDOR_SHIPPING_FIELDS}`)
+        .lean();
     const productById = new Map(productDocs.map((p) => [String(p._id), p]));
     const basePriceMap = new Map(productDocs.map((p) => [String(p._id), Number(p.price || 0)]));
     const liveDiscounts = await campaignsForProducts(productIds, basePriceMap);
@@ -416,7 +416,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
             stockAlerts.length = 0;
 
             if (idempotencyKey) {
-                const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey })
+                const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey, status: { $ne: 'cancelled' } })
                     .select('orderId total trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails')
                     .session(session);
                 if (existingOrder) {
@@ -467,7 +467,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
 
             // 7. Deduct stock atomically to prevent oversell under concurrent checkout.
             for (const item of enrichedItems) {
-                const product = await Product.findById(item.productId).session(session);
+                const product = productById.get(String(item.productId));
                 if (!product) throw new ApiError(404, `Product context missing for ${item.name}.`);
 
                 const qty = Number(item.quantity || 0);
@@ -494,7 +494,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
                     baseFilter,
                     updatePayload,
                     { new: true, session }
-                );
+                ).select('name vendorId stock stockQuantity lowStockThreshold').lean();
 
                 if (!updatedProduct) {
                     throw new ApiError(409, `Insufficient stock while processing ${item.name}. Please refresh and try again.`);
@@ -505,12 +505,14 @@ export const placeOrder = asyncHandler(async (req, res) => {
                         ? 'out_of_stock'
                         : (updatedProduct.stockQuantity <= updatedProduct.lowStockThreshold ? 'low_stock' : 'in_stock');
 
-                await Product.updateOne(
-                    { _id: updatedProduct._id },
-                    { $set: { stock: nextStockState } },
-                    { session }
-                );
-                if (nextStockState !== 'in_stock' && nextStockState !== product.stock) stockAlerts.push(updatedProduct);
+                if (updatedProduct.stock !== nextStockState) {
+                    await Product.updateOne(
+                        { _id: updatedProduct._id },
+                        { $set: { stock: nextStockState } },
+                        { session }
+                    );
+                    if (nextStockState !== 'in_stock') stockAlerts.push(updatedProduct);
+                }
             }
 
             // 8. Record commissions
@@ -581,16 +583,18 @@ export const placeOrder = asyncHandler(async (req, res) => {
                 role: 'system',
                 reason: 'Payment gateway order initialization failed',
                 notify: false,
+                clearIdempotency: true,
             }).catch(() => {});
             throw new ApiError(502, 'Unable to initiate payment gateway. Your order was not charged.');
         }
     }
 
     if (!idempotentReplay && order) {
-        clearResponseCache();
+        clearResponseCache(['products']);
         alertLowStock(stockAlerts);
         // Online orders are announced once the payment is captured.
         if (!ONLINE_METHODS.includes(order.paymentMethod)) announceNewOrder(order);
+        emitOrderRealtime(order, { event: 'order_created' });
     }
 
     const responseStatus = idempotentReplay ? 200 : 201;
@@ -621,15 +625,23 @@ export const getUserOrders = asyncHandler(async (req, res) => {
     const numericPage = Math.max(1, Number(page) || 1);
     const numericLimit = Math.min(100, Math.max(1, Number(limit) || 10));
     const skip = (numericPage - 1) * numericLimit;
-    const orders = await Order.find({ userId: req.user.id }).sort({ createdAt: -1 }).skip(skip).limit(numericLimit);
-    const total = await Order.countDocuments({ userId: req.user.id });
+    const filter = { userId: req.user.id, isDeleted: { $ne: true } };
+    const [orders, total] = await Promise.all([
+        Order.find(filter)
+            .select('-deliveryOtpHash -deliveryOtpDebug -deliveryCode -vendorItems.deliveryOtpHash -vendorItems.deliveryOtpDebug -vendorItems.deliveryCode -vendorItems.sellerPickupOtpHash -vendorItems.sellerPickupCode')
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(numericLimit)
+            .lean(),
+        Order.countDocuments(filter),
+    ]);
     res.status(200).json(new ApiResponse(200, { orders, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Orders fetched.'));
 });
 
 // GET /api/user/orders/:id
 export const getOrderDetail = asyncHandler(async (req, res) => {
     const order = await Order.findOne({ orderId: req.params.id, userId: req.user.id })
-        .select('+deliveryCode')
+        .select('+deliveryCode +vendorItems.deliveryCode')
         .populate({
             path: 'deliveryBoyId',
             select: 'name phone avatar currentLocation status vehicleType vehicleNumber'
@@ -641,8 +653,20 @@ export const getOrderDetail = asyncHandler(async (req, res) => {
 
     if (!order) throw new ApiError(404, 'Order not found.');
     const data = order.toObject();
+    const hasAnyShippedGroup = (data.vendorItems || []).some((vi) => vi?.status === 'shipped');
     // The handover code is only useful (and only shown) while the parcel is on its way.
-    if (order.status !== 'shipped') delete data.deliveryCode;
+    if (order.status !== 'shipped' && !hasAnyShippedGroup) {
+        delete data.deliveryCode;
+    }
+    if (Array.isArray(data.vendorItems)) {
+        data.vendorItems = data.vendorItems.map((vi) => {
+            if (vi?.status !== 'shipped') {
+                const { deliveryCode, ...rest } = vi;
+                return rest;
+            }
+            return vi;
+        });
+    }
     res.status(200).json(new ApiResponse(200, data, 'Order detail fetched.'));
 });
 
@@ -691,9 +715,11 @@ const normalizeReturnRequest = (requestDoc) => {
     const request = typeof requestDoc?.toObject === 'function' ? requestDoc.toObject() : { ...requestDoc };
     const orderOrderId = request?.orderId?.orderId || '';
     const orderRefId = request?.orderId?._id || request?.orderId || null;
-    const pickupCode = request?.status === 'pickup_assigned' && request?.pickupOtpDebug
-        ? String(request.pickupOtpDebug)
+    const rawCode = request?.pickupCode || request?.pickupOtpDebug;
+    const pickupCode = request?.status === 'pickup_assigned' && rawCode
+        ? String(rawCode)
         : undefined;
+    delete request.pickupCode;
     delete request.pickupOtpDebug;
     delete request.pickupOtpHash;
     delete request.pickupOtpExpiry;
@@ -711,17 +737,9 @@ const normalizeReturnRequest = (requestDoc) => {
 
 // POST /api/user/orders/:id/returns
 export const createReturnRequest = asyncHandler(async (req, res) => {
+    await ensureReturnIndexes();
     const order = await Order.findOne({ orderId: req.params.id, userId: req.user.id });
     if (!order) throw new ApiError(404, 'Order not found.');
-    if (order.status !== 'delivered') {
-        throw new ApiError(400, 'Return can only be requested for delivered orders.');
-    }
-    const returnWindowDays = Number((await getSettings()).orders.returnWindowDays ?? 7);
-    const deliveredAt = order.deliveredAt ? new Date(order.deliveredAt) : null;
-    if (deliveredAt && Date.now() > deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000) {
-        const closed = new Date(deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000);
-        throw new ApiError(400, `Returns for this order closed on ${closed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} (${returnWindowDays} days after delivery).`);
-    }
 
     const requestedVendorId = String(req.body.vendorId || '').trim();
     const orderItems = Array.isArray(order.items) ? order.items : [];
@@ -738,10 +756,60 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
         throw new ApiError(400, 'Unable to resolve vendor for return request.');
     }
 
+    const vendorGroup = (order.vendorItems || []).find((g) => String(g.vendorId) === vendorId);
+    const isVendorDelivered = vendorGroup?.status === 'delivered' || order.status === 'delivered';
+    if (!isVendorDelivered) {
+        throw new ApiError(400, 'Return can only be requested for delivered items.');
+    }
+    const returnWindowDays = Number((await getSettings()).orders.returnWindowDays ?? 7);
+    const deliveredAtRaw = vendorGroup?.deliveredAt || order.deliveredAt;
+    const deliveredAt = deliveredAtRaw ? new Date(deliveredAtRaw) : null;
+    if (deliveredAt && Date.now() > deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000) {
+        const closed = new Date(deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000);
+        throw new ApiError(400, `Returns for this order closed on ${closed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} (${returnWindowDays} days after delivery).`);
+    }
+
     const vendorScopedItems = orderItems.filter((item) => String(item?.vendorId || '') === vendorId);
     if (vendorScopedItems.length === 0) {
         throw new ApiError(400, 'Selected vendor has no items in this order.');
     }
+
+    const existingOpen = await ReturnRequest.findOne({
+        orderId: order._id,
+        userId: req.user.id,
+        vendorId,
+        status: { $in: ['pending', 'approved', 'pickup_assigned', 'picked_up', 'processing'] },
+    });
+    if (existingOpen) {
+        throw new ApiError(409, 'An active return request already exists for this seller in the selected order.');
+    }
+
+    const priorCompleted = await ReturnRequest.find({
+        orderId: order._id,
+        userId: req.user.id,
+        vendorId,
+        status: 'completed',
+    }).select('items').lean();
+
+    if (priorCompleted.some((r) => !Array.isArray(r.items) || r.items.length === 0)) {
+        throw new ApiError(409, 'All items from this seller have already been returned.');
+    }
+
+    const returnedQtyByKey = new Map();
+    for (const r of priorCompleted) {
+        for (const it of r.items || []) {
+            const key = `${String(it.productId || '')}::${String(it.variantKey || '')}`;
+            returnedQtyByKey.set(key, (returnedQtyByKey.get(key) || 0) + Number(it.quantity || 0));
+            const fallbackKey = `${String(it.productId || '')}::*`;
+            returnedQtyByKey.set(fallbackKey, (returnedQtyByKey.get(fallbackKey) || 0) + Number(it.quantity || 0));
+        }
+    }
+    const alreadyReturnedFor = (orderItem) => {
+        const exactKey = `${String(orderItem.productId || '')}::${String(orderItem.variantKey || '')}`;
+        if (returnedQtyByKey.has(exactKey)) return returnedQtyByKey.get(exactKey);
+        if (!orderItem.variantKey) return returnedQtyByKey.get(`${String(orderItem.productId || '')}::*`) || 0;
+        return 0;
+    };
 
     const requestedItems = Array.isArray(req.body.items) ? req.body.items : [];
     const storeSettings = await getSettings();
@@ -764,9 +832,12 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
             }
 
             const requestedQty = Number(inputItem?.quantity || 0);
-            const maxQty = Number(orderItem?.quantity || 0);
-            if (!Number.isFinite(requestedQty) || requestedQty <= 0 || requestedQty > maxQty) {
-                throw new ApiError(400, `Invalid quantity for product ${orderItem.name || productId}.`);
+            const remainingQty = Math.max(0, Number(orderItem?.quantity || 0) - alreadyReturnedFor(orderItem));
+            if (remainingQty <= 0) {
+                throw new ApiError(409, `${orderItem.name || 'Item'} has already been returned.`);
+            }
+            if (!Number.isFinite(requestedQty) || requestedQty <= 0 || requestedQty > remainingQty) {
+                throw new ApiError(400, `Invalid quantity for ${orderItem.name || productId}. Max returnable: ${remainingQty}.`);
             }
 
             return {
@@ -779,14 +850,23 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
             };
         });
     } else {
-        normalizedItems = vendorScopedItems.map((item) => ({
-            productId: item.productId,
-            name: item.name,
-            quantity: Number(item.quantity || 1),
-            reason: String(req.body.reason || '').trim(),
-            ...(item.variant !== undefined ? { variant: item.variant } : {}),
-            ...(item.variantKey ? { variantKey: item.variantKey } : {}),
-        }));
+        normalizedItems = vendorScopedItems
+            .map((item) => {
+                const remainingQty = Math.max(0, Number(item.quantity || 1) - alreadyReturnedFor(item));
+                if (remainingQty <= 0) return null;
+                return {
+                    productId: item.productId,
+                    name: item.name,
+                    quantity: remainingQty,
+                    reason: String(req.body.reason || '').trim(),
+                    ...(item.variant !== undefined ? { variant: item.variant } : {}),
+                    ...(item.variantKey ? { variantKey: item.variantKey } : {}),
+                };
+            })
+            .filter(Boolean);
+        if (normalizedItems.length === 0) {
+            throw new ApiError(409, 'All items from this seller have already been returned.');
+        }
     }
 
     const returnProductIds = [...new Set(normalizedItems.map((i) => String(i.productId)).filter(Boolean))];
@@ -797,16 +877,6 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
         if (nonReturnable) {
             throw new ApiError(400, `${nonReturnable.name} is marked non-returnable.`);
         }
-    }
-
-    const existingOpen = await ReturnRequest.findOne({
-        orderId: order._id,
-        userId: req.user.id,
-        vendorId,
-        status: { $in: ['pending', 'approved', 'pickup_assigned', 'picked_up', 'processing', 'completed'] },
-    });
-    if (existingOpen) {
-        throw new ApiError(409, 'A return request already exists for this seller in the selected order.');
     }
 
     const orderSubtotal = Math.max(0, Number(order.subtotal || 0));
@@ -879,6 +949,9 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
         .populate('orderId', 'orderId total createdAt')
         .populate('vendorId', 'storeName email');
 
+    emitReturnRealtime(populated, { event: 'return_created', order });
+    emitOrderRealtime(order, { event: 'return_requested', vendorId });
+
     res.status(201).json(new ApiResponse(201, normalizeReturnRequest(populated), 'Return request submitted successfully.'));
 });
 
@@ -900,7 +973,7 @@ export const getUserReturnRequests = asyncHandler(async (req, res) => {
 
     const [requests, total] = await Promise.all([
         ReturnRequest.find(filter)
-            .select('+pickupOtpDebug')
+            .select('+pickupCode +pickupOtpDebug')
             .populate('orderId', 'orderId total createdAt')
             .populate('vendorId', 'storeName email')
             .populate('deliveryBoyId', 'name phone avatar vehicleType vehicleNumber')
@@ -924,7 +997,7 @@ export const getUserReturnRequests = asyncHandler(async (req, res) => {
 // GET /api/user/returns/:id
 export const getUserReturnRequestById = asyncHandler(async (req, res) => {
     const request = await ReturnRequest.findOne({ _id: req.params.id, userId: req.user.id })
-        .select('+pickupOtpDebug')
+        .select('+pickupCode +pickupOtpDebug')
         .populate('orderId', 'orderId total createdAt')
         .populate('vendorId', 'storeName email')
         .populate('deliveryBoyId', 'name phone avatar vehicleType vehicleNumber');

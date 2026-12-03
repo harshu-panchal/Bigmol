@@ -23,6 +23,7 @@ import { getPlaceholderImage } from '../../../shared/utils/helpers';
 import { useReturnStore } from '../../../shared/store/returnStore';
 import { useDeliveryStore } from '../../../shared/store/deliveryStore';
 import { FiTruck, FiUser } from 'react-icons/fi';
+import { matchesRealtimeOrder, matchesRealtimeReturn, useRealtimeStream } from '../../../shared/utils/realtime';
 
 const ACTIVE_RETURN_SHIPMENT = ['booked', 'in_transit', 'out_for_delivery'];
 
@@ -87,6 +88,24 @@ const ReturnRequestDetail = () => {
     }
   };
 
+  useRealtimeStream(
+    'admin',
+    (evt) => {
+      if (!matchesRealtimeReturn(evt, returnRequest || id) && !matchesRealtimeOrder(evt, returnRequest?.orderId)) {
+        return;
+      }
+      fetchReturnRequestById(id)
+        .then((data) => {
+          if (data) {
+            setReturnRequest(data);
+            setStatus(data.status);
+          }
+        })
+        .catch(() => {});
+    },
+    { enabled: Boolean(id), events: ['return:update', 'order:update'] },
+  );
+
   const hasActiveReturnShipment = ACTIVE_RETURN_SHIPMENT.includes(returnRequest?.shipment?.status);
   useEffect(() => {
     if (!hasActiveReturnShipment) return undefined;
@@ -99,7 +118,7 @@ const ReturnRequestDetail = () => {
           }
         })
         .catch(() => {});
-    }, 20000);
+    }, 60000);
     return () => clearInterval(t);
   }, [hasActiveReturnShipment, id, fetchReturnRequestById]);
 

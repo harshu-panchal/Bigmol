@@ -1,53 +1,37 @@
 import { useEffect } from 'react';
 import { Link, Outlet, useNavigate } from 'react-router-dom';
-import { FiArrowLeft, FiCreditCard, FiTag, FiTruck } from 'react-icons/fi';
+import { FiArrowLeft } from 'react-icons/fi';
 import { appLogo } from '../../data/logos';
+import AbstractWaveBg from '../../shared/components/Auth/AbstractWaveBg';
 import { IconButton } from '../ui';
-
-const FACTS = [
-  [FiTag, 'Independent sellers', 'Shop thousands of products from sellers across India.'],
-  [FiCreditCard, 'Pay how you like', 'UPI, cards, EMI or cash on delivery.'],
-  [FiTruck, 'Every order tracked', 'Follow each parcel from the seller to your door.'],
-];
 
 const AuthLayout = () => {
   const navigate = useNavigate();
   return (
-    <div className="min-h-screen bg-white grid md:grid-cols-[1fr_minmax(0,560px)] lg:grid-cols-[1fr_minmax(0,640px)]">
-      <div className="flex flex-col min-h-screen">
-        <header className="h-16 px-2 md:px-8 flex items-center justify-between" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
-          <IconButton icon={FiArrowLeft} label="Back" className="md:hidden" onClick={() => navigate(-1)} />
-          <Link to="/home" aria-label="BigMol home" className="hidden md:block">
-            {appLogo?.src ? <img src={appLogo.src} alt="BigMol" className="h-8 w-auto" /> : <span className="text-lg font-semibold">BigMol</span>}
-          </Link>
-          <Link to="/home" className="text-sm font-medium text-gray-700 hover:text-gray-900 px-3">
+    <div className="relative min-h-screen overflow-hidden bg-[#FAFAF8]">
+      <AbstractWaveBg />
+
+      <div className="relative z-10 flex flex-col min-h-screen">
+        <header className="h-16 px-3 md:px-8 flex items-center justify-between" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+          <div className="flex items-center gap-2">
+            <IconButton icon={FiArrowLeft} label="Back" className="md:hidden bg-white/90 border border-primary-100/80" onClick={() => navigate(-1)} />
+            <Link to="/home" aria-label="BigMol home" className="inline-flex items-center">
+              {appLogo?.src ? <img src={appLogo.src} alt="BigMol" className="h-7 sm:h-8 w-auto" /> : <span className="text-lg font-semibold">BigMol</span>}
+            </Link>
+          </div>
+          <Link
+            to="/home"
+            className="text-xs sm:text-sm font-medium text-gray-700 hover:text-primary-700 px-3.5 py-1.5 rounded-full bg-white/90 backdrop-blur-sm border border-primary-100/80 shadow-sm transition-colors"
+          >
             Continue browsing
           </Link>
         </header>
         <main id="main-content" className="flex-1 flex items-start md:items-center justify-center px-4 sm:px-6 pt-4 pb-12 min-w-0">
-          <div className="w-full max-w-[400px] min-w-0">
+          <div className="w-full max-w-[420px] min-w-0 bg-white/95 backdrop-blur-md border border-primary-100/90 rounded-3xl p-6 sm:p-8 shadow-[0_14px_40px_-16px_rgba(28,41,98,0.14)]">
             <Outlet />
           </div>
         </main>
       </div>
-      <aside aria-label="Store highlights" className="hidden md:flex flex-col justify-end bg-gray-100 border-l border-gray-200 p-12 lg:p-16">
-        <p className="text-[28px] leading-9 font-semibold text-gray-900 max-w-[420px]">
-          Independent sellers, one checkout
-        </p>
-        <ul className="mt-10 space-y-6 max-w-[420px]">
-          {FACTS.map(([Icon, title, body]) => (
-            <li key={title} className="flex gap-4">
-              <span className="w-10 h-10 rounded-xl bg-white border border-gray-200 flex items-center justify-center flex-shrink-0 text-gray-700">
-                <Icon aria-hidden />
-              </span>
-              <div>
-                <p className="text-[15px] font-medium text-gray-900">{title}</p>
-                <p className="text-sm text-gray-600 mt-0.5">{body}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </aside>
     </div>
   );
 };

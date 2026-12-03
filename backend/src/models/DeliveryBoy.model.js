@@ -69,6 +69,8 @@ deliveryBoySchema.methods.comparePassword = async function (candidatePassword) {
 };
 
 deliveryBoySchema.index({ isActive: 1, status: 1 });
+deliveryBoySchema.index({ applicationStatus: 1, isActive: 1, createdAt: -1 });
+deliveryBoySchema.index({ vendorId: 1, applicationStatus: 1, isActive: 1 });
 deliveryBoySchema.index({ vendorId: 1, createdAt: -1 });
 deliveryBoySchema.index({ phone: 1 });
 

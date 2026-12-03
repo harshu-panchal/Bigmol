@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { FiCheck, FiCopy, FiSearch, FiStar } from 'react-icons/fi';
 import api from '../../shared/utils/api';
 import { useCategoryStore } from '../../shared/store/categoryStore';
 import { formatPrice } from '../../shared/utils/helpers';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 import { asList, normalizeBrand, normalizeProducts, normalizeVendor, toId, unwrap } from '../lib/catalog';
 import { Container } from '../layout/StoreLayout';
 import { ListingView, NotFound } from '../components/Blocks';
@@ -57,7 +58,7 @@ export const CategoryPage = () => {
 
   const { data = [], isLoading } = useQuery({
     queryKey: ['category-products', id],
-    queryFn: async () => normalizeProducts(unwrap(await api.get('/products', { params: { category: id, page: 1, limit: 200, sort: 'newest' } }))?.products),
+    queryFn: async ({ signal }) => normalizeProducts(unwrap(await api.get('/products', { params: { category: id, page: 1, limit: 200, sort: 'newest' }, signal }))?.products),
   });
 
   return (
@@ -89,11 +90,19 @@ export const CategoryPage = () => {
 
 export const BrandPage = () => {
   const { id } = useParams();
+  const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ['brand-page', id],
     queryFn: async () => {
       const [brands, products] = await Promise.all([
-        api.get('/brands/all').then((r) => asList(unwrap(r)).map(normalizeBrand)).catch(() => []),
+        queryClient
+          .ensureQueryData({
+            queryKey: ['brands'],
+            queryFn: async ({ signal }) => unwrap(await api.get('/brands/all', { signal })),
+            staleTime: 30 * 60 * 1000,
+          })
+          .then((r) => asList(r).map(normalizeBrand))
+          .catch(() => []),
         fetchAllPages('/products', { brand: id, limit: 100, sort: 'newest' }),
       ]);
       return { brand: brands.find((b) => b.id === toId(id)) || null, products };
@@ -377,7 +386,7 @@ export const CampaignPage = () => {
       <PageHeader title={c?.name || 'Sale'} subtitle={subtitle} />
       <Container className="pt-4 lg:pt-0 pb-8">
         {heroImg ? (
-          <img src={heroImg} alt={c?.name || ''} className="w-full aspect-[16/9] sm:aspect-[3/1] max-h-[340px] object-cover rounded-2xl md:rounded-3xl mb-6 sm:mb-8" />
+          <img src={withMediaWidth(heroImg, 1280)} alt={c?.name || ''} className="w-full aspect-[16/9] sm:aspect-[3/1] max-h-[340px] object-cover rounded-2xl md:rounded-3xl mb-6 sm:mb-8" />
         ) : null}
         <ListingView products={data?.products || []} loading={isLoading} sale empty={emptyList('No products in this sale')} />
       </Container>

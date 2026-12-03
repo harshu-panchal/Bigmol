@@ -29,6 +29,7 @@ import { formatPrice } from "../../../../shared/utils/helpers";
 import { formatCurrency, formatDateTime } from "../../utils/adminHelpers";
 import { getAllOrders, deleteOrder, bulkUpdateOrderStatus, bulkDeleteOrders } from "../../services/adminService";
 import toast from "react-hot-toast";
+import { useRealtimeStream } from "../../../../shared/utils/realtime";
 
 // OrderItemsDropdown component
 const OrderItemsDropdown = ({ items, orderTotal }) => {
@@ -391,8 +392,8 @@ const AllOrders = () => {
 
   const [isLoading, setIsLoading] = useState(false);
 
-  const fetchOrders = useCallback(async () => {
-    setIsLoading(true);
+  const fetchOrders = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setIsLoading(true);
     try {
       const params = {
         status: selectedStatus === "all" ? undefined : selectedStatus,
@@ -421,13 +422,21 @@ const AllOrders = () => {
       console.error("Failed to fetch orders:", error);
       // adminService interceptor already handles error toasts
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   }, [selectedStatus, searchQuery, dateRange]);
 
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
+
+  useRealtimeStream(
+    "admin",
+    () => {
+      fetchOrders({ silent: true });
+    },
+    { enabled: true, events: ["order:update", "return:update"] },
+  );
 
   // Calculate order status counts
   const orderStats = useMemo(() => {

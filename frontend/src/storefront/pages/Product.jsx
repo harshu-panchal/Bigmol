@@ -18,12 +18,13 @@ import { Container } from '../layout/StoreLayout';
 import { NotFound, VariantPicker } from '../components/Blocks';
 import { ProductGrid } from '../components/ProductCard';
 import DeliveryCheck from '../components/DeliveryCheck';
-import { Button, Card, IconButton, Price, QtyStepper, SectionHeader, Skeleton, Textarea, Input, cx } from '../ui';
+import { Button, Card, IconButton, Price, QtyStepper, SectionHeader, Skeleton, Textarea, Input, cx, useIsDesktop } from '../ui';
 import { useStoreSettings } from '../lib/storeSettings';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 
 /* ---------------- Gallery ---------------- */
 
-const GalleryImage = ({ src, alt, className, priority = false }) => {
+const GalleryImage = ({ src, alt, className, priority = false, width = 800 }) => {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   if (!src || failed) {
@@ -35,11 +36,11 @@ const GalleryImage = ({ src, alt, className, priority = false }) => {
   }
   return (
     <img
-      src={src}
+      src={withMediaWidth(src, width)}
       alt={alt}
-      loading="eager"
+      loading={priority ? 'eager' : 'lazy'}
       fetchPriority={priority ? 'high' : 'auto'}
-      decoding="async"
+      decoding={priority ? 'sync' : 'async'}
       onError={() => setFailed(true)}
       className={cx('w-full h-full object-cover', className)}
     />
@@ -47,6 +48,7 @@ const GalleryImage = ({ src, alt, className, priority = false }) => {
 };
 
 const Gallery = ({ images, name }) => {
+  const isDesktop = useIsDesktop('(min-width: 768px)');
   const [active, setActive] = useState(0);
   const trackRef = useRef(null);
   useEffect(() => setActive(0), [images]);
@@ -66,10 +68,9 @@ const Gallery = ({ images, name }) => {
     }
   };
 
-  return (
-    <div className="md:flex md:gap-4">
-      {/* Mobile: swipeable strip */}
-      <div className="md:hidden relative">
+  if (!isDesktop) {
+    return (
+      <div className="relative">
         <div
           ref={trackRef}
           className="flex overflow-x-auto snap-x snap-mandatory scrollbar-hide bg-gray-100"
@@ -80,7 +81,7 @@ const Gallery = ({ images, name }) => {
         >
           {images.map((src, i) => (
             <div key={src + i} className="w-full flex-shrink-0 snap-center aspect-square">
-              <GalleryImage src={src} priority={i === 0} alt={i === 0 ? name : `${name} image ${i + 1}`} />
+              <GalleryImage src={src} priority={i === 0} width={800} alt={i === 0 ? name : `${name} image ${i + 1}`} />
             </div>
           ))}
         </div>
@@ -106,10 +107,13 @@ const Gallery = ({ images, name }) => {
           </>
         )}
       </div>
+    );
+  }
 
-      {/* Desktop: thumbnails + main */}
+  return (
+    <div className="flex gap-4">
       {images.length > 1 && (
-        <div className="hidden md:flex flex-col gap-3 w-20 flex-shrink-0">
+        <div className="flex flex-col gap-3 w-20 flex-shrink-0">
           {images.slice(0, 6).map((src, i) => (
             <button
               key={src + i}
@@ -122,13 +126,13 @@ const Gallery = ({ images, name }) => {
                 i === active ? 'border-gray-900' : 'border-transparent hover:border-gray-300',
               )}
             >
-              <GalleryImage src={src} alt="" />
+              <GalleryImage src={src} width={400} alt="" />
             </button>
           ))}
         </div>
       )}
-      <div className="hidden md:block flex-1 aspect-square rounded-3xl overflow-hidden bg-gray-100 border border-gray-200/70">
-        <GalleryImage src={images[active] || images[0]} priority={active === 0} alt={name} />
+      <div className="flex-1 aspect-square rounded-3xl overflow-hidden bg-gray-100 border border-gray-200/70">
+        <GalleryImage src={images[active] || images[0]} priority={active === 0} width={800} alt={name} />
       </div>
     </div>
   );
@@ -264,16 +268,27 @@ const Product = () => {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const { items, addItem, removeItem, updateQuantity } = useCartStore();
+  const items = useCartStore((s) => s.items);
+  const addItem = useCartStore((s) => s.addItem);
+  const removeItem = useCartStore((s) => s.removeItem);
+  const updateQuantity = useCartStore((s) => s.updateQuantity);
   const toggleCart = useUIStore((s) => s.toggleCart);
-  const { addItem: addToWishlist, removeItem: removeFromWishlist, isInWishlist } = useWishlistStore();
-  const { fetchReviews, sortReviews, addReview, reviews: reviewMap } = useReviewsStore();
+  const addToWishlist = useWishlistStore((s) => s.addItem);
+  const removeFromWishlist = useWishlistStore((s) => s.removeItem);
+  const wishlistItems = useWishlistStore((s) => s.items);
+  const wishlistFetched = useWishlistStore((s) => s.hasFetched);
+  const fetchReviews = useReviewsStore((s) => s.fetchReviews);
+  const sortReviews = useReviewsStore((s) => s.sortReviews);
+  const addReview = useReviewsStore((s) => s.addReview);
   const queryClient = useQueryClient();
 
   const { data, isLoading } = useQuery({
     queryKey: ['product', id],
-    queryFn: async () => {
-      const [detail, similar] = await Promise.allSettled([api.get(`/products/${id}`), api.get(`/similar/${id}`)]);
+    queryFn: async ({ signal }) => {
+      const [detail, similar] = await Promise.allSettled([
+        api.get(`/products/${id}`, { signal }),
+        api.get(`/similar/${id}`, { signal }),
+      ]);
       const product = detail.status === 'fulfilled' ? normalizeProduct(unwrap(detail.value)) : null;
       const related =
         similar.status === 'fulfilled'
@@ -320,12 +335,17 @@ const Product = () => {
     ? items.find((i) => String(i.id) === String(product.id) && getVariantSignature(i.variant || {}) === signature) || null
     : null;
   const inCart = Boolean(cartItem);
-  const saved = product ? isInWishlist(product.id) : false;
+  const saved = Boolean(
+    isAuthenticated &&
+      wishlistFetched &&
+      product &&
+      wishlistItems.some((item) => String(item.id) === String(product.id)),
+  );
   const { features, tax: taxSettings, reviews: reviewSettings } = useStoreSettings((st) => st.settings);
   const wishlistOn = features.wishlistEnabled !== false;
   const reviewsOn = features.reviewsEnabled !== false;
-  const reviews = product ? sortReviews(product.id, 'newest') : [];
-  void reviewMap;
+  const productReviews = useReviewsStore((s) => (product ? s.reviews[String(product.id)] : undefined));
+  const reviews = useMemo(() => (product ? sortReviews(product.id, 'newest') : []), [product, productReviews, sortReviews]);
 
   const { data: eligibility, refetch: refetchEligibility } = useQuery({
     queryKey: ['review-eligibility', product?.id, user?.id],

@@ -8,6 +8,7 @@ import { formatPrice } from '../../../shared/utils/helpers';
 import { formatVariantLabel } from '../../../shared/utils/variant';
 import PageTransition from '../../../shared/components/PageTransition';
 import LazyImage from '../../../shared/components/LazyImage';
+import { matchesRealtimeOrder, useRealtimeStream } from '../../../shared/utils/realtime';
 
 const MobileOrderConfirmation = () => {
   const { orderId } = useParams();
@@ -30,6 +31,16 @@ const MobileOrderConfirmation = () => {
       mounted = false;
     };
   }, [order, orderId, fetchOrderById]);
+
+  useRealtimeStream(
+    'user',
+    (evt) => {
+      if (orderId && matchesRealtimeOrder(evt, order || orderId)) {
+        fetchOrderById(orderId, { silent: true }).catch(() => null);
+      }
+    },
+    { enabled: Boolean(orderId) },
+  );
 
   useEffect(() => {
     if (!isResolving && !order) {

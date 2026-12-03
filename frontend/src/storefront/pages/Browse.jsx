@@ -35,8 +35,8 @@ export const CategoriesPage = () => {
   const { data: deptProducts = [], isLoading: deptLoading } = useQuery({
     queryKey: ['department-preview', current?.id],
     enabled: Boolean(current?.id),
-    queryFn: async () =>
-      normalizeProducts(unwrap(await api.get('/products', { params: { category: current.id, page: 1, limit: 8, sort: 'newest' } }))?.products),
+    queryFn: async ({ signal }) =>
+      normalizeProducts(unwrap(await api.get('/products', { params: { category: current.id, page: 1, limit: 8, sort: 'newest' }, signal }))?.products),
     staleTime: 2 * 60 * 1000,
   });
 

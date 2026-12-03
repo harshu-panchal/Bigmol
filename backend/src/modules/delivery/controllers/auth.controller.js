@@ -16,6 +16,7 @@ import {
     revokeMatchingRefreshSession,
     rotateRefreshSession,
 } from '../../../services/refreshToken.service.js';
+import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -189,6 +190,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
     deliveryBoy.refreshTokenHash = undefined;
     deliveryBoy.refreshTokenExpiresAt = undefined;
     await deliveryBoy.save();
+    invalidateAccountStatusCache('delivery', deliveryBoy._id);
 
     return res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
 });

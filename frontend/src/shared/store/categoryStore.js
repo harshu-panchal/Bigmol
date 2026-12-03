@@ -1,14 +1,9 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import {
-  getAllCategories,
-  getPublicCategories,
-  createCategory,
-  updateCategory,
-  deleteCategory,
-  reorderCategories as reorderCategoriesApi,
-} from '../../modules/Admin/services/adminService';
+import api from '../utils/api';
 import toast from 'react-hot-toast';
+
+const loadAdminService = () => import('../../modules/Admin/services/adminService');
 
 const parentOf = (cat) => {
   const p = typeof cat?.parentId === 'object' ? (cat.parentId?._id ?? cat.parentId?.id ?? null) : cat?.parentId;
@@ -56,8 +51,8 @@ export const useCategoryStore = create(
               typeof window !== 'undefined' &&
               window.location.pathname.startsWith('/admin');
             const response = isAdminArea
-              ? await getAllCategories()
-              : await getPublicCategories();
+              ? await (await loadAdminService()).getAllCategories()
+              : await api.get('/categories/all');
             const normalizedCategories = response.data.map(cat => ({
               ...cat,
               id: cat._id // Ensure UI compatibility by aliasing _id to id
@@ -92,6 +87,7 @@ export const useCategoryStore = create(
       createCategory: async (categoryData) => {
         set({ isLoading: true });
         try {
+          const { createCategory } = await loadAdminService();
           const response = await createCategory(categoryData);
           const newCategory = {
             ...response.data,
@@ -114,6 +110,7 @@ export const useCategoryStore = create(
       updateCategory: async (id, categoryData) => {
         set({ isLoading: true });
         try {
+          const { updateCategory } = await loadAdminService();
           const response = await updateCategory(id, categoryData);
           const updatedCategory = {
             ...response.data,
@@ -139,6 +136,7 @@ export const useCategoryStore = create(
       deleteCategory: async (id) => {
         set({ isLoading: true });
         try {
+          const { deleteCategory } = await loadAdminService();
           await deleteCategory(id);
           set((state) => ({
             categories: state.categories.filter((cat) => String(cat.id) !== String(id)),
@@ -158,6 +156,7 @@ export const useCategoryStore = create(
         try {
           // Sequentially delete for now, or updating backend to support bulk delete would be better
           // But to stick to constraints and existing service, we'll map
+          const { deleteCategory } = await loadAdminService();
           await Promise.all(ids.map(id => deleteCategory(id)));
 
           set((state) => ({
@@ -203,6 +202,7 @@ export const useCategoryStore = create(
       reorderCategories: async (categoryIds) => {
         set({ isLoading: true });
         try {
+          const { reorderCategories: reorderCategoriesApi } = await loadAdminService();
           const response = await reorderCategoriesApi(categoryIds);
           const normalizedCategories = (response.data || []).map((cat) => ({
             ...cat,

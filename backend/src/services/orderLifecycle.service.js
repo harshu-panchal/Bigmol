@@ -15,6 +15,7 @@ import crypto from 'crypto';
 import Order from '../models/Order.model.js';
 import Product from '../models/Product.model.js';
 import Commission from '../models/Commission.model.js';
+import Coupon from '../models/Coupon.model.js';
 import ApiError from '../utils/ApiError.js';
 import razorpayInstance from '../config/razorpay.js';
 import { sendEmail } from './email.service.js';
@@ -23,11 +24,23 @@ import { shiprocket } from './shiprocket.service.js';
 import { getSettings } from './settings.service.js';
 import { resolveOrderItemVariantKey, getActualStockKey } from '../utils/variantStock.js';
 import { clearResponseCache } from '../middlewares/responseCache.js';
+import { emitOrderRealtime } from './realtime.service.js';
 
 export const ONLINE_METHODS = ['card', 'emi', 'upi', 'wallet', 'bank', 'online'];
 export const PAYMENT_WINDOW_MS = 30 * 60 * 1000;
 const DELIVERY_CODE_TTL_MS = 72 * 60 * 60 * 1000;
+const STALE_REFUND_PROCESSING_MS = 5 * 60 * 1000;
 const IS_PRODUCTION = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+
+export const isRefundActionable = (refund, now = Date.now()) => {
+    const status = String(refund?.status || 'pending');
+    if (status === 'pending' || status === 'failed') return true;
+    if (status === 'processing') {
+        if (!refund?.processingStartedAt) return true;
+        return now - new Date(refund.processingStartedAt).getTime() > STALE_REFUND_PROCESSING_MS;
+    }
+    return false;
+};
 
 const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const toObjectId = (id) => (id && mongoose.isValidObjectId(id) ? id : undefined);
@@ -117,14 +130,20 @@ const stockState = (product) =>
 
 /** Put ordered quantities back on the shelf (product total and the variant). */
 export const restockItems = async (items = [], session = null) => {
+    const productIds = [...new Set((items || []).map((i) => i?.productId).filter(Boolean).map(String))];
+    const snapshots = productIds.length
+        ? await Product.find({ _id: { $in: productIds } })
+            .select('variants.stockMap variants.prices stock')
+            .session(session)
+            .lean()
+        : [];
+    const snapshotById = new Map(snapshots.map((p) => [String(p._id), p]));
+
     for (const item of items) {
         const quantity = Number(item?.quantity || 0);
         if (!item?.productId || quantity <= 0) continue;
 
-        const snapshot = await Product.findById(item.productId)
-            .select('variants.stockMap variants.prices')
-            .session(session)
-            .lean();
+        const snapshot = snapshotById.get(String(item.productId));
         if (!snapshot) continue;
 
         const resolvedKey = resolveOrderItemVariantKey(snapshot, item);
@@ -132,11 +151,18 @@ export const restockItems = async (items = [], session = null) => {
         const inc = { stockQuantity: quantity };
         if (variantKey) inc[`variants.stockMap.${variantKey}`] = quantity;
 
-        const product = await Product.findByIdAndUpdate(item.productId, { $inc: inc }, { new: true, session });
+        const product = await Product.findByIdAndUpdate(
+            item.productId,
+            { $inc: inc },
+            { new: true, session }
+        ).select('stock stockQuantity lowStockThreshold').lean();
         if (!product) continue;
-        await Product.updateOne({ _id: product._id }, { $set: { stock: stockState(product) } }, { session });
+        const nextStock = stockState(product);
+        if (product.stock !== nextStock) {
+            await Product.updateOne({ _id: product._id }, { $set: { stock: nextStock } }, { session });
+        }
     }
-    clearResponseCache();
+    clearResponseCache(['products']);
 };
 
 const cancelCommissions = (orderId, vendorId, session) =>
@@ -250,7 +276,7 @@ export const queueRefund = (order, { amount, reason, vendorId, role } = {}) => {
     return order.refunds[order.refunds.length - 1];
 };
 
-const syncRefundPaymentStatus = (order) => {
+export const syncRefundPaymentStatus = (order) => {
     const processed = round2(
         (order.refunds || []).filter((r) => r.status === 'processed').reduce((s, r) => s + Number(r.amount || 0), 0),
     );
@@ -263,22 +289,43 @@ const syncRefundPaymentStatus = (order) => {
 };
 
 /**
- * Sends pending/failed refunds to Razorpay and saves the order.
+ * Sends pending/failed/stale-processing refunds to Razorpay and saves the order.
  * Refunds with no gateway payment id stay `pending` for an admin to settle by hand.
  */
 export const processRefunds = async (order, { only } = {}) => {
     // Save any newly pushed subdocuments or order status changes first so refund _ids exist in MongoDB.
     await order.save();
 
+    const nowMs = Date.now();
     const targets = (order.refunds || []).filter(
-        (r) => ['pending', 'failed'].includes(r.status) && (!only || String(r._id) === String(only)),
+        (r) => isRefundActionable(r, nowMs) && (!only || String(r._id) === String(only)),
     );
     if (targets.length && order.razorpayPaymentId) {
+        const staleBefore = new Date(nowMs - STALE_REFUND_PROCESSING_MS);
         for (const refund of targets) {
             // Atomically claim the refund slot so concurrent webhooks/admins never trigger two gateway refunds.
             const claimed = await Order.findOneAndUpdate(
-                { _id: order._id, 'refunds._id': refund._id, 'refunds.status': { $in: ['pending', 'failed'] } },
-                { $set: { 'refunds.$.status': 'processing', 'refunds.$.error': undefined } },
+                {
+                    _id: order._id,
+                    refunds: {
+                        $elemMatch: {
+                            _id: refund._id,
+                            $or: [
+                                { status: { $in: ['pending', 'failed'] } },
+                                { status: 'processing', processingStartedAt: { $lte: staleBefore } },
+                                { status: 'processing', processingStartedAt: { $exists: false } },
+                                { status: 'processing', processingStartedAt: null },
+                            ],
+                        },
+                    },
+                },
+                {
+                    $set: {
+                        'refunds.$.status': 'processing',
+                        'refunds.$.processingStartedAt': new Date(),
+                        'refunds.$.error': undefined,
+                    },
+                },
                 { new: true },
             );
             if (!claimed) continue;
@@ -291,6 +338,7 @@ export const processRefunds = async (order, { only } = {}) => {
                 refund.status = 'processed';
                 refund.razorpayRefundId = result?.id;
                 refund.processedAt = new Date();
+                refund.processingStartedAt = undefined;
                 refund.error = undefined;
                 await Order.updateOne(
                     { _id: order._id, 'refunds._id': refund._id },
@@ -299,6 +347,7 @@ export const processRefunds = async (order, { only } = {}) => {
                             'refunds.$.status': 'processed',
                             'refunds.$.razorpayRefundId': result?.id,
                             'refunds.$.processedAt': refund.processedAt,
+                            'refunds.$.processingStartedAt': undefined,
                             'refunds.$.error': undefined,
                         },
                     },
@@ -306,10 +355,17 @@ export const processRefunds = async (order, { only } = {}) => {
             } catch (err) {
                 const errMsg = String(err?.error?.description || err?.message || 'Refund failed').slice(0, 300);
                 refund.status = 'failed';
+                refund.processingStartedAt = undefined;
                 refund.error = errMsg;
                 await Order.updateOne(
                     { _id: order._id, 'refunds._id': refund._id },
-                    { $set: { 'refunds.$.status': 'failed', 'refunds.$.error': errMsg } },
+                    {
+                        $set: {
+                            'refunds.$.status': 'failed',
+                            'refunds.$.processingStartedAt': undefined,
+                            'refunds.$.error': errMsg,
+                        },
+                    },
                 );
                 console.error(`[refund] ${order.orderId}: ${errMsg}`);
             }
@@ -318,11 +374,13 @@ export const processRefunds = async (order, { only } = {}) => {
         if (fresh) {
             syncRefundPaymentStatus(fresh);
             await fresh.save();
+            emitOrderRealtime(fresh, { event: 'refund_updated' });
             return fresh;
         }
     } else {
         syncRefundPaymentStatus(order);
         await order.save();
+        emitOrderRealtime(order, { event: 'refund_updated' });
     }
     return order;
 };
@@ -334,6 +392,7 @@ export const markRefundProcessed = (order, refundId, { actorId, note } = {}) => 
     if (refund.status === 'processed') return refund;
     refund.status = 'processed';
     refund.processedAt = new Date();
+    refund.processingStartedAt = undefined;
     refund.error = undefined;
     recordHistory(order, { scope: 'payment', to: 'refund_processed', role: 'admin', actorId, note: note || 'Refund settled manually' });
     syncRefundPaymentStatus(order);
@@ -344,10 +403,16 @@ export const markRefundProcessed = (order, refundId, { actorId, note } = {}) => 
 
 const rupees = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
+let activeAdminIdsCache = { at: 0, ids: [] };
+
 const notifyAdmins = async (title, message, data = {}) => {
-    const admins = await mongoose.model('Admin').find({ isActive: { $ne: false } }).select('_id').lean();
+    const now = Date.now();
+    if (!activeAdminIdsCache.ids.length || now - activeAdminIdsCache.at > 60_000) {
+        const admins = await mongoose.model('Admin').find({ isActive: { $ne: false } }).select('_id').lean();
+        activeAdminIdsCache = { at: now, ids: admins.map((a) => a._id) };
+    }
     await Promise.allSettled(
-        admins.map((a) => createNotification({ recipientId: a._id, recipientType: 'admin', title, message, type: 'order', data })),
+        activeAdminIdsCache.ids.map((id) => createNotification({ recipientId: id, recipientType: 'admin', title, message, type: 'order', data })),
     );
 };
 
@@ -448,6 +513,7 @@ export const noteReturnApproved = async (request, { role, actorId, note } = {}) 
         note: note || 'Return approved — the seller will arrange pickup',
     });
     await order.save();
+    emitOrderRealtime(order, { event: 'return_approved', vendorId: request.vendorId });
     return order;
 };
 
@@ -491,11 +557,43 @@ export const completeReturn = async (request, { role, actorId } = {}) => {
     });
 
     const ReturnRequest = mongoose.model('ReturnRequest');
-    const completed = await ReturnRequest.find({ orderId: order._id, status: 'completed' }).select('vendorId').lean();
-    const done = new Set(completed.map((r) => String(r.vendorId || '')));
-    done.add(vendorId);
-    const sellers = [...new Set((order.vendorItems || []).map((g) => String(g.vendorId)))];
-    if (sellers.length && sellers.every((id) => done.has(id)) && !['cancelled', 'returned'].includes(order.status)) {
+    const completed = await ReturnRequest.find({ orderId: order._id, status: 'completed' })
+        .select('vendorId items')
+        .lean();
+    const allCompleted = [...completed.filter((r) => String(r._id) !== String(request._id)), request];
+    const completedByVendor = new Map();
+    for (const r of allCompleted) {
+        const vid = String(r.vendorId || '');
+        if (!vid) continue;
+        completedByVendor.set(vid, [...(completedByVendor.get(vid) || []), r]);
+    }
+    const activeGroups = (order.vendorItems || []).filter((g) => g.status !== 'cancelled');
+    const allVendorsReturned = activeGroups.length > 0 && activeGroups.every((g) => {
+        const vid = String(g.vendorId || '');
+        const reqs = completedByVendor.get(vid) || [];
+        if (!reqs.length) return false;
+        // Legacy requests without item breakdown represent full-vendor returns.
+        if (reqs.some((r) => !Array.isArray(r.items) || r.items.length === 0)) return true;
+        const orderedItems = (g.items && g.items.length ? g.items : (order.items || []).filter((it) => String(it.vendorId) === vid));
+        const returnedMap = new Map();
+        for (const r of reqs) {
+            for (const it of r.items || []) {
+                const key = `${String(it.productId || '')}::${String(it.variantKey || '')}`;
+                returnedMap.set(key, (returnedMap.get(key) || 0) + Number(it.quantity || 0));
+                const anyKey = `${String(it.productId || '')}::*`;
+                returnedMap.set(anyKey, (returnedMap.get(anyKey) || 0) + Number(it.quantity || 0));
+            }
+        }
+        return orderedItems.every((oi) => {
+            const exactKey = `${String(oi.productId || '')}::${String(oi.variantKey || '')}`;
+            const retQty = returnedMap.has(exactKey)
+                ? returnedMap.get(exactKey)
+                : (!oi.variantKey ? (returnedMap.get(`${String(oi.productId || '')}::*`) || 0) : 0);
+            return retQty >= Number(oi.quantity || 0);
+        });
+    });
+
+    if (allVendorsReturned && !['cancelled', 'returned'].includes(order.status)) {
         recordHistory(order, { from: order.status, to: 'returned', role, actorId, note: 'All items returned' });
         order.status = 'returned';
         if (!isOnlinePayment(order) && order.paymentStatus === 'paid') {
@@ -506,6 +604,7 @@ export const completeReturn = async (request, { role, actorId } = {}) => {
     }
 
     const savedOrder = await processRefunds(order); // saves the order; online refunds go to Razorpay here
+    emitOrderRealtime(savedOrder || order, { event: 'return_completed', vendorId });
     if (!refund) return request.refundStatus || 'pending';
     const saved = savedOrder?.refunds?.id(refund._id);
     return saved?.status === 'processed' ? 'processed' : saved?.status === 'failed' ? 'failed' : 'pending';
@@ -540,6 +639,42 @@ export const clearDeliveryCode = (order) => {
     order.deliveryOtpSentAt = undefined;
     order.deliveryOtpAttempts = 0;
     order.deliveryOtpDebug = undefined;
+};
+
+export const issueGroupDeliveryCode = (group, explicitCode = null) => {
+    const code = explicitCode || String(crypto.randomInt(100000, 1000000));
+    group.deliveryOtpHash = hashDeliveryOtp(code);
+    group.deliveryCode = code;
+    group.deliveryOtpExpiry = new Date(Date.now() + DELIVERY_CODE_TTL_MS);
+    group.deliveryOtpSentAt = new Date();
+    group.deliveryOtpAttempts = 0;
+    group.deliveryOtpVerifiedAt = undefined;
+    if (!IS_PRODUCTION) group.deliveryOtpDebug = code;
+    return code;
+};
+
+export const clearGroupDeliveryCode = (group) => {
+    group.deliveryOtpVerifiedAt = new Date();
+    group.deliveryOtpHash = undefined;
+    group.deliveryCode = undefined;
+    group.deliveryOtpExpiry = undefined;
+    group.deliveryOtpSentAt = undefined;
+    group.deliveryOtpAttempts = 0;
+    group.deliveryOtpDebug = undefined;
+};
+
+/**
+ * Multi-vendor orders with independent sellers/riders get isolated per-group
+ * customer delivery OTPs so one rider cannot lock out or consume another's OTP.
+ */
+export const usesPerGroupDeliveryOtp = (order) => {
+    const active = (order?.vendorItems || []).filter((g) => g.status !== 'cancelled');
+    if (active.length <= 1) return false;
+    const riderIds = new Set(active.map((g) => String(g.deliveryBoyId || order.deliveryBoyId || '')).filter(Boolean));
+    if (riderIds.size > 1) return true;
+    const hasVendorScopedManual = active.some((g) => Boolean(g.deliveryBoyId || g.deliveryMethod === 'manual'));
+    const allShareSingleRider = riderIds.size === 1 && active.every((g) => String(g.deliveryBoyId || order.deliveryBoyId || '') === [...riderIds][0]);
+    return hasVendorScopedManual && !allShareSingleRider;
 };
 
 export const sendDeliveryCodeEmail = async (order, code) => {
@@ -601,10 +736,28 @@ export const sendSellerPickupCodeEmail = async (vendorEmail, order, code) => {
 /* ---------------- Status changes ---------------- */
 
 const setGroups = (order, mapper) => {
-    order.vendorItems = (order.vendorItems || []).map((vi) => {
-        const plain = typeof vi.toObject === 'function' ? vi.toObject() : vi;
-        return mapper(plain) || plain;
-    });
+    const list = order.vendorItems || [];
+    for (let i = 0; i < list.length; i += 1) {
+        const current = list[i];
+        const plain = typeof current?.toObject === 'function' ? current.toObject() : current;
+        const next = mapper(plain);
+        if (!next || next === plain) continue;
+        if (typeof current?.set === 'function') {
+            for (const [k, v] of Object.entries(next)) {
+                if (k === '_id') continue;
+                const hadKey = Object.prototype.hasOwnProperty.call(plain, k);
+                if (v === undefined) {
+                    if (!hadKey || plain[k] !== undefined) {
+                        current.set(k, undefined);
+                    }
+                } else if (plain[k] !== v) {
+                    current[k] = v;
+                }
+            }
+        } else {
+            list[i] = next;
+        }
+    }
 };
 
 /** Side effects of the order entering a status. Returns a new delivery code if one was issued. */
@@ -615,7 +768,9 @@ const enterOrderStatus = (order, next) => {
         order.deliveryBoyId
         || (order.vendorItems || []).some((g) => g?.deliveryBoyId || g?.deliveryMethod === 'manual')
     );
-    if (next === 'shipped' && hasRiderOrManual && !order.deliveryOtpHash) deliveryCode = issueDeliveryCode(order);
+    if (next === 'shipped' && hasRiderOrManual && !order.deliveryOtpHash && !usesPerGroupDeliveryOtp(order)) {
+        deliveryCode = issueDeliveryCode(order);
+    }
     if (next === 'delivered') {
         order.deliveredAt = new Date();
         if (['cod', 'cash'].includes(order.paymentMethod) && order.paymentStatus !== 'paid') {
@@ -643,7 +798,11 @@ export const applyOrderStatus = (order, next, { role, actorId, reason } = {}) =>
         if (['cancelled'].includes(g.status)) return g;
         if (next === 'processing' && g.status === 'pending') return { ...g, status: 'processing', acceptedAt: g.acceptedAt || now };
         if (next === 'shipped' && ['pending', 'processing'].includes(g.status)) return { ...g, status: 'shipped', shippedAt: g.shippedAt || now };
-        if (next === 'delivered' && g.status !== 'delivered') return { ...g, status: 'delivered', deliveredAt: g.deliveredAt || now };
+        if (next === 'delivered' && g.status !== 'delivered') {
+            const nextGroup = { ...g, status: 'delivered', deliveredAt: g.deliveredAt || now };
+            clearGroupDeliveryCode(nextGroup);
+            return nextGroup;
+        }
         return g;
     });
     order.status = next;
@@ -690,12 +849,21 @@ export const applyVendorStatus = (order, vendorId, next, { actorId, note } = {})
     const from = order.status;
     const derived = deriveOrderStatus(order.vendorItems, from);
     let deliveryCode = null;
+    if (next === 'shipped' && (order.deliveryBoyId || group.deliveryBoyId || group.deliveryMethod === 'manual')) {
+        if (usesPerGroupDeliveryOtp(order)) {
+            const target = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(vendorId));
+            if (target && !target.deliveryOtpHash) deliveryCode = issueGroupDeliveryCode(target);
+        }
+    }
     if (derived !== from) {
         order.status = derived;
         recordHistory(order, { from, to: derived, role: 'system', note: 'All sellers updated' });
-        deliveryCode = enterOrderStatus(order, derived);
+        const rootCode = enterOrderStatus(order, derived);
+        if (!deliveryCode) deliveryCode = rootCode;
     } else if (
         next === 'shipped'
+        && !deliveryCode
+        && !usesPerGroupDeliveryOtp(order)
         && (order.deliveryBoyId || group.deliveryBoyId || group.deliveryMethod === 'manual')
         && !order.deliveryOtpHash
     ) {
@@ -891,6 +1059,9 @@ export const verifySellerPickupAndShip = (order, deliveryBoyId, otp, { actorId }
     }
 
     const matchedIds = new Set(matched.map((g) => String(g.vendorId)));
+    const perGroupOtpMode = usesPerGroupDeliveryOtp(order);
+    const sharedGroupCode = perGroupOtpMode ? String(crypto.randomInt(100000, 1000000)) : null;
+    let issuedGroupCode = null;
     const updatedVendorIds = [];
     setGroups(order, (g) => {
         if (!matchedIds.has(String(g.vendorId))) return g;
@@ -915,18 +1086,27 @@ export const verifySellerPickupAndShip = (order, deliveryBoyId, otp, { actorId }
                 dispatchedAt: g.manualDelivery?.dispatchedAt || now,
             },
         };
+        if (perGroupOtpMode && !nextGroup.deliveryOtpHash) {
+            issuedGroupCode = issueGroupDeliveryCode(nextGroup, sharedGroupCode);
+        }
         clearSellerPickupCode(nextGroup);
         return nextGroup;
     });
 
     const from = String(order.status || 'pending');
     const derived = deriveOrderStatus(order.vendorItems, from);
-    let deliveryCode = null;
+    let deliveryCode = issuedGroupCode;
     if (derived !== from) {
         order.status = derived;
         recordHistory(order, { from, to: derived, role: 'delivery', actorId, note: 'Picked up from seller' });
-        deliveryCode = enterOrderStatus(order, derived);
-    } else if (!order.deliveryOtpHash) {
+        if (perGroupOtpMode) {
+            if (derived === 'delivered') clearDeliveryCode(order);
+            else if (derived === 'shipped') emailStatusChange(order, 'shipped');
+        } else {
+            const rootCode = enterOrderStatus(order, derived);
+            if (!deliveryCode) deliveryCode = rootCode;
+        }
+    } else if (!perGroupOtpMode && !order.deliveryOtpHash) {
         deliveryCode = issueDeliveryCode(order);
     }
 
@@ -974,6 +1154,9 @@ export const applyDeliveryProgress = (order, deliveryBoyId, next, { actorId, rea
 
     const now = new Date();
     const updatedVendorIds = [];
+    const perGroupOtpMode = usesPerGroupDeliveryOtp(order);
+    const sharedGroupCode = next === 'shipped' && perGroupOtpMode ? String(crypto.randomInt(100000, 1000000)) : null;
+    let issuedGroupCode = null;
     setGroups(order, (g) => {
         const vid = String(g.vendorId);
         if (!targetVendorIds.has(vid)) return g;
@@ -988,7 +1171,7 @@ export const applyDeliveryProgress = (order, deliveryBoyId, next, { actorId, rea
             actorId,
             note: reason,
         });
-        return {
+        const nextGroup = {
             ...g,
             status: next,
             ...(next === 'shipped' ? { acceptedAt: g.acceptedAt || now, shippedAt: g.shippedAt || now } : {}),
@@ -999,17 +1182,29 @@ export const applyDeliveryProgress = (order, deliveryBoyId, next, { actorId, rea
                 ...(next === 'delivered' ? { deliveredAt: now } : {}),
             },
         };
+        if (next === 'shipped' && perGroupOtpMode && !nextGroup.deliveryOtpHash) {
+            issuedGroupCode = issueGroupDeliveryCode(nextGroup, sharedGroupCode);
+        }
+        if (next === 'delivered') {
+            clearGroupDeliveryCode(nextGroup);
+        }
+        return nextGroup;
     });
 
     const from = String(order.status || 'pending');
     const derived = deriveOrderStatus(order.vendorItems, from);
-    let deliveryCode = null;
+    let deliveryCode = issuedGroupCode;
     if (derived !== from) {
         order.status = derived;
         recordHistory(order, { from, to: derived, role: 'delivery', actorId, note: reason });
-        deliveryCode = enterOrderStatus(order, derived);
+        if (perGroupOtpMode && derived === 'shipped') {
+            emailStatusChange(order, 'shipped');
+        } else {
+            const rootCode = enterOrderStatus(order, derived);
+            if (!deliveryCode) deliveryCode = rootCode;
+        }
         if (derived === 'delivered') clearDeliveryCode(order);
-    } else if (next === 'shipped' && !order.deliveryOtpHash) {
+    } else if (next === 'shipped' && !perGroupOtpMode && !order.deliveryOtpHash) {
         deliveryCode = issueDeliveryCode(order);
     }
     return { changed: true, deliveryCode, updatedVendorIds };
@@ -1034,7 +1229,7 @@ export const applyManualVendorDeliveryCompletion = (order, vendorId, { actorId, 
     const now = new Date();
     setGroups(order, (g) => {
         if (String(g.vendorId) !== String(vendorId)) return g;
-        return {
+        const nextGroup = {
             ...g,
             status: 'delivered',
             shippedAt: g.shippedAt || now,
@@ -1044,6 +1239,8 @@ export const applyManualVendorDeliveryCompletion = (order, vendorId, { actorId, 
                 deliveredAt: now,
             },
         };
+        clearGroupDeliveryCode(nextGroup);
+        return nextGroup;
     });
     recordHistory(order, { scope: 'vendor', vendorId, from: 'shipped', to: 'delivered', role: 'vendor', actorId, note: note || 'Manual delivery completed with customer code' });
 
@@ -1120,7 +1317,7 @@ const notifyCancelled = (order, reason, { exclude = [] } = {}) => {
     if (order.userId && !exclude.includes('user')) {
         tasks.push(createNotification({ recipientId: order.userId, recipientType: 'user', title: 'Order cancelled', message, type: 'order', data: { orderId: String(order.orderId), status: 'cancelled' } }));
     }
-    if (!exclude.includes('vendor') && !(order.paymentStatus === 'pending' && isOnlinePayment(order))) {
+    if (!exclude.includes('vendor') && !isAwaitingPayment(order)) {
         [...new Set((order.vendorItems || []).map((vi) => String(vi.vendorId)))].forEach((vendorId) =>
             tasks.push(createNotification({ recipientId: vendorId, recipientType: 'vendor', title: 'Order cancelled', message, type: 'order', data: { orderId: String(order.orderId), status: 'cancelled' } })),
         );
@@ -1135,6 +1332,111 @@ const notifyCancelled = (order, reason, { exclude = [] } = {}) => {
         });
     }
     return Promise.allSettled(tasks);
+};
+
+const restoreCouponUsage = async (order, session) => {
+    if (!order?.couponCode || order?.couponRestored) return;
+    const code = String(order.couponCode).toUpperCase().trim();
+    if (!code) return;
+    await Coupon.updateOne(
+        { code, usedCount: { $gt: 0 } },
+        { $inc: { usedCount: -1 } },
+        { session },
+    );
+    if (order.userId) {
+        await Coupon.updateOne(
+            { code, 'usedBy.userId': order.userId, 'usedBy.count': { $gt: 0 } },
+            { $inc: { 'usedBy.$.count': -1 } },
+            { session },
+        );
+    }
+    order.couponRestored = true;
+};
+
+/* ---------------- Multi-vendor COD cash accounting ---------------- */
+
+export const isCodOrder = (order) => ['cod', 'cash'].includes(String(order?.paymentMethod || '').toLowerCase());
+
+export const isGroupCashSettled = (order, group) =>
+    Boolean(group?.isCashSettled || order?.isCashSettled);
+
+/**
+ * Exact COD cash owed for each vendor group on an order.
+ * For uncancelled single/multi-vendor orders, adjusts the last active group so the sum equals `order.total`.
+ */
+export const computeVendorCodAmounts = (order) => {
+    const groups = Array.isArray(order?.vendorItems) ? order.vendorItems : [];
+    const map = new Map();
+    if (!groups.length || !isCodOrder(order)) return map;
+
+    const active = groups.filter((g) => g.status !== 'cancelled');
+    if (groups.length === 1 && active.length === 1) {
+        map.set(String(active[0].vendorId), round2(order.total || 0));
+        return map;
+    }
+
+    const orderSub = Number(order.subtotal || 0);
+    const expectedWithoutTax =
+        orderSub -
+        Number(order.discount || 0) +
+        Number(order.shipping || 0) +
+        Number(order.codCharge || 0);
+    const taxWasExclusive = Number(order.total || 0) - expectedWithoutTax > 0.05;
+
+    let running = 0;
+    for (let i = 0; i < active.length; i += 1) {
+        const g = active[i];
+        const sub = Number(g.subtotal || 0);
+        const discountShare = orderSub > 0 ? (Number(order.discount || 0) * sub) / orderSub : 0;
+        const taxShare = taxWasExclusive ? Number(g.tax || 0) : 0;
+        let amt = round2(Math.max(0, sub - discountShare + Number(g.shipping || 0) + Number(g.codCharge || 0) + taxShare));
+        if (active.length === groups.length && i === active.length - 1) {
+            amt = round2(Math.max(0, Number(order.total || 0) - running));
+        }
+        running = round2(running + amt);
+        map.set(String(g.vendorId), amt);
+    }
+    return map;
+};
+
+export const getRiderCodSummaryForOrder = (order, riderId) => {
+    const rid = String(riderId || '');
+    if (!rid || !isCodOrder(order) || order?.isDeleted) {
+        return { deliveredCount: 0, unsettledAmount: 0, settledAmount: 0, unsettledVendorIds: [] };
+    }
+    const groups = Array.isArray(order.vendorItems) ? order.vendorItems : [];
+    if (!groups.length) {
+        if (String(order.deliveryBoyId || '') !== rid || order.status !== 'delivered') {
+            return { deliveredCount: 0, unsettledAmount: 0, settledAmount: 0, unsettledVendorIds: [] };
+        }
+        const total = round2(order.total || 0);
+        return {
+            deliveredCount: 1,
+            unsettledAmount: order.isCashSettled ? 0 : total,
+            settledAmount: order.isCashSettled ? total : 0,
+            unsettledVendorIds: order.isCashSettled ? [] : ['__root__'],
+        };
+    }
+
+    const amounts = computeVendorCodAmounts(order);
+    let deliveredCount = 0;
+    let unsettledAmount = 0;
+    let settledAmount = 0;
+    const unsettledVendorIds = [];
+
+    for (const g of groups) {
+        const groupRider = g.deliveryBoyId ? String(g.deliveryBoyId) : String(order.deliveryBoyId || '');
+        if (groupRider !== rid || g.status !== 'delivered') continue;
+        deliveredCount += 1;
+        const amt = Number(amounts.get(String(g.vendorId)) || 0);
+        if (isGroupCashSettled(order, g)) {
+            settledAmount = round2(settledAmount + amt);
+        } else {
+            unsettledAmount = round2(unsettledAmount + amt);
+            unsettledVendorIds.push(String(g.vendorId));
+        }
+    }
+    return { deliveredCount, unsettledAmount, settledAmount, unsettledVendorIds };
 };
 
 const runInTransaction = async (work) => {
@@ -1155,14 +1457,18 @@ const runInTransaction = async (work) => {
  * Cancel the whole order: restock what has not been delivered, cancel commissions,
  * refund what was paid online, record why. Safe to call twice.
  */
-export const cancelOrder = async (orderId, { role, actorId, reason, notify = true } = {}) => {
+export const cancelOrder = async (orderId, { role, actorId, reason, notify = true, onlyIfAwaitingPayment = false, clearIdempotency = false } = {}) => {
     const cleanReason = String(reason || '').trim() || (role === 'user' ? 'Cancelled by customer' : '');
     let wasCancelled = false;
+    let skipped = false;
 
     const order = await runInTransaction(async (session) => {
+        wasCancelled = false;
+        skipped = false;
         const doc = await Order.findById(orderId).session(session);
         if (!doc) throw new ApiError(404, 'Order not found.');
         if (doc.status === 'cancelled') { wasCancelled = true; return doc; }
+        if (onlyIfAwaitingPayment && !isAwaitingPayment(doc)) { skipped = true; return doc; }
         assertOrderTransition(doc, 'cancelled', role, cleanReason);
 
         const groups = doc.vendorItems || [];
@@ -1184,6 +1490,7 @@ export const cancelOrder = async (orderId, { role, actorId, reason, notify = tru
         } else {
             await cancelCommissions(doc._id, null, session);
         }
+        await restoreCouponUsage(doc, session);
 
         const refundShare = groups.some((g) => g.status === 'delivered')
             ? round2(activeGroups.reduce((s, g) => s + vendorGroupShare(doc, g), 0))
@@ -1194,15 +1501,20 @@ export const cancelOrder = async (orderId, { role, actorId, reason, notify = tru
         doc.status = 'cancelled';
         doc.cancelledAt = new Date();
         doc.cancellationReason = cleanReason;
+        if (clearIdempotency || onlyIfAwaitingPayment) {
+            doc.idempotencyKey = undefined;
+            doc.idempotencyScope = undefined;
+        }
         recordHistory(doc, { from, to: 'cancelled', role, actorId, note: cleanReason });
         queueRefund(doc, { amount: refundShare, reason: cleanReason, role });
         await doc.save({ session });
         return doc;
     });
 
-    if (wasCancelled) return order;
+    if (wasCancelled || skipped) return order;
     const processedOrder = await processRefunds(order);
     await cancelBookedShipments(processedOrder);
+    emitOrderRealtime(processedOrder, { event: onlyIfAwaitingPayment ? 'expired_unpaid' : 'cancelled' });
     if (notify) notifyCancelled(processedOrder, cleanReason, { exclude: role === 'user' ? ['user'] : [] }).catch(() => {});
     return processedOrder;
 };
@@ -1222,11 +1534,14 @@ export const cancelVendorPart = async (orderId, vendorId, { actorId, reason, rol
         const group = (doc.vendorItems || []).find((g) => String(g.vendorId) === String(vendorId));
         if (!group) throw new ApiError(404, 'This order has no items from your store.');
         if (group.status === 'cancelled') return { doc, cancelDeliveryCode: null, alreadyCancelled: true };
-        if (!['pending', 'processing'].includes(group.status)) {
+        const canRecoverFailedCourier = group.status === 'shipped' && ['rto', 'failed', 'cancelled'].includes(group.shipment?.status);
+        if (!['pending', 'processing'].includes(group.status) && !canRecoverFailedCourier) {
             throw new ApiError(409, 'You can only cancel before handing the parcel to the rider.');
         }
 
-        await restockItems((doc.items || []).filter((i) => String(i.vendorId) === String(vendorId)), session);
+        if (group.shipment?.status !== 'failed') {
+            await restockItems((doc.items || []).filter((i) => String(i.vendorId) === String(vendorId)), session);
+        }
         await cancelCommissions(doc._id, vendorId, session);
         const share = vendorGroupShare(doc, group);
         const groupFrom = group.status;
@@ -1242,8 +1557,13 @@ export const cancelVendorPart = async (orderId, vendorId, { actorId, reason, rol
             if (derived === 'cancelled') {
                 doc.cancelledAt = new Date();
                 doc.cancellationReason = cleanReason;
+                await restoreCouponUsage(doc, session);
             }
-            if (derived === 'shipped') cancelDeliveryCode = enterOrderStatus(doc, derived);
+            if (derived === 'shipped' && !usesPerGroupDeliveryOtp(doc)) {
+                cancelDeliveryCode = enterOrderStatus(doc, derived);
+            } else if (derived === 'shipped') {
+                emailStatusChange(doc, 'shipped');
+            }
         }
         // Whole order gone: refund everything left; otherwise just this seller's share.
         queueRefund(doc, { amount: doc.status === 'cancelled' ? undefined : share, reason: role === 'admin' ? `Cancelled by the marketplace: ${cleanReason}` : `Seller cancelled: ${cleanReason}`, vendorId, role });
@@ -1256,6 +1576,7 @@ export const cancelVendorPart = async (orderId, vendorId, { actorId, reason, rol
     if (cancelDeliveryCode) await sendDeliveryCodeEmail(cancelledDoc, cancelDeliveryCode);
     await processRefunds(cancelledDoc);
     await cancelBookedShipments(cancelledDoc, vendorId);
+    emitOrderRealtime(cancelledDoc, { event: 'vendor_cancelled', vendorId });
     if (cancelledDoc.userId) {
         createNotification({
             recipientId: cancelledDoc.userId,
@@ -1324,6 +1645,7 @@ export const recordPaymentCaptured = async (order, { paymentId, signature, sourc
     }
 
     announceNewOrder(captured);
+    emitOrderRealtime(captured, { event: 'payment_captured' });
     return captured;
 };
 
@@ -1355,8 +1677,13 @@ export const expireUnpaidOrders = async () => {
             if (!stale.length) break;
             for (const { _id, orderId } of stale) {
                 try {
-                    await cancelOrder(_id, { role: 'system', reason: 'Payment not completed in time', notify: true });
-                    expired += 1;
+                    const res = await cancelOrder(_id, {
+                        role: 'system',
+                        reason: 'Payment not completed in time',
+                        notify: true,
+                        onlyIfAwaitingPayment: true,
+                    });
+                    if (res?.status === 'cancelled') expired += 1;
                 } catch (err) {
                     console.error(`[order-expiry] ${orderId}: ${err.message}`);
                 }

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FiAlertCircle, FiCheckCircle, FiChevronRight } from 'react-icons/fi';
 import { getOrdersNeedingAttention } from '../../services/adminService';
 import { formatCurrency, formatDateTime } from '../../utils/adminHelpers';
+import { useRealtimeStream } from '../../../../shared/utils/realtime';
 
 /**
  * Operator inbox: orders that are stuck somewhere in the flow
@@ -14,20 +15,32 @@ const NeedsAttention = () => {
   const [open, setOpen] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await getOrdersNeedingAttention();
-        const list = res?.data?.queues || [];
-        setQueues(list);
+  const loadAttentionQueues = useCallback(async ({ initial = false } = {}) => {
+    try {
+      const res = await getOrdersNeedingAttention();
+      const list = res?.data?.queues || [];
+      setQueues(list);
+      if (initial) {
         setOpen(list.find((q) => q.count > 0 && q.key !== 'awaiting_payment')?.key || null);
-      } catch {
-        setQueues([]);
-      } finally {
-        setLoading(false);
       }
-    })();
+    } catch {
+      if (initial) setQueues([]);
+    } finally {
+      if (initial) setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadAttentionQueues({ initial: true });
+  }, [loadAttentionQueues]);
+
+  useRealtimeStream(
+    'admin',
+    () => {
+      loadAttentionQueues({ initial: false });
+    },
+    { enabled: true, events: ['order:update', 'return:update'] },
+  );
 
   if (loading) return null;
   const actionable = queues.filter((q) => q.key !== 'awaiting_payment');

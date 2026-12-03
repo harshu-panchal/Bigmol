@@ -13,11 +13,12 @@ import { BANK_SELECT, bankSummary } from '../../../utils/fieldCrypto.js';
 import { createNotification } from '../../../services/notification.service.js';
 import {
     PAYMENT_CLEARED_FILTER, applyVendorStatus, applyManualVendorDeliveryCompletion, cancelVendorPart,
-    hashDeliveryOtp, issueDeliveryCode, issueSellerPickupCode, recordHistory, sendDeliveryCodeEmail,
-    sendSellerPickupCodeEmail,
+    deriveOrderStatus, hashDeliveryOtp, issueDeliveryCode, issueGroupDeliveryCode, issueSellerPickupCode,
+    recordHistory, sendDeliveryCodeEmail, sendSellerPickupCodeEmail, usesPerGroupDeliveryOtp,
 } from '../../../services/orderLifecycle.service.js';
 import { bookShipment, syncOrderShipments } from '../../../services/shipment.service.js';
 import { createRiderForVendor } from './delivery.controller.js';
+import { emitOrderRealtime } from '../../../services/realtime.service.js';
 
 const RIDER_FIELDS = 'name phone email vehicleType vehicleNumber status isActive isAvailable vendorId avatar';
 const populateOrderRiders = (query) =>
@@ -85,6 +86,12 @@ const sanitizeOrderForVendor = (orderDoc, vendorId) => {
                 sellerPickupOtpSentAt,
                 sellerPickupOtpAttempts,
                 sellerPickupCode,
+                deliveryOtpHash,
+                deliveryOtpExpiry,
+                deliveryOtpSentAt,
+                deliveryOtpDebug,
+                deliveryCode,
+                deliveryOtpAttempts,
                 ...rest
             } = vi;
             const canSeePickupCode = vi.status === 'processing'
@@ -126,14 +133,17 @@ export const sendManualDelivery = asyncHandler(async (req, res) => {
     const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
     if (!group) throw new ApiError(404, 'This order has no items from your store.');
 
+    const isRecoveringFailedCourier = group.status === 'shipped'
+        && group.deliveryMethod !== 'manual'
+        && ['rto', 'failed', 'cancelled'].includes(group.shipment?.status);
     if (group.status === 'pending') throw new ApiError(409, 'Accept the order before assigning manual delivery.');
     if (!['processing', 'shipped'].includes(group.status)) {
         throw new ApiError(409, `Your part of this order is already ${group.status}.`);
     }
-    if (group.status === 'shipped' && group.deliveryMethod !== 'manual') {
+    if (group.status === 'shipped' && group.deliveryMethod !== 'manual' && !isRecoveringFailedCourier) {
         throw new ApiError(409, 'This order is already shipped.');
     }
-    if (group.shipment && !['cancelled', 'failed'].includes(group.shipment.status)) {
+    if (group.shipment && !['cancelled', 'failed', 'rto'].includes(group.shipment.status)) {
         throw new ApiError(409, `Already booked with ${group.shipment.courierName || 'Shiprocket'} (AWB ${group.shipment.awb}).`);
     }
     if (order.deliveryBoyId) {
@@ -159,6 +169,11 @@ export const sendManualDelivery = asyncHandler(async (req, res) => {
     const now = new Date();
 
     group.deliveryMethod = 'manual';
+    if (isRecoveringFailedCourier && !dispatchNow) {
+        group.status = 'processing';
+        const derived = deriveOrderStatus(order.vendorItems, order.status);
+        if (derived !== order.status) order.status = derived;
+    }
     group.deliveryBoyId = boy._id;
     group.riderAcceptance = dispatchNow
         ? { status: 'accepted', respondedAt: now }
@@ -210,6 +225,11 @@ export const sendManualDelivery = asyncHandler(async (req, res) => {
     }
 
     await order.save();
+    emitOrderRealtime(order, {
+        event: dispatchNow ? 'manual_delivery_dispatched' : 'manual_delivery_assigned',
+        vendorId: req.user.id,
+        extraRiderIds: isReassigned ? [previousRiderId] : [],
+    });
     if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
 
     const tasks = [
@@ -276,6 +296,7 @@ export const resendSellerPickupOtpForVendor = asyncHandler(async (req, res) => {
 
     const code = issueSellerPickupCode(group);
     await order.save();
+    emitOrderRealtime(order, { event: 'seller_pickup_otp_resent', vendorId: req.user.id });
     const vendor = await Vendor.findById(req.user.id).select('email').lean();
     if (vendor?.email) await sendSellerPickupCodeEmail(vendor.email, order, code);
 
@@ -284,7 +305,11 @@ export const resendSellerPickupOtpForVendor = asyncHandler(async (req, res) => {
 
 // POST /api/vendor/orders/:id/manual-delivery/resend-otp
 export const resendManualDeliveryOtp = asyncHandler(async (req, res) => {
-    const order = await findVendorOrder(req.params.id, req.user.id);
+    const idFilter = [{ orderId: req.params.id }];
+    if (mongoose.Types.ObjectId.isValid(req.params.id)) idFilter.push({ _id: req.params.id });
+    const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
+        .select('+deliveryOtpHash +deliveryOtpSentAt +vendorItems.deliveryOtpHash +vendorItems.deliveryOtpSentAt');
+    if (!order) throw new ApiError(404, 'Order not found.');
     const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
     if (!group || group.deliveryMethod !== 'manual') {
         throw new ApiError(409, 'Manual delivery is not active for your items.');
@@ -292,12 +317,15 @@ export const resendManualDeliveryOtp = asyncHandler(async (req, res) => {
     if (group.status !== 'shipped') {
         throw new ApiError(409, 'Delivery code can only be resent after manual delivery is dispatched.');
     }
-    if (order.deliveryOtpSentAt && new Date(order.deliveryOtpSentAt).getTime() + 60 * 1000 > Date.now()) {
+    const useGroupOtp = Boolean(group.deliveryOtpHash) || usesPerGroupDeliveryOtp(order);
+    const lastSent = useGroupOtp ? group.deliveryOtpSentAt : order.deliveryOtpSentAt;
+    if (lastSent && new Date(lastSent).getTime() + 60 * 1000 > Date.now()) {
         throw new ApiError(429, 'Please wait a minute before resending the delivery code.');
     }
 
-    const code = issueDeliveryCode(order);
+    const code = useGroupOtp ? issueGroupDeliveryCode(group) : issueDeliveryCode(order);
     await order.save();
+    emitOrderRealtime(order, { event: 'delivery_otp_resent', vendorId: req.user.id });
     const sent = await sendDeliveryCodeEmail(order, code);
     res.status(200).json(new ApiResponse(200, { emailSent: sent }, sent ? 'Delivery code resent to customer.' : 'New delivery code generated. Customer can view it on their order page.'));
 });
@@ -309,7 +337,10 @@ export const completeManualDelivery = asyncHandler(async (req, res) => {
     if (mongoose.Types.ObjectId.isValid(req.params.id)) idFilter.push({ _id: req.params.id });
 
     const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
-        .select('+deliveryOtpHash +deliveryOtpExpiry +deliveryOtpSentAt +deliveryOtpAttempts +deliveryOtpDebug');
+        .select(
+            '+deliveryOtpHash +deliveryOtpExpiry +deliveryOtpSentAt +deliveryOtpAttempts +deliveryOtpDebug ' +
+            '+vendorItems.deliveryOtpHash +vendorItems.deliveryOtpExpiry +vendorItems.deliveryOtpSentAt +vendorItems.deliveryOtpAttempts +vendorItems.deliveryOtpDebug'
+        );
     if (!order) throw new ApiError(404, 'Order not found.');
 
     const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
@@ -328,24 +359,30 @@ export const completeManualDelivery = asyncHandler(async (req, res) => {
     if (!/^\d{6}$/.test(normalizedOtp)) {
         throw new ApiError(400, 'Customer 6-digit delivery code is required.');
     }
-    if (!order.deliveryOtpHash || !order.deliveryOtpExpiry) {
+    const useGroupOtp = Boolean(group.deliveryOtpHash);
+    const otpHash = useGroupOtp ? group.deliveryOtpHash : order.deliveryOtpHash;
+    const otpExpiry = useGroupOtp ? group.deliveryOtpExpiry : order.deliveryOtpExpiry;
+    const attempts = Number((useGroupOtp ? group.deliveryOtpAttempts : order.deliveryOtpAttempts) || 0);
+
+    if (!otpHash || !otpExpiry) {
         throw new ApiError(400, 'No delivery code found for this order. Click "Resend code" first.');
     }
-    if (order.deliveryOtpExpiry < new Date()) {
+    if (otpExpiry < new Date()) {
         throw new ApiError(400, 'Delivery code expired. Click "Resend code".');
     }
-    const attempts = Number(order.deliveryOtpAttempts || 0);
     if (attempts >= 5) {
         throw new ApiError(429, 'Too many wrong codes. Click "Resend code" to generate a new one.');
     }
-    if (order.deliveryOtpHash !== hashDeliveryOtp(normalizedOtp)) {
-        order.deliveryOtpAttempts = attempts + 1;
+    if (otpHash !== hashDeliveryOtp(normalizedOtp)) {
+        if (useGroupOtp) group.deliveryOtpAttempts = attempts + 1;
+        else order.deliveryOtpAttempts = attempts + 1;
         await order.save();
         throw new ApiError(400, 'Invalid delivery code.');
     }
 
     applyManualVendorDeliveryCompletion(order, req.user.id, { actorId: req.user.id, note });
     await order.save();
+    emitOrderRealtime(order, { event: 'delivered', vendorId: req.user.id });
 
     if (group.deliveryBoyId) {
         await DeliveryBoy.findByIdAndUpdate(group.deliveryBoyId, { $inc: { totalDeliveries: 1 } });
@@ -415,6 +452,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     const { changed, deliveryCode } = applyVendorStatus(order, req.user.id, status, { actorId: req.user.id, note: reason });
     if (!changed) return res.status(200).json(new ApiResponse(200, order, `Already ${status}.`));
     await order.save();
+    emitOrderRealtime(order, { event: 'vendor_status_updated', vendorId: req.user.id });
     if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
 
     const notificationTasks = [];

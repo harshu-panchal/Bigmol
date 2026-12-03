@@ -5,6 +5,7 @@ import { FiArrowLeft, FiEye, FiEyeOff, FiLock } from "react-icons/fi";
 import toast from "react-hot-toast";
 import { useVendorAuthStore } from "../store/vendorAuthStore";
 import { appLogo } from "../../../data/logos";
+import AbstractWaveBg from "../../../shared/components/Auth/AbstractWaveBg";
 
 const VendorResetPassword = () => {
   const navigate = useNavigate();
@@ -50,11 +51,13 @@ const VendorResetPassword = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4 sm:p-6 font-sans text-slate-800">
+    <div className="relative min-h-screen overflow-hidden bg-[#FAFAF8] flex flex-col justify-center items-center p-4 sm:p-6 font-sans text-slate-800">
+      <AbstractWaveBg variant="vendor" />
+
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-md"
+        className="relative z-10 w-full max-w-md"
       >
         {/* Brand Header */}
         <div className="text-center mb-6">
@@ -75,7 +78,7 @@ const VendorResetPassword = () => {
         </div>
 
         {/* Card */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 sm:p-8">
+        <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-emerald-100/90 shadow-[0_14px_40px_-16px_rgba(16,87,62,0.16)] p-6 sm:p-8">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">

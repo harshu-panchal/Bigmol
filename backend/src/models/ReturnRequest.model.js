@@ -35,6 +35,7 @@ const returnRequestSchema = new mongoose.Schema(
         pickupOtpExpiry: { type: Date, select: false },
         pickupOtpSentAt: { type: Date, select: false },
         pickupOtpDebug: { type: String, select: false },
+        pickupCode: { type: String, select: false },
         pickupOtpVerifiedAt: Date,
         pickupOtpAttempts: { type: Number, default: 0, select: false },
     },
@@ -54,10 +55,41 @@ returnRequestSchema.index(
         unique: true,
         partialFilterExpression: {
             vendorId: { $exists: true },
-            status: { $in: ['pending', 'approved', 'pickup_assigned', 'picked_up', 'processing', 'completed'] },
+            status: { $in: ['pending', 'approved', 'pickup_assigned', 'picked_up', 'processing'] },
         },
     }
 );
+
+let returnIndexesEnsured = null;
+
+/**
+ * Drop legacy unique index if it still included `completed`, so a customer can
+ * open another return for remaining items after an earlier partial return completed.
+ * Runs at most once per process.
+ */
+export const ensureReturnIndexes = async () => {
+    if (returnIndexesEnsured) return returnIndexesEnsured;
+    returnIndexesEnsured = (async () => {
+        try {
+            const indexes = await ReturnRequest.collection.indexes();
+            const legacy = indexes.find(
+                (idx) => idx.name === 'orderId_1_vendorId_1'
+                    && Array.isArray(idx.partialFilterExpression?.status?.$in)
+                    && idx.partialFilterExpression.status.$in.includes('completed')
+            );
+            if (legacy) {
+                await ReturnRequest.collection.dropIndex('orderId_1_vendorId_1');
+                await ReturnRequest.syncIndexes();
+            }
+        } catch (err) {
+            returnIndexesEnsured = null;
+            if (err?.codeName !== 'NamespaceNotFound') {
+                console.warn('[return-index-sync]', err.message);
+            }
+        }
+    })();
+    return returnIndexesEnsured;
+};
 
 const ReturnRequest = mongoose.model('ReturnRequest', returnRequestSchema);
 export { ReturnRequest };

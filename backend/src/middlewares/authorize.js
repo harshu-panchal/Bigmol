@@ -25,8 +25,75 @@ const isTokenIssuedBeforePasswordChange = (doc, decodedUser) => {
     return Number(decodedUser.iat) < changedAtSec;
 };
 
+const ACCOUNT_STATUS_TTL_MS = 10_000;
+const ACCOUNT_STATUS_MAX_ENTRIES = 5000;
+const accountStatusCache = new Map();
+const accountStatusInFlight = new Map();
+
+const normalizeAccountRole = (role) => {
+    const r = String(role || '').toLowerCase();
+    return r === 'superadmin' ? 'admin' : r;
+};
+
+export const invalidateAccountStatusCache = (role, id) => {
+    if (!role || !id) return;
+    accountStatusCache.delete(`${normalizeAccountRole(role)}:${String(id)}`);
+};
+
+const loadAccountRecord = async (roleKey, id) => {
+    const cacheKey = `${roleKey}:${id}`;
+    const now = Date.now();
+    const cached = accountStatusCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+        accountStatusCache.delete(cacheKey);
+        accountStatusCache.set(cacheKey, cached);
+        return cached.record;
+    }
+    if (cached) {
+        accountStatusCache.delete(cacheKey);
+    }
+
+    if (accountStatusInFlight.has(cacheKey)) {
+        return accountStatusInFlight.get(cacheKey);
+    }
+
+    let queryPromise;
+    if (roleKey === 'customer') {
+        queryPromise = User.findById(id).select('isActive isVerified passwordChangedAt').lean();
+    } else if (roleKey === 'vendor') {
+        queryPromise = Vendor.findById(id).select('status isVerified passwordChangedAt').lean();
+    } else if (roleKey === 'delivery') {
+        queryPromise = DeliveryBoy.findById(id).select('applicationStatus isActive passwordChangedAt').lean();
+    } else if (roleKey === 'admin') {
+        queryPromise = Admin.findById(id).select('isActive passwordChangedAt').lean();
+    } else {
+        return null;
+    }
+
+    const wrapped = queryPromise
+        .then((record) => {
+            if (record) {
+                if (accountStatusCache.size >= ACCOUNT_STATUS_MAX_ENTRIES) {
+                    const oldestKey = accountStatusCache.keys().next().value;
+                    if (oldestKey !== undefined) accountStatusCache.delete(oldestKey);
+                }
+                accountStatusCache.set(cacheKey, {
+                    record,
+                    expiresAt: Date.now() + ACCOUNT_STATUS_TTL_MS,
+                });
+            }
+            return record;
+        })
+        .finally(() => {
+            accountStatusInFlight.delete(cacheKey);
+        });
+
+    accountStatusInFlight.set(cacheKey, wrapped);
+    return wrapped;
+};
+
 /**
- * Enforce latest account state on every protected request.
+ * Enforce latest account state on every protected request (with short bounded TTL cache + explicit invalidation).
  * Prevents stale tokens from bypassing suspension/deactivation or password resets.
  */
 export const enforceAccountStatus = async (req, res, next) => {
@@ -35,52 +102,50 @@ export const enforceAccountStatus = async (req, res, next) => {
             return next(new ApiError(401, 'Authentication required.'));
         }
 
-        const role = String(req.user.role).toLowerCase();
+        const roleKey = normalizeAccountRole(req.user.role);
+        if (!['customer', 'vendor', 'delivery', 'admin'].includes(roleKey)) {
+            return next(new ApiError(403, 'Access denied.'));
+        }
 
-        if (role === 'customer') {
-            const user = await User.findById(req.user.id).select('isActive isVerified passwordChangedAt').lean();
-            if (!user) return next(new ApiError(401, 'Account not found.'));
-            if (!user.isActive) return next(new ApiError(403, 'Account is deactivated. Contact support.'));
-            if (!user.isVerified) return next(new ApiError(403, 'Please verify your email first.'));
-            if (isTokenIssuedBeforePasswordChange(user, req.user)) {
+        const record = await loadAccountRecord(roleKey, String(req.user.id));
+        if (!record) return next(new ApiError(401, 'Account not found.'));
+
+        if (roleKey === 'customer') {
+            if (!record.isActive) return next(new ApiError(403, 'Account is deactivated. Contact support.'));
+            if (!record.isVerified) return next(new ApiError(403, 'Please verify your email first.'));
+            if (isTokenIssuedBeforePasswordChange(record, req.user)) {
                 return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
             }
             return next();
         }
 
-        if (role === 'vendor') {
-            const vendor = await Vendor.findById(req.user.id).select('status isVerified passwordChangedAt').lean();
-            if (!vendor) return next(new ApiError(401, 'Account not found.'));
-            if (!vendor.isVerified) return next(new ApiError(403, 'Please verify your email first.'));
-            if (vendor.status !== 'approved') {
-                return next(new ApiError(403, `Vendor account is ${vendor.status}.`));
+        if (roleKey === 'vendor') {
+            if (!record.isVerified) return next(new ApiError(403, 'Please verify your email first.'));
+            if (record.status !== 'approved') {
+                return next(new ApiError(403, `Vendor account is ${record.status}.`));
             }
-            if (isTokenIssuedBeforePasswordChange(vendor, req.user)) {
+            if (isTokenIssuedBeforePasswordChange(record, req.user)) {
                 return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
             }
             return next();
         }
 
-        if (role === 'delivery') {
-            const deliveryBoy = await DeliveryBoy.findById(req.user.id).select('applicationStatus isActive passwordChangedAt').lean();
-            if (!deliveryBoy) return next(new ApiError(401, 'Account not found.'));
-            if (deliveryBoy.applicationStatus !== 'approved') {
-                return next(new ApiError(403, `Delivery account is ${deliveryBoy.applicationStatus}.`));
+        if (roleKey === 'delivery') {
+            if (record.applicationStatus !== 'approved') {
+                return next(new ApiError(403, `Delivery account is ${record.applicationStatus}.`));
             }
-            if (!deliveryBoy.isActive) {
+            if (!record.isActive) {
                 return next(new ApiError(403, 'Account is deactivated. Contact admin.'));
             }
-            if (isTokenIssuedBeforePasswordChange(deliveryBoy, req.user)) {
+            if (isTokenIssuedBeforePasswordChange(record, req.user)) {
                 return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
             }
             return next();
         }
 
-        if (role === 'admin' || role === 'superadmin') {
-            const admin = await Admin.findById(req.user.id).select('isActive passwordChangedAt').lean();
-            if (!admin) return next(new ApiError(401, 'Account not found.'));
-            if (!admin.isActive) return next(new ApiError(403, 'Admin account is deactivated.'));
-            if (isTokenIssuedBeforePasswordChange(admin, req.user)) {
+        if (roleKey === 'admin') {
+            if (!record.isActive) return next(new ApiError(403, 'Admin account is deactivated.'));
+            if (isTokenIssuedBeforePasswordChange(record, req.user)) {
                 return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
             }
             return next();

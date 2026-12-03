@@ -14,6 +14,7 @@ import {
 import { motion } from 'framer-motion';
 import { getAllOrders } from '../services/adminService';
 import NeedsAttention from '../components/Orders/NeedsAttention';
+import { useRealtimeStream } from '../../../shared/utils/realtime';
 
 const Orders = () => {
   const navigate = useNavigate();
@@ -35,6 +36,16 @@ const Orders = () => {
     };
     fetchOrders();
   }, []);
+
+  useRealtimeStream(
+    'admin',
+    () => {
+      getAllOrders({ limit: 1000 })
+        .then((response) => setOrders(response.data.orders || []))
+        .catch(() => {});
+    },
+    { enabled: true, events: ['order:update', 'return:update'] },
+  );
 
   // Calculate order statistics
   const orderStats = useMemo(() => {

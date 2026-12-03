@@ -8,6 +8,7 @@ import Badge from '../../../shared/components/Badge';
 import AnimatedSelect from '../components/AnimatedSelect';
 import { formatCurrency, formatDateTime } from '../utils/adminHelpers';
 import { useReturnStore } from '../../../shared/store/returnStore';
+import { useRealtimeStream } from '../../../shared/utils/realtime';
 
 const ReturnRequests = () => {
   const navigate = useNavigate();
@@ -54,6 +55,17 @@ const ReturnRequests = () => {
       endDate,
     });
   }, [searchQuery, selectedStatus, dateFilter, fetchReturnRequests]);
+
+  useRealtimeStream(
+    'admin',
+    () => {
+      fetchReturnRequests({
+        search: searchQuery,
+        status: selectedStatus === 'all' ? undefined : selectedStatus,
+      });
+    },
+    { enabled: true, events: ['return:update'] },
+  );
 
   const filteredRequests = useMemo(() => {
     return returnRequests;

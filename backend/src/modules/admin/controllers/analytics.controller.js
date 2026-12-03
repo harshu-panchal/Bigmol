@@ -26,18 +26,38 @@ const parseCreatedAtRange = (startDate, endDate) => {
     return Object.keys(range).length > 0 ? range : null;
 };
 
-// Simple memory cache for analytics
+// Bounded memory cache + in-flight deduplication for analytics
 const analyticsCache = new Map();
+const analyticsInFlight = new Map();
+const ANALYTICS_MAX_ENTRIES = 100;
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 const withCache = async (key, fetcher) => {
+    const now = Date.now();
     const cached = analyticsCache.get(key);
-    if (cached && (Date.now() - cached.timestamp < CACHE_TTL)) {
+    if (cached && now - cached.timestamp < CACHE_TTL) {
+        analyticsCache.delete(key);
+        analyticsCache.set(key, cached);
         return cached.data;
     }
-    const data = await fetcher();
-    analyticsCache.set(key, { timestamp: Date.now(), data });
-    return data;
+    if (cached) analyticsCache.delete(key);
+    if (analyticsInFlight.has(key)) return analyticsInFlight.get(key);
+
+    const promise = Promise.resolve(fetcher())
+        .then((data) => {
+            if (analyticsCache.size >= ANALYTICS_MAX_ENTRIES) {
+                const oldestKey = analyticsCache.keys().next().value;
+                if (oldestKey !== undefined) analyticsCache.delete(oldestKey);
+            }
+            analyticsCache.set(key, { timestamp: Date.now(), data });
+            return data;
+        })
+        .finally(() => {
+            analyticsInFlight.delete(key);
+        });
+
+    analyticsInFlight.set(key, promise);
+    return promise;
 };
 
 // GET /api/admin/analytics/dashboard
@@ -46,13 +66,10 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     const cacheKey = `dashboard_${period}`;
 
     const analyticsData = await withCache(cacheKey, async () => {
-        const activeOrderFilter = { isDeleted: { $ne: true } };
-        
-        // Define time ranges
         const now = new Date();
-        let startDate = new Date();
-        let prevStartDate = new Date();
-        
+        const startDate = new Date();
+        const prevStartDate = new Date();
+
         if (period === 'week') {
             startDate.setDate(now.getDate() - 7);
             prevStartDate.setDate(now.getDate() - 14);
@@ -61,52 +78,74 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
             prevStartDate.setDate(now.getDate() - 1);
             prevStartDate.setHours(0, 0, 0, 0);
         } else {
-            // default month
             startDate.setMonth(now.getMonth() - 1);
             prevStartDate.setMonth(now.getMonth() - 2);
         }
 
-        const [
-            totalOrders, 
-            totalUsers, 
-            totalVendors, 
-            totalProducts, 
-            revenueAgg, 
-            pendingOrders,
-            prevRevenueAgg,
-            prevOrdersCount,
-            prevUsersCount,
-            prevProductsCount,
-            productCountCurrent,
-            userCountCurrent
-        ] = await Promise.all([
-            Order.countDocuments(activeOrderFilter),
-            User.countDocuments({ role: 'customer' }),
+        const revenueFilter = {
+            status: REVENUE_MATCH_BASE.status,
+            ...PAYMENT_CLEARED_FILTER,
+        };
+
+        const [orderFacets, userFacets, productFacets, totalVendors] = await Promise.all([
+            Order.aggregate([
+                { $match: { isDeleted: { $ne: true } } },
+                {
+                    $facet: {
+                        total: [{ $count: 'count' }],
+                        pending: [{ $match: { status: 'pending' } }, { $count: 'count' }],
+                        currentRev: [
+                            { $match: { ...revenueFilter, createdAt: { $gte: startDate } } },
+                            { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } },
+                        ],
+                        prevRev: [
+                            { $match: { ...revenueFilter, createdAt: { $gte: prevStartDate, $lt: startDate } } },
+                            { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } },
+                        ],
+                    },
+                },
+            ]),
+            User.aggregate([
+                { $match: { role: 'customer' } },
+                {
+                    $facet: {
+                        total: [{ $count: 'count' }],
+                        current: [{ $match: { createdAt: { $gte: startDate } } }, { $count: 'count' }],
+                        prev: [{ $match: { createdAt: { $gte: prevStartDate, $lt: startDate } } }, { $count: 'count' }],
+                    },
+                },
+            ]),
+            Product.aggregate([
+                { $match: { isActive: true } },
+                {
+                    $facet: {
+                        total: [{ $count: 'count' }],
+                        current: [{ $match: { createdAt: { $gte: startDate } } }, { $count: 'count' }],
+                        prev: [{ $match: { createdAt: { $gte: prevStartDate, $lt: startDate } } }, { $count: 'count' }],
+                    },
+                },
+            ]),
             Vendor.countDocuments({ status: 'approved' }),
-            Product.countDocuments({ isActive: true }),
-            Order.aggregate([
-                { $match: { ...REVENUE_MATCH_BASE, createdAt: { $gte: startDate } } }, 
-                { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } }
-            ]),
-            Order.countDocuments({ ...activeOrderFilter, status: 'pending' }),
-            // Previous period for comparison
-            Order.aggregate([
-                { $match: { ...REVENUE_MATCH_BASE, createdAt: { $gte: prevStartDate, $lt: startDate } } }, 
-                { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } }
-            ]),
-            Order.countDocuments({ ...activeOrderFilter, createdAt: { $gte: prevStartDate, $lt: startDate } }),
-            User.countDocuments({ role: 'customer', createdAt: { $gte: prevStartDate, $lt: startDate } }),
-            Product.countDocuments({ isActive: true, createdAt: { $gte: prevStartDate, $lt: startDate } }),
-            Product.countDocuments({ isActive: true, createdAt: { $gte: startDate } }),
-            User.countDocuments({ role: 'customer', createdAt: { $gte: startDate } })
         ]);
 
-        const currentRevenue = revenueAgg[0]?.total || 0;
-        const prevRevenue = prevRevenueAgg[0]?.total || 0;
-        const currentOrders = revenueAgg[0]?.count || 0;
-        const prevOrders = prevRevenueAgg[0]?.count || 0;
-        const currentProductsCount = productCountCurrent;
-        const currentCustomersCount = userCountCurrent;
+        const o = orderFacets[0] || {};
+        const u = userFacets[0] || {};
+        const p = productFacets[0] || {};
+
+        const totalOrders = o.total?.[0]?.count || 0;
+        const pendingOrders = o.pending?.[0]?.count || 0;
+        const currentRevenue = o.currentRev?.[0]?.total || 0;
+        const prevRevenue = o.prevRev?.[0]?.total || 0;
+        const currentOrders = o.currentRev?.[0]?.count || 0;
+        const prevOrders = o.prevRev?.[0]?.count || 0;
+
+        const totalUsers = u.total?.[0]?.count || 0;
+        const currentCustomersCount = u.current?.[0]?.count || 0;
+        const prevUsersCount = u.prev?.[0]?.count || 0;
+
+        const totalProducts = p.total?.[0]?.count || 0;
+        const currentProductsCount = p.current?.[0]?.count || 0;
+        const prevProductsCount = p.prev?.[0]?.count || 0;
 
         const calculateChange = (current, previous) => {
             if (previous === 0) return current > 0 ? 100 : 0;
@@ -159,7 +198,7 @@ export const getRevenueData = asyncHandler(async (req, res) => {
 // GET /api/admin/analytics/order-status
 export const getOrderStatusBreakdown = asyncHandler(async (req, res) => {
     const cacheKey = 'order_status_breakdown';
-    
+
     const result = await withCache(cacheKey, async () => {
         const breakdown = await Order.aggregate([
             { $match: { isDeleted: { $ne: true } } },
@@ -175,25 +214,27 @@ export const getOrderStatusBreakdown = asyncHandler(async (req, res) => {
 
 // GET /api/admin/analytics/top-products
 export const getTopProducts = asyncHandler(async (req, res) => {
-    const topProducts = await Order.aggregate([
-        { $match: { ...REVENUE_MATCH_BASE } },
-        { $unwind: '$items' },
-        { $group: { _id: '$items.productId', totalSold: { $sum: '$items.quantity' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },
-        { $sort: { totalSold: -1 } },
-        { $limit: 5 },
-        { $lookup: { from: 'products', localField: '_id', foreignField: '_id', as: 'product' } },
-        { $unwind: { path: '$product', preserveNullAndEmptyArrays: true } },
-        {
-            $project: {
-                name: { $ifNull: ['$product.name', 'Unknown Product'] },
-                image: {
-                    $ifNull: [{ $arrayElemAt: ['$product.images', 0] }, '$product.image']
-                },
-                totalSold: 1,
-                revenue: 1
-            }
-        },
-    ]);
+    const topProducts = await withCache('top_products', () =>
+        Order.aggregate([
+            { $match: { ...REVENUE_MATCH_BASE } },
+            { $unwind: '$items' },
+            { $group: { _id: '$items.productId', totalSold: { $sum: '$items.quantity' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },
+            { $sort: { totalSold: -1 } },
+            { $limit: 5 },
+            { $lookup: { from: 'products', localField: '_id', foreignField: '_id', as: 'product' } },
+            { $unwind: { path: '$product', preserveNullAndEmptyArrays: true } },
+            {
+                $project: {
+                    name: { $ifNull: ['$product.name', 'Unknown Product'] },
+                    image: {
+                        $ifNull: [{ $arrayElemAt: ['$product.images', 0] }, '$product.image']
+                    },
+                    totalSold: 1,
+                    revenue: 1
+                }
+            },
+        ])
+    );
 
     res.status(200).json(new ApiResponse(200, topProducts, 'Top products fetched.'));
 });
@@ -201,26 +242,30 @@ export const getTopProducts = asyncHandler(async (req, res) => {
 // GET /api/admin/analytics/customer-growth
 export const getCustomerGrowth = asyncHandler(async (req, res) => {
     const { period = 'monthly' } = req.query;
-    const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-
-    const growth = await User.aggregate([
-        { $match: { role: 'customer' } },
-        { $group: { _id: { $dateToString: { format: groupFormat, date: '$createdAt' } }, newUsers: { $sum: 1 } } },
-        { $sort: { _id: -1 } },
-        { $limit: 12 },
-        { $sort: { _id: 1 } },
-    ]);
+    const growth = await withCache(`customer_growth_${period}`, () => {
+        const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
+        return User.aggregate([
+            { $match: { role: 'customer' } },
+            { $group: { _id: { $dateToString: { format: groupFormat, date: '$createdAt' } }, newUsers: { $sum: 1 } } },
+            { $sort: { _id: -1 } },
+            { $limit: 12 },
+            { $sort: { _id: 1 } },
+        ]);
+    });
 
     res.status(200).json(new ApiResponse(200, growth, 'Customer growth fetched.'));
 });
 
 // GET /api/admin/analytics/recent-orders
 export const getRecentOrders = asyncHandler(async (req, res) => {
-    const orders = await Order.find({ isDeleted: { $ne: true } })
-        .populate('userId', 'name email')
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .lean();
+    const orders = await withCache('recent_orders', () =>
+        Order.find({ isDeleted: { $ne: true } })
+            .select('orderId userId total status paymentStatus paymentMethod createdAt shippingAddress.name')
+            .populate('userId', 'name email')
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .lean()
+    );
 
     res.status(200).json(new ApiResponse(200, orders, 'Recent orders fetched.'));
 });
@@ -228,44 +273,48 @@ export const getRecentOrders = asyncHandler(async (req, res) => {
 // GET /api/admin/analytics/sales
 export const getSalesData = asyncHandler(async (req, res) => {
     const { period = 'monthly', startDate, endDate } = req.query;
-    const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-    const match = { ...REVENUE_MATCH_BASE };
-    const createdAt = parseCreatedAtRange(startDate, endDate);
-    if (createdAt) match.createdAt = createdAt;
+    const sales = await withCache(`sales_${period}_${startDate || ''}_${endDate || ''}`, () => {
+        const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
+        const match = { ...REVENUE_MATCH_BASE };
+        const createdAt = parseCreatedAtRange(startDate, endDate);
+        if (createdAt) match.createdAt = createdAt;
 
-    const pipeline = [
-        { $match: match },
-        { $group: { _id: { $dateToString: { format: groupFormat, date: '$createdAt' } }, sales: { $sum: '$total' }, orders: { $sum: 1 } } },
-    ];
-    if (!startDate && !endDate) {
-        pipeline.push({ $sort: { _id: -1 } }, { $limit: 12 });
-    }
-    pipeline.push({ $sort: { _id: 1 } });
+        const pipeline = [
+            { $match: match },
+            { $group: { _id: { $dateToString: { format: groupFormat, date: '$createdAt' } }, sales: { $sum: '$total' }, orders: { $sum: 1 } } },
+        ];
+        if (!startDate && !endDate) {
+            pipeline.push({ $sort: { _id: -1 } }, { $limit: 12 });
+        }
+        pipeline.push({ $sort: { _id: 1 } });
 
-    const sales = await Order.aggregate(pipeline);
+        return Order.aggregate(pipeline);
+    });
 
     res.status(200).json(new ApiResponse(200, sales, 'Sales data fetched.'));
 });
 
 // GET /api/admin/analytics/payment-breakdown
 export const getPaymentBreakdown = asyncHandler(async (req, res) => {
-    const breakdown = await Order.aggregate([
-        { $match: { ...REVENUE_MATCH_BASE } },
-        {
-            $group: {
-                _id: '$paymentMethod',
-                count: { $sum: 1 },
-                total: { $sum: '$total' }
-            }
-        },
-        { $sort: { total: -1 } }
-    ]);
+    const result = await withCache('payment_breakdown', async () => {
+        const breakdown = await Order.aggregate([
+            { $match: { ...REVENUE_MATCH_BASE } },
+            {
+                $group: {
+                    _id: '$paymentMethod',
+                    count: { $sum: 1 },
+                    total: { $sum: '$total' }
+                }
+            },
+            { $sort: { total: -1 } }
+        ]);
 
-    const result = breakdown.reduce((acc, item) => {
-        const method = item._id || 'unknown';
-        acc[method] = { count: item.count, total: item.total };
-        return acc;
-    }, {});
+        return breakdown.reduce((acc, item) => {
+            const method = item._id || 'unknown';
+            acc[method] = { count: item.count, total: item.total };
+            return acc;
+        }, {});
+    });
 
     res.status(200).json(new ApiResponse(200, result, 'Payment breakdown fetched.'));
 });
@@ -273,50 +322,59 @@ export const getPaymentBreakdown = asyncHandler(async (req, res) => {
 // GET /api/admin/analytics/finance-summary
 export const getFinancialSummary = asyncHandler(async (req, res) => {
     const { period = 'monthly', startDate, endDate } = req.query;
-    const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-    const match = { ...REVENUE_MATCH_BASE };
-    const createdAt = parseCreatedAtRange(startDate, endDate);
-    if (createdAt) match.createdAt = createdAt;
+    const summary = await withCache(`finance_${period}_${startDate || ''}_${endDate || ''}`, () => {
+        const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
+        const match = { ...REVENUE_MATCH_BASE };
+        const createdAt = parseCreatedAtRange(startDate, endDate);
+        if (createdAt) match.createdAt = createdAt;
 
-    const pipeline = [
-        { $match: match },
-        {
-            $group: {
-                _id: { $dateToString: { format: groupFormat, date: '$createdAt' } },
-                revenue: { $sum: '$total' },
-                subtotal: { $sum: '$subtotal' },
-                tax: { $sum: '$tax' },
-                delivery: { $sum: '$shipping' },
-                discount: { $sum: '$discount' },
-                orders: { $sum: 1 }
-            }
-        },
-    ];
-    if (!startDate && !endDate) {
-        pipeline.push({ $sort: { _id: -1 } }, { $limit: 12 });
-    }
-    pipeline.push({ $sort: { _id: 1 } });
+        const pipeline = [
+            { $match: match },
+            {
+                $group: {
+                    _id: { $dateToString: { format: groupFormat, date: '$createdAt' } },
+                    revenue: { $sum: '$total' },
+                    subtotal: { $sum: '$subtotal' },
+                    tax: { $sum: '$tax' },
+                    delivery: { $sum: '$shipping' },
+                    discount: { $sum: '$discount' },
+                    orders: { $sum: 1 }
+                }
+            },
+        ];
+        if (!startDate && !endDate) {
+            pipeline.push({ $sort: { _id: -1 } }, { $limit: 12 });
+        }
+        pipeline.push({ $sort: { _id: 1 } });
 
-    const summary = await Order.aggregate(pipeline);
+        return Order.aggregate(pipeline);
+    });
 
     res.status(200).json(new ApiResponse(200, summary, 'Financial summary fetched.'));
 });
 
 // GET /api/admin/analytics/inventory-stats
 export const getInventoryStats = asyncHandler(async (req, res) => {
-    const [totalProducts, outOfStock, lowStock, activeProducts] = await Promise.all([
-        Product.countDocuments(),
-        Product.countDocuments({ stock: 'out_of_stock' }),
-        Product.countDocuments({ stock: 'low_stock' }),
-        Product.countDocuments({ isActive: true }),
-    ]);
+    const stats = await withCache('inventory_stats', async () => {
+        const [facets] = await Product.aggregate([
+            {
+                $facet: {
+                    total: [{ $count: 'count' }],
+                    outOfStock: [{ $match: { stock: 'out_of_stock' } }, { $count: 'count' }],
+                    lowStock: [{ $match: { stock: 'low_stock' } }, { $count: 'count' }],
+                    activeProducts: [{ $match: { isActive: true } }, { $count: 'count' }],
+                },
+            },
+        ]);
+        return {
+            totalProducts: facets?.total?.[0]?.count || 0,
+            outOfStock: facets?.outOfStock?.[0]?.count || 0,
+            lowStock: facets?.lowStock?.[0]?.count || 0,
+            activeProducts: facets?.activeProducts?.[0]?.count || 0,
+        };
+    });
 
-    res.status(200).json(new ApiResponse(200, {
-        totalProducts,
-        outOfStock,
-        lowStock,
-        activeProducts,
-    }, 'Inventory stats fetched.'));
+    res.status(200).json(new ApiResponse(200, stats, 'Inventory stats fetched.'));
 });
 
 /**
@@ -326,38 +384,39 @@ export const getInventoryStats = asyncHandler(async (req, res) => {
  */
 export const getProfitLoss = asyncHandler(async (req, res) => {
     const { period = 'monthly', startDate, endDate } = req.query;
-    const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-    
-    const match = { isDeleted: { $ne: true }, status: 'delivered', ...PAYMENT_CLEARED_FILTER };
-    const createdAt = parseCreatedAtRange(startDate, endDate);
-    if (createdAt) match.createdAt = createdAt;
+    const report = await withCache(`profit_loss_${period}_${startDate || ''}_${endDate || ''}`, () => {
+        const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
+        const match = { isDeleted: { $ne: true }, status: 'delivered', ...PAYMENT_CLEARED_FILTER };
+        const createdAt = parseCreatedAtRange(startDate, endDate);
+        if (createdAt) match.createdAt = createdAt;
 
-    const report = await Order.aggregate([
-        { $match: match },
-        {
-            $group: {
-                _id: { $dateToString: { format: groupFormat, date: '$createdAt' } },
-                revenue: { $sum: '$total' },
-                tax: { $sum: '$tax' },
-                shipping: { $sum: '$shipping' },
-                discount: { $sum: '$discount' },
-                orders: { $sum: 1 }
-            }
-        },
-        {
-            $project: {
-                period: '$_id',
-                revenue: 1,
-                tax: 1,
-                shipping: 1,
-                discount: 1,
-                orders: 1,
-                // Simplified Profit calculation as per plan
-                grossProfit: { $subtract: ['$revenue', { $add: ['$tax', '$shipping'] }] }
-            }
-        },
-        { $sort: { period: 1 } }
-    ]);
+        return Order.aggregate([
+            { $match: match },
+            {
+                $group: {
+                    _id: { $dateToString: { format: groupFormat, date: '$createdAt' } },
+                    revenue: { $sum: '$total' },
+                    tax: { $sum: '$tax' },
+                    shipping: { $sum: '$shipping' },
+                    discount: { $sum: '$discount' },
+                    orders: { $sum: 1 }
+                }
+            },
+            {
+                $project: {
+                    period: '$_id',
+                    revenue: 1,
+                    tax: 1,
+                    shipping: 1,
+                    discount: 1,
+                    orders: 1,
+                    // Simplified Profit calculation as per plan
+                    grossProfit: { $subtract: ['$revenue', { $add: ['$tax', '$shipping'] }] }
+                }
+            },
+            { $sort: { period: 1 } }
+        ]);
+    });
 
     res.status(200).json(new ApiResponse(200, report, 'Profit and loss data fetched.'));
 });
@@ -369,40 +428,38 @@ export const getProfitLoss = asyncHandler(async (req, res) => {
  */
 export const getOrderTrends = asyncHandler(async (req, res) => {
     const { period = 'daily' } = req.query;
-    
-    // Choose format based on period
-    // hourly => %Y-%m-%d %H:00
-    // daily  => %Y-%m-%d
-    // monthly => %Y-%m
-    let groupFormat = '%Y-%m-%d';
-    if (period === 'hourly') groupFormat = '%Y-%m-%d %H:00';
-    else if (period === 'monthly') groupFormat = '%Y-%m';
 
-    const trends = await Order.aggregate([
-        { $match: { isDeleted: { $ne: true } } },
-        {
-            $group: {
-                _id: {
-                    status: '$status',
-                    date: { $dateToString: { format: groupFormat, date: '$createdAt' } }
-                },
-                count: { $sum: 1 }
-            }
-        },
-        {
-            $group: {
-                _id: '$_id.date',
-                statuses: {
-                    $push: {
-                        status: '$_id.status',
-                        count: '$count'
-                    }
-                },
-                total: { $sum: '$count' }
-            }
-        },
-        { $sort: { _id: 1 } }
-    ]);
+    const trends = await withCache(`order_trends_${period}`, () => {
+        let groupFormat = '%Y-%m-%d';
+        if (period === 'hourly') groupFormat = '%Y-%m-%d %H:00';
+        else if (period === 'monthly') groupFormat = '%Y-%m';
+
+        return Order.aggregate([
+            { $match: { isDeleted: { $ne: true } } },
+            {
+                $group: {
+                    _id: {
+                        status: '$status',
+                        date: { $dateToString: { format: groupFormat, date: '$createdAt' } }
+                    },
+                    count: { $sum: 1 }
+                }
+            },
+            {
+                $group: {
+                    _id: '$_id.date',
+                    statuses: {
+                        $push: {
+                            status: '$_id.status',
+                            count: '$count'
+                        }
+                    },
+                    total: { $sum: '$count' }
+                }
+            },
+            { $sort: { _id: 1 } }
+        ]);
+    });
 
     res.status(200).json(new ApiResponse(200, trends, 'Order trends fetched.'));
 });

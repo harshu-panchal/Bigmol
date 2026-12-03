@@ -6,28 +6,45 @@ import Vendor from '../../../models/Vendor.model.js';
 import Commission from '../../../models/Commission.model.js';
 import Settlement from '../../../models/Settlement.model.js';
 import { createNotification } from '../../../services/notification.service.js';
-import { loadSellerLines, classifyCommissions, summariseLines, payoutPreview, r2 } from '../../../services/sellerEarnings.service.js';
+import {
+    loadSellerLines,
+    loadAllSellerLines,
+    summariseLines,
+    payoutPreview,
+    computePayoutPreview,
+    r2,
+} from '../../../services/sellerEarnings.service.js';
+import { getSettings } from '../../../services/settings.service.js';
 import { BANK_SELECT as BANK_FIELDS, readBankDetails, payoutsHeldUntil } from '../../../utils/fieldCrypto.js';
 const METHODS = ['bank_transfer', 'upi', 'cheque', 'other'];
 
 // GET /api/admin/payouts — every seller with money: ready / on hold / paid.
 export const listPayouts = asyncHandler(async (req, res) => {
     const vendorIds = await Commission.distinct('vendorId', { status: { $ne: 'cancelled' } });
-    const vendors = await Vendor.find({ _id: { $in: vendorIds } }).select(`storeName name email status ${BANK_FIELDS}`).lean();
-    const lastPayouts = await Settlement.aggregate([
-        { $match: { vendorId: { $in: vendorIds }, status: 'completed' } },
-        { $sort: { createdAt: -1 } },
-        { $group: { _id: '$vendorId', at: { $first: '$createdAt' }, amount: { $first: '$amount' } } },
+    if (!vendorIds.length) {
+        return res.status(200).json(new ApiResponse(200, { sellers: [], totals: { payable: 0, onHold: 0, paid: 0 } }, 'Payouts fetched.'));
+    }
+
+    const [vendors, lastPayouts, linesByVendor, settings] = await Promise.all([
+        Vendor.find({ _id: { $in: vendorIds } }).select(`storeName name email status ${BANK_FIELDS}`).lean(),
+        Settlement.aggregate([
+            { $match: { vendorId: { $in: vendorIds }, status: 'completed' } },
+            { $sort: { createdAt: -1 } },
+            { $group: { _id: '$vendorId', at: { $first: '$createdAt' }, amount: { $first: '$amount' } } },
+        ]),
+        loadAllSellerLines(vendorIds),
+        getSettings(),
     ]);
+
+    const payoutSettings = settings.payouts || {};
     const lastBy = new Map(lastPayouts.map((p) => [String(p._id), p]));
 
-    const rows = [];
-    for (const v of vendors) {
-        const lines = await loadSellerLines(v._id);
+    const rows = vendors.map((v) => {
+        const lines = linesByVendor.get(String(v._id)) || [];
         const summary = summariseLines(lines);
-        const preview = await payoutPreview(lines.filter((l) => l.stage === 'ready'));
+        const preview = computePayoutPreview(lines.filter((l) => l.stage === 'ready'), payoutSettings);
         const bank = readBankDetails(v);
-        rows.push({
+        return {
             vendorId: String(v._id),
             storeName: v.storeName || v.name,
             email: v.email,
@@ -43,8 +60,8 @@ export const listPayouts = asyncHandler(async (req, res) => {
             payoutsHeldUntil: payoutsHeldUntil(v),
             lastPayout: lastBy.get(String(v._id)) || null,
             belowMinimum: preview.amount > 0 && preview.amount < preview.minimumPayout,
-        });
-    }
+        };
+    });
     rows.sort((a, b) => b.payable - a.payable);
     const totals = rows.reduce((t, r) => ({
         payable: r2(t.payable + Math.max(0, r.payable)),

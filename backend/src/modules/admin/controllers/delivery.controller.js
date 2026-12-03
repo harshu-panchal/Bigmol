@@ -8,19 +8,36 @@ import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendEmail } from '../../../services/email.service.js';
 import { createNotification } from '../../../services/notification.service.js';
 import { buildDeliveryDocToken } from '../../../utils/docToken.js';
-import { recordHistory } from '../../../services/orderLifecycle.service.js';
+import { recordHistory, getRiderCodSummaryForOrder, isGroupCashSettled } from '../../../services/orderLifecycle.service.js';
+import { emitCashSettledRealtime, emitOrderRealtime } from '../../../services/realtime.service.js';
+import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
 const DOC_TOKEN_QUERY_KEY = 'docToken';
 
 // Orders a rider is still working on.
 const ACTIVE_STATUSES = ['pending', 'processing', 'shipped'];
-// Delivered cash-on-delivery orders whose cash hasn't been handed over yet.
-const UNSETTLED_CASH = {
-    status: 'delivered',
+const COD_UNSETTLED_BASE = {
     paymentMethod: { $in: ['cod', 'cash'] },
     isCashSettled: { $ne: true },
     isDeleted: { $ne: true },
 };
+const COD_METRICS_SELECT = 'orderId status paymentMethod isCashSettled total subtotal discount shipping codCharge tax deliveryBoyId vendorItems deliveredAt updatedAt shippingAddress.name';
+
+const riderCodCandidateFilter = (riderId) => ({
+    ...COD_UNSETTLED_BASE,
+    $and: [
+        { $or: [{ status: 'delivered' }, { 'vendorItems.status': 'delivered' }] },
+        { $or: [{ deliveryBoyId: riderId }, { 'vendorItems.deliveryBoyId': riderId }] },
+    ],
+});
+
+const ridersCodCandidateFilter = (riderIds) => ({
+    ...COD_UNSETTLED_BASE,
+    $and: [
+        { $or: [{ status: 'delivered' }, { 'vendorItems.status': 'delivered' }] },
+        { $or: [{ deliveryBoyId: { $in: riderIds } }, { 'vendorItems.deliveryBoyId': { $in: riderIds } }] },
+    ],
+});
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const escapeRegex = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -89,43 +106,45 @@ const statsFor = async (ids) => {
             { deliveryBoyId: { $in: ids } },
             { 'vendorItems.deliveryBoyId': { $in: ids } },
         ],
-    }).select('status paymentMethod isCashSettled total deliveryBoyId vendorItems').lean();
+    }).select(COD_METRICS_SELECT).lean();
 
     const map = new Map();
+    const getRow = (rid) => {
+        const existing = map.get(rid) || { _id: rid, totalDeliveries: 0, pendingDeliveries: 0, cashInHand: 0, unsettledOrders: 0 };
+        map.set(rid, existing);
+        return existing;
+    };
+
     for (const order of orders) {
-        const matchedVendorGroups = (order.vendorItems || []).filter((g) => g?.deliveryBoyId && idSet.has(String(g.deliveryBoyId)));
-        if (matchedVendorGroups.length > 0) {
-            for (const g of matchedVendorGroups) {
-                const rid = String(g.deliveryBoyId);
-                const row = map.get(rid) || { _id: rid, totalDeliveries: 0, pendingDeliveries: 0, cashInHand: 0, unsettledOrders: 0 };
+        const groups = Array.isArray(order.vendorItems) ? order.vendorItems : [];
+        if (groups.length > 0) {
+            for (const g of groups) {
+                const rid = String(g?.deliveryBoyId || order.deliveryBoyId || '');
+                if (!rid || !idSet.has(rid)) continue;
+                const row = getRow(rid);
                 const st = String(g.status || order.status || 'pending');
-                if (st === 'delivered') {
-                    row.totalDeliveries += 1;
-                    if (['cod', 'cash'].includes(order.paymentMethod) && !order.isCashSettled) {
-                        const amt = (order.vendorItems || []).length > 1
-                            ? Number(g.subtotal || 0) + Number(g.shipping || 0) + Number(g.codCharge || 0)
-                            : Number(order.total || 0);
-                        row.cashInHand += amt;
-                        row.unsettledOrders += 1;
-                    }
-                } else if (ACTIVE_STATUSES.includes(st)) {
-                    row.pendingDeliveries += 1;
-                }
-                map.set(rid, row);
+                if (st === 'delivered') row.totalDeliveries += 1;
+                else if (ACTIVE_STATUSES.includes(st)) row.pendingDeliveries += 1;
             }
         } else if (order.deliveryBoyId && idSet.has(String(order.deliveryBoyId))) {
             const rid = String(order.deliveryBoyId);
-            const row = map.get(rid) || { _id: rid, totalDeliveries: 0, pendingDeliveries: 0, cashInHand: 0, unsettledOrders: 0 };
-            if (order.status === 'delivered') {
-                row.totalDeliveries += 1;
-                if (['cod', 'cash'].includes(order.paymentMethod) && !order.isCashSettled) {
-                    row.cashInHand += Number(order.total || 0);
-                    row.unsettledOrders += 1;
-                }
-            } else if (ACTIVE_STATUSES.includes(order.status)) {
-                row.pendingDeliveries += 1;
+            const row = getRow(rid);
+            if (order.status === 'delivered') row.totalDeliveries += 1;
+            else if (ACTIVE_STATUSES.includes(order.status)) row.pendingDeliveries += 1;
+        }
+
+        const riderIdsInOrder = new Set([
+            ...(order.deliveryBoyId ? [String(order.deliveryBoyId)] : []),
+            ...groups.map((g) => g?.deliveryBoyId).filter(Boolean).map(String),
+        ]);
+        for (const rid of riderIdsInOrder) {
+            if (!idSet.has(rid)) continue;
+            const cod = getRiderCodSummaryForOrder(order, rid);
+            if (cod.unsettledAmount > 0) {
+                const row = getRow(rid);
+                row.cashInHand = r2(row.cashInHand + cod.unsettledAmount);
+                row.unsettledOrders += 1;
             }
-            map.set(rid, row);
         }
     }
     return [...map.values()];
@@ -162,7 +181,23 @@ export const getAllDeliveryBoys = asyncHandler(async (req, res) => {
 
     // Cash filter works across all riders, not just the page on screen.
     if (cash === 'pending' || cash === 'none') {
-        const owing = await Order.distinct('deliveryBoyId', { ...UNSETTLED_CASH, deliveryBoyId: { $ne: null } });
+        const codCandidates = await Order.find({
+            ...COD_UNSETTLED_BASE,
+            $or: [{ status: 'delivered' }, { 'vendorItems.status': 'delivered' }],
+        }).select(COD_METRICS_SELECT).lean();
+        const owingSet = new Set();
+        for (const order of codCandidates) {
+            const rids = new Set([
+                ...(order.deliveryBoyId ? [String(order.deliveryBoyId)] : []),
+                ...(order.vendorItems || []).map((g) => g?.deliveryBoyId).filter(Boolean).map(String),
+            ]);
+            for (const rid of rids) {
+                if (getRiderCodSummaryForOrder(order, rid).unsettledAmount > 0) {
+                    owingSet.add(rid);
+                }
+            }
+        }
+        const owing = [...owingSet].filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
         filter._id = cash === 'pending' ? { $in: owing } : { $nin: owing };
     }
 
@@ -180,15 +215,29 @@ export const getAllDeliveryBoys = asyncHandler(async (req, res) => {
 
     // Platform riders only for admin Cash Collection global totals (seller riders' COD is managed by their seller).
     const platformRiderIds = await DeliveryBoy.distinct('_id', { $or: [{ vendorId: null }, { vendorId: { $exists: false } }] });
-    const [globalPending, globalCollected] = await Promise.all([
-        Order.aggregate([{ $match: { ...UNSETTLED_CASH, deliveryBoyId: { $in: platformRiderIds } } }, { $group: { _id: null, total: { $sum: '$total' } } }]),
+    const platformSet = new Set(platformRiderIds.map(String));
+    const [pendingOrders, globalCollected, legacyCollected] = await Promise.all([
+        platformRiderIds.length
+            ? Order.find(ridersCodCandidateFilter(platformRiderIds)).select(COD_METRICS_SELECT).lean()
+            : Promise.resolve([]),
         CashSettlement.aggregate([{ $match: { deliveryBoyId: { $in: platformRiderIds } } }, { $group: { _id: null, total: { $sum: '$receivedAmount' } } }]),
+        DeliveryBoy.aggregate([
+            { $match: { _id: { $in: platformRiderIds } } },
+            { $group: { _id: null, total: { $sum: '$cashCollected' } } },
+        ]),
     ]);
-    // Older settlements were only kept as a running total on each rider.
-    const legacyCollected = await DeliveryBoy.aggregate([
-        { $match: { _id: { $in: platformRiderIds } } },
-        { $group: { _id: null, total: { $sum: '$cashCollected' } } },
-    ]);
+    let globalPendingTotal = 0;
+    for (const order of pendingOrders) {
+        const rids = new Set([
+            ...(order.deliveryBoyId ? [String(order.deliveryBoyId)] : []),
+            ...(order.vendorItems || []).map((g) => g?.deliveryBoyId).filter(Boolean).map(String),
+        ]);
+        for (const rid of rids) {
+            if (platformSet.has(rid)) {
+                globalPendingTotal = r2(globalPendingTotal + getRiderCodSummaryForOrder(order, rid).unsettledAmount);
+            }
+        }
+    }
 
     res.status(200).json(
         new ApiResponse(200, {
@@ -198,7 +247,7 @@ export const getAllDeliveryBoys = asyncHandler(async (req, res) => {
                 page: numericPage,
                 limit: numericLimit,
                 pages: Math.ceil(total / numericLimit),
-                globalCashInHand: r2(globalPending?.[0]?.total),
+                globalCashInHand: r2(globalPendingTotal),
                 globalCashCollected: r2(Math.max(globalCollected?.[0]?.total || 0, legacyCollected?.[0]?.total || 0)),
             },
         }, 'Delivery boys fetched successfully')
@@ -264,23 +313,36 @@ export const createDeliveryBoy = asyncHandler(async (req, res) => {
 // Take a rider off their open orders so another rider can be assigned.
 const releaseActiveOrders = async (boy, { actorId, reason }) => {
     const orders = await Order.find({
-        $or: [{ deliveryBoyId: boy._id }, { 'vendorItems.deliveryBoyId': boy._id }],
-        status: { $in: ACTIVE_STATUSES },
         isDeleted: { $ne: true },
+        $or: [
+            { deliveryBoyId: boy._id, status: { $in: ACTIVE_STATUSES } },
+            { vendorItems: { $elemMatch: { deliveryBoyId: boy._id, status: { $in: ACTIVE_STATUSES } } } },
+        ],
     });
     for (const order of orders) {
-        if (String(order.deliveryBoyId || '') === String(boy._id)) {
+        if (String(order.deliveryBoyId || '') === String(boy._id) && ACTIVE_STATUSES.includes(order.status)) {
             order.deliveryBoyId = undefined;
         }
         if (Array.isArray(order.vendorItems)) {
-            order.vendorItems = order.vendorItems.map((vi) =>
-                String(vi?.deliveryBoyId || '') === String(boy._id)
-                    ? { ...(typeof vi.toObject === 'function' ? vi.toObject() : vi), deliveryBoyId: undefined }
-                    : vi
-            );
+            for (const vi of order.vendorItems) {
+                if (String(vi?.deliveryBoyId || '') !== String(boy._id) || !ACTIVE_STATUSES.includes(vi.status)) {
+                    continue;
+                }
+                vi.deliveryBoyId = undefined;
+                if (['pending', 'processing'].includes(vi.status)) {
+                    vi.riderAcceptance = undefined;
+                    vi.sellerPickupOtpHash = undefined;
+                    vi.sellerPickupOtpExpiry = undefined;
+                    vi.sellerPickupOtpSentAt = undefined;
+                    vi.sellerPickupCode = undefined;
+                    vi.sellerPickupOtpAttempts = 0;
+                    vi.sellerPickupVerifiedAt = undefined;
+                }
+            }
         }
         recordHistory(order, { scope: 'delivery', to: 'rider_unassigned', role: 'admin', actorId, note: `${boy.name}: ${reason}` });
         await order.save();
+        emitOrderRealtime(order, { event: 'rider_unassigned', extraRiderIds: [String(boy._id)] });
     }
     return orders.map((o) => o.orderId);
 };
@@ -303,6 +365,7 @@ export const updateDeliveryBoyStatus = asyncHandler(async (req, res) => {
         boy.status = 'offline';
     }
     await boy.save();
+    invalidateAccountStatusCache('delivery', boy._id);
 
     const released = isActive ? [] : await releaseActiveOrders(boy, { actorId: req.user?.id, reason: 'rider deactivated' });
     const fresh = await DeliveryBoy.findById(boy._id).lean();
@@ -339,6 +402,7 @@ export const updateDeliveryBoyApplicationStatus = asyncHandler(async (req, res) 
         boy.status = 'offline';
     }
     await boy.save();
+    invalidateAccountStatusCache('delivery', boy._id);
 
     const released = applicationStatus === 'rejected'
         ? await releaseActiveOrders(boy, { actorId: req.user?.id, reason: 'application rejected' })
@@ -413,13 +477,29 @@ export const deleteDeliveryBoy = asyncHandler(async (req, res) => {
     const boy = await DeliveryBoy.findById(req.params.id);
     if (!boy) throw new ApiError(404, 'Delivery boy not found');
 
-    const [activeAssignments, owing] = await Promise.all([
-        Order.countDocuments({ deliveryBoyId: boy._id, status: { $in: ACTIVE_STATUSES }, isDeleted: { $ne: true } }),
-        Order.aggregate([{ $match: { ...UNSETTLED_CASH, deliveryBoyId: boy._id } }, { $group: { _id: null, total: { $sum: '$total' }, n: { $sum: 1 } } }]),
+    const [activeAssignments, codCandidates] = await Promise.all([
+        Order.countDocuments({
+            isDeleted: { $ne: true },
+            $or: [
+                { deliveryBoyId: boy._id, status: { $in: ACTIVE_STATUSES } },
+                { vendorItems: { $elemMatch: { deliveryBoyId: boy._id, status: { $in: ACTIVE_STATUSES } } } },
+            ],
+        }),
+        Order.find(riderCodCandidateFilter(boy._id)).select(COD_METRICS_SELECT).lean(),
     ]);
 
-    if (owing[0]?.n) {
-        throw new ApiError(409, `${boy.name} still holds ${money(owing[0].total)} cash from ${owing[0].n} order${owing[0].n === 1 ? '' : 's'}. Settle it on Cash Collection first.`);
+    let unsettledOrders = 0;
+    let unsettledTotal = 0;
+    for (const o of codCandidates) {
+        const cod = getRiderCodSummaryForOrder(o, boy._id);
+        if (cod.unsettledAmount > 0) {
+            unsettledOrders += 1;
+            unsettledTotal = r2(unsettledTotal + cod.unsettledAmount);
+        }
+    }
+
+    if (unsettledOrders > 0) {
+        throw new ApiError(409, `${boy.name} still holds ${money(unsettledTotal)} cash from ${unsettledOrders} order${unsettledOrders === 1 ? '' : 's'}. Settle it on Cash Collection first.`);
     }
     if (activeAssignments > 0) {
         throw new ApiError(409, `${boy.name} has ${activeAssignments} open order${activeAssignments === 1 ? '' : 's'}. Deactivate the rider first; that frees the orders for someone else.`);
@@ -437,15 +517,29 @@ export const getRiderCash = asyncHandler(async (req, res) => {
     const boy = await DeliveryBoy.findById(req.params.id).select('name phone').lean();
     if (!boy) throw new ApiError(404, 'Delivery boy not found');
 
-    const [orders, history] = await Promise.all([
-        Order.find({ ...UNSETTLED_CASH, deliveryBoyId: boy._id }).select('orderId total deliveredAt updatedAt shippingAddress.name').sort({ updatedAt: 1 }).lean(),
+    const [candidateOrders, history] = await Promise.all([
+        Order.find(riderCodCandidateFilter(boy._id)).select(COD_METRICS_SELECT).sort({ updatedAt: 1 }).lean(),
         CashSettlement.find({ deliveryBoyId: boy._id }).sort({ createdAt: -1 }).limit(20).populate('settledBy', 'name email').lean(),
     ]);
+
+    const orders = [];
+    for (const o of candidateOrders) {
+        const cod = getRiderCodSummaryForOrder(o, boy._id);
+        if (cod.unsettledAmount <= 0) continue;
+        orders.push({
+            id: o._id,
+            orderId: o.orderId,
+            total: r2(cod.unsettledAmount),
+            deliveredAt: o.deliveredAt || o.updatedAt,
+            customer: o.shippingAddress?.name || '',
+            unsettledVendorIds: cod.unsettledVendorIds,
+        });
+    }
 
     res.status(200).json(new ApiResponse(200, {
         rider: { id: boy._id, name: boy.name, phone: boy.phone },
         expectedAmount: r2(orders.reduce((s, o) => s + (Number(o.total) || 0), 0)),
-        orders: orders.map((o) => ({ id: o._id, orderId: o.orderId, total: r2(o.total), deliveredAt: o.deliveredAt || o.updatedAt, customer: o.shippingAddress?.name || '' })),
+        orders,
         history: history.map((h) => ({
             id: h._id,
             date: h.createdAt,
@@ -476,9 +570,12 @@ export const settleCash = asyncHandler(async (req, res) => {
     const notes = String(req.body.notes || '').trim().slice(0, 500);
     const acceptShortfall = req.body.acceptShortfall === true;
 
-    const orders = await Order.find({ ...UNSETTLED_CASH, deliveryBoyId: boy._id }).select('_id total').lean();
-    if (!orders.length) throw new ApiError(400, `${boy.name} has no cash waiting to be handed over.`);
-    const expected = r2(orders.reduce((s, o) => s + (Number(o.total) || 0), 0));
+    const candidateOrders = await Order.find(riderCodCandidateFilter(boy._id)).select(COD_METRICS_SELECT).lean();
+    const entries = candidateOrders
+        .map((order) => ({ order, cod: getRiderCodSummaryForOrder(order, boy._id) }))
+        .filter((e) => e.cod.unsettledAmount > 0);
+    if (!entries.length) throw new ApiError(400, `${boy.name} has no cash waiting to be handed over.`);
+    const expected = r2(entries.reduce((s, e) => s + e.cod.unsettledAmount, 0));
 
     if (!(received >= 0)) throw new ApiError(400, 'Enter the amount you received.');
     if (received > expected + 0.009) throw new ApiError(400, `That's more than ${boy.name} owes (${money(expected)}).`);
@@ -488,7 +585,7 @@ export const settleCash = asyncHandler(async (req, res) => {
     }
     if (shortfall > 0 && !notes) throw new ApiError(400, 'Add a note explaining the shortfall.');
 
-    const ids = orders.map((o) => o._id);
+    const ids = entries.map((e) => e.order._id);
     const session = await mongoose.startSession();
     let settlement;
     try {
@@ -505,14 +602,40 @@ export const settleCash = asyncHandler(async (req, res) => {
                 notes,
                 settledBy: req.user?.id,
             }], { session });
-            // Only orders still unsettled: if another settle got there first, stop.
-            const upd = await Order.updateMany(
-                { _id: { $in: ids }, isCashSettled: { $ne: true } },
-                { $set: { isCashSettled: true, settledAt: new Date(), cashSettlementId: settlement._id } },
-                { session },
-            );
-            if (upd.modifiedCount !== ids.length) {
-                throw new ApiError(409, 'This cash was just settled by someone else. Refresh and check.');
+
+            const settledAt = new Date();
+            const docs = await Order.find({ _id: { $in: ids } }).session(session);
+            const docById = new Map(docs.map((d) => [String(d._id), d]));
+
+            for (const { order: cand, cod } of entries) {
+                const doc = docById.get(String(cand._id));
+                const liveCod = doc ? getRiderCodSummaryForOrder(doc, boy._id) : null;
+                if (!doc || !liveCod || Math.abs(liveCod.unsettledAmount - cod.unsettledAmount) > 0.01 || liveCod.unsettledAmount <= 0) {
+                    throw new ApiError(409, 'This cash was just settled by someone else. Refresh and check.');
+                }
+
+                const groups = Array.isArray(doc.vendorItems) ? doc.vendorItems : [];
+                if (!groups.length) {
+                    doc.isCashSettled = true;
+                    doc.settledAt = settledAt;
+                    doc.cashSettlementId = settlement._id;
+                } else {
+                    const settleVendorSet = new Set(liveCod.unsettledVendorIds);
+                    for (const g of doc.vendorItems) {
+                        if (settleVendorSet.has(String(g.vendorId))) {
+                            g.isCashSettled = true;
+                            g.settledAt = settledAt;
+                            g.cashSettlementId = settlement._id;
+                        }
+                    }
+                    const activeGroups = doc.vendorItems.filter((g) => g.status !== 'cancelled');
+                    if (!activeGroups.length || activeGroups.every((g) => g.status === 'delivered' && isGroupCashSettled(doc, g))) {
+                        doc.isCashSettled = true;
+                        doc.settledAt = settledAt;
+                        doc.cashSettlementId = settlement._id;
+                    }
+                }
+                await doc.save({ session });
             }
             await DeliveryBoy.updateOne({ _id: boy._id }, { $inc: { cashCollected: received } }, { session });
         });
@@ -528,6 +651,13 @@ export const settleCash = asyncHandler(async (req, res) => {
         type: 'system',
         data: { settlementId: String(settlement._id) },
     }).catch(() => {});
+
+    const settledVendorIds = [
+        ...new Set(
+            entries.flatMap((e) => (e.order.vendorItems || []).map((g) => String(g.vendorId || '')).filter(Boolean)),
+        ),
+    ];
+    emitCashSettledRealtime({ riderId: boy._id, vendorIds: settledVendorIds });
 
     res.status(200).json(new ApiResponse(
         200,

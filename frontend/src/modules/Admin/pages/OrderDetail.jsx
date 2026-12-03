@@ -20,9 +20,10 @@ import Badge from '../../../shared/components/Badge';
 import AnimatedSelect from '../components/AnimatedSelect';
 import { formatCurrency, formatDateTime } from '../utils/adminHelpers';
 import { getPlaceholderImage } from '../../../shared/utils/helpers';
-import { actOnOrderRefund, getOrderById, refreshOrderTracking, updateOrderStatus } from '../services/adminService';
+import { actOnOrderRefund, getOrderById, refreshOrderTracking, settleOrderEmi, updateOrderStatus } from '../services/adminService';
 import ShipmentTracking, { SHIPMENT_STATUS } from '../../../shared/components/ShipmentTracking';
 import toast from 'react-hot-toast';
+import { matchesRealtimeOrder, useRealtimeStream } from '../../../shared/utils/realtime';
 
 const ORDER_PRODUCT_PLACEHOLDER = getPlaceholderImage(100, 100, 'Product');
 
@@ -75,6 +76,7 @@ const OrderDetail = () => {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [refundBusy, setRefundBusy] = useState('');
+  const [emiBusy, setEmiBusy] = useState(false);
 
   const loadOrder = async () => {
     const response = await getOrderById(id);
@@ -144,11 +146,21 @@ const OrderDetail = () => {
     }
   };
 
-  // Live courier updates while any parcel is moving.
+  // Live updates via SSE realtime stream + 60s fallback while any parcel is moving.
+  useRealtimeStream(
+    'admin',
+    (evt) => {
+      if (matchesRealtimeOrder(evt, order || id)) {
+        loadOrder().catch(() => {});
+      }
+    },
+    { enabled: Boolean(id), events: ['order:update', 'return:update'] },
+  );
+
   const hasActiveShipment = (order?.vendorItems || []).some((g) => ['booked', 'in_transit', 'out_for_delivery'].includes(g.shipment?.status));
   useEffect(() => {
     if (!hasActiveShipment) return undefined;
-    const t = setInterval(() => { loadOrder().catch(() => {}); }, 20000);
+    const t = setInterval(() => { loadOrder().catch(() => {}); }, 60000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasActiveShipment, id]);
@@ -158,11 +170,25 @@ const OrderDetail = () => {
     try {
       await actOnOrderRefund(id, refundId, action);
       await loadOrder();
-      toast.success(action === 'retry' ? 'Refund retried' : 'Refund marked as paid');
+      toast.success(action === 'retry' ? 'Refund retried' : 'Refund marked paid');
     } catch {
       // api.js shows the error
     } finally {
       setRefundBusy('');
+    }
+  };
+
+  const handleSettleEmi = async () => {
+    if (emiBusy) return;
+    setEmiBusy(true);
+    try {
+      await settleOrderEmi(id);
+      await loadOrder();
+      toast.success('EMI marked settled and seller commissions unlocked');
+    } catch {
+      // api.js shows the error
+    } finally {
+      setEmiBusy(false);
     }
   };
 
@@ -326,9 +352,21 @@ const OrderDetail = () => {
                 </div>
                 <div>
                   <p className="text-xs text-gray-500 mb-0.5">Payment Status</p>
-                  <Badge variant={order.paymentStatus === 'paid' ? 'delivered' : order.paymentStatus === 'pending' ? 'pending' : 'cancelled'} className="text-xs">
-                    {order.paymentStatus || (order.paymentMethod === 'cash' ? 'Pending' : 'Paid')}
-                  </Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={order.paymentStatus === 'paid' ? 'delivered' : order.paymentStatus === 'pending' ? 'pending' : 'cancelled'} className="text-xs">
+                      {order.paymentStatus || (order.paymentMethod === 'cash' ? 'Pending' : 'Paid')}
+                    </Badge>
+                    {order.paymentMethod === 'emi' && order.paymentStatus === 'partially_paid' && (
+                      <button
+                        type="button"
+                        onClick={handleSettleEmi}
+                        disabled={emiBusy}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        {emiBusy ? 'Settling...' : 'Mark EMI Paid'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

@@ -279,7 +279,9 @@ const TicketThread = ({ id }) => {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 20000);
+    const t = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) load();
+    }, 20000);
     return () => clearInterval(t);
   }, [load]);
 

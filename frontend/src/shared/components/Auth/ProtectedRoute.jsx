@@ -21,14 +21,14 @@ const isTokenValid = (token) => {
 };
 
 const ProtectedRoute = ({ children }) => {
-  const { user } = useAuthStore();
+  const userRole = useAuthStore((s) => s.user?.role);
   const location = useLocation();
   const accessToken = localStorage.getItem('token');
   const refreshToken = localStorage.getItem('refresh-token');
   const accessPayload = decodeJwtPayload(accessToken);
   const hasValidAccess = Boolean(accessToken && isTokenValid(accessToken));
   const hasValidRefresh = Boolean(refreshToken && isTokenValid(refreshToken));
-  const resolvedRole = String(accessPayload?.role || (hasValidRefresh ? user?.role : '') || '').toLowerCase();
+  const resolvedRole = String(accessPayload?.role || (hasValidRefresh ? userRole : '') || '').toLowerCase();
 
   const clearCustomerAuth = () => {
     localStorage.removeItem('token');

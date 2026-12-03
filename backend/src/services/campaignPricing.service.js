@@ -10,7 +10,9 @@ import Campaign from '../models/Campaign.model.js';
 export const PRICE_CAMPAIGN_TYPES = ['flash_sale', 'daily_deal', 'special_offer', 'festival'];
 
 const CACHE_MS = 30 * 1000;
-let cache = { at: 0, campaigns: [] };
+let cache = { at: 0, campaigns: [], signature: '' };
+let campaignsInFlight = null;
+let pricingVersion = 1;
 
 const liveQuery = (now) => ({
     isActive: true,
@@ -22,23 +24,49 @@ const liveQuery = (now) => ({
     ],
 });
 
-/** Campaigns running right now (cached for 30 seconds). */
+const buildCampaignSignature = (campaigns = []) =>
+    campaigns
+        .map((c) => `${c._id}:${c.discountType}:${c.discountValue}:${c.endDate ? new Date(c.endDate).getTime() : 0}`)
+        .join('|');
+
+export const getCampaignPricingVersion = () => pricingVersion;
+
+/** Campaigns running right now (cached for 30 seconds with in-flight deduplication). */
 export const liveCampaigns = async () => {
     const now = Date.now();
     if (now - cache.at < CACHE_MS) {
         // Drop any that ended since they were cached.
-        return cache.campaigns.filter((c) => !c.endDate || new Date(c.endDate).getTime() >= now);
+        const active = cache.campaigns.filter((c) => !c.endDate || new Date(c.endDate).getTime() >= now);
+        if (active.length !== cache.campaigns.length) {
+            cache = { at: cache.at, campaigns: active, signature: buildCampaignSignature(active) };
+            pricingVersion += 1;
+        }
+        return active;
     }
-    const campaigns = await Campaign.find(liveQuery(new Date(now)))
+    if (campaignsInFlight) return campaignsInFlight;
+
+    campaignsInFlight = Campaign.find(liveQuery(new Date(now)))
         .select('name slug type route discountType discountValue endDate productIds')
-        .lean();
-    cache = { at: now, campaigns };
-    return campaigns;
+        .lean()
+        .then((campaigns) => {
+            const signature = buildCampaignSignature(campaigns);
+            if (signature !== cache.signature) {
+                pricingVersion += 1;
+            }
+            cache = { at: Date.now(), campaigns, signature };
+            return campaigns;
+        })
+        .finally(() => {
+            campaignsInFlight = null;
+        });
+
+    return campaignsInFlight;
 };
 
 /** Call after a campaign is created, changed or deleted. */
 export const clearCampaignPricingCache = () => {
-    cache = { at: 0, campaigns: [] };
+    cache = { at: 0, campaigns: [], signature: '' };
+    pricingVersion += 1;
 };
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;

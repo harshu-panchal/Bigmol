@@ -83,6 +83,16 @@ const vendorItemGroupSchema = new mongoose.Schema({
     sellerPickupCode: { type: String, select: false },
     sellerPickupOtpAttempts: { type: Number, default: 0, select: false },
     sellerPickupVerifiedAt: Date,
+    deliveryOtpHash: { type: String, select: false },
+    deliveryOtpExpiry: { type: Date, select: false },
+    deliveryOtpSentAt: { type: Date, select: false },
+    deliveryOtpDebug: { type: String, select: false },
+    deliveryCode: { type: String, select: false },
+    deliveryOtpVerifiedAt: Date,
+    deliveryOtpAttempts: { type: Number, default: 0, select: false },
+    isCashSettled: { type: Boolean, default: false },
+    settledAt: Date,
+    cashSettlementId: { type: mongoose.Schema.Types.ObjectId, ref: 'CashSettlement' },
     manualDelivery: {
         deliveryBoyName: String,
         deliveryBoyPhone: String,
@@ -112,8 +122,9 @@ const refundSchema = new mongoose.Schema({
     amount: { type: Number, required: true },
     reason: String,
     vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
-    // pending: needs manual action (no gateway payment id) · processed: refund created at gateway · failed: gateway error, retryable
-    status: { type: String, enum: ['pending', 'processed', 'failed'], default: 'pending' },
+    // pending: needs manual action · processing: gateway request in flight · processed: refund created · failed: retryable
+    status: { type: String, enum: ['pending', 'processing', 'processed', 'failed'], default: 'pending' },
+    processingStartedAt: Date,
     razorpayRefundId: String,
     error: String,
     initiatedBy: { type: String, enum: ['user', 'guest', 'vendor', 'admin', 'delivery', 'system'] },
@@ -170,6 +181,7 @@ const orderSchema = new mongoose.Schema(
 
         couponCode: { type: String },
         couponDiscount: { type: Number, default: 0 },
+        couponRestored: { type: Boolean, default: false },
         shippingMethod: { type: String, enum: ['standard', 'express', 'same_day'], default: 'standard' },
         codCharge: { type: Number, default: 0 }, // cash-on-delivery fee, included in total
         estimatedDeliveryFrom: Date,
@@ -236,8 +248,12 @@ orderSchema.index({ 'vendorItems.vendorId': 1, 'vendorItems.status': 1 });
 orderSchema.index({ deliveryBoyId: 1, createdAt: -1 }, { sparse: true });
 orderSchema.index({ deliveryBoyId: 1, status: 1, paymentMethod: 1, isCashSettled: 1 });
 orderSchema.index({ 'vendorItems.deliveryBoyId': 1 }, { sparse: true });
+orderSchema.index({ 'vendorItems.deliveryBoyId': 1, 'vendorItems.status': 1, paymentMethod: 1, 'vendorItems.isCashSettled': 1 }, { sparse: true });
 orderSchema.index({ 'vendorItems.shipment.awb': 1 }, { sparse: true });
 orderSchema.index({ 'vendorItems.shipment.status': 1 }, { sparse: true });
+orderSchema.index({ razorpayPaymentId: 1 }, { sparse: true });
+orderSchema.index({ 'refunds.razorpayRefundId': 1 }, { sparse: true });
+orderSchema.index({ isDeleted: 1, 'vendorItems.vendorId': 1, createdAt: -1 });
 
 const Order = mongoose.model('Order', orderSchema);
 export { Order, shipmentSchema };

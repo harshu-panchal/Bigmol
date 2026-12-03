@@ -1,0 +1,105 @@
+/* ------------------------------------------------------------------
+   Dark scheme — admin and seller panels only (class set by the panel
+   layouts on <html>). Ramps swap via the variables in tailwind.config.js;
+   these rules cover the surfaces Tailwind's `white` can't express.
+------------------------------------------------------------------- */
+html.theme-dark {
+  color-scheme: dark;
+  --md-sys-color-primary: #5b73d8;
+  --md-sys-color-primary-container: #1c2650;
+  --md-sys-color-on-primary-container: #e3e8f9;
+  --md-sys-color-surface: #0f0f0f;
+  --md-sys-color-surface-dim: #000000;
+  --md-sys-color-surface-container: #000000;
+  --md-sys-color-surface-container-high: #1a1a1a;
+  --md-sys-color-on-surface: #f2f2f2;
+  --md-sys-color-on-surface-variant: #adadad;
+  --md-sys-color-outline: rgba(255, 255, 255, 0.16);
+  --md-sys-color-outline-variant: rgba(255, 255, 255, 0.09);
+  --panel-surface: #0f0f0f;
+  --panel-surface-high: #1a1a1a;
+}
+
+html.theme-dark body {
+  background: #000000;
+  color: #f2f2f2;
+}
+
+html.theme-dark .bg-white,
+html.theme-dark .bg-card,
+html.theme-dark .hover\:bg-white:hover,
+html.theme-dark .glass,
+html.theme-dark .glass-card,
+html.theme-dark .surface-card {
+  background-color: var(--panel-surface);
+}
+
+html.theme-dark .bg-white\/95,
+html.theme-dark .bg-white\/90,
+html.theme-dark .bg-white\/80 {
+  background-color: rgba(15, 15, 15, 0.92);
+}
+
+/* Inverse surfaces: a near-black fill turns near-white in dark mode, so the
+   white text sitting on it must turn dark with it (MD3 on-inverse-surface). */
+html.theme-dark :is(.bg-gray-700, .bg-gray-800, .bg-gray-900, .bg-gray-950, .bg-slate-700, .bg-slate-800, .bg-slate-900).text-white {
+  color: #000000;
+}
+
+html.theme-dark .border-white {
+  border-color: var(--panel-surface);
+}
+
+html.theme-dark input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+html.theme-dark select,
+html.theme-dark textarea {
+  background-color: #000000;
+  color: #f2f2f2;
+}
+
+html.theme-dark input::placeholder,
+html.theme-dark textarea::placeholder {
+  color: #6b6b6b;
+}
+
+/* Dark surfaces get depth from tone, not shadow. Floating layers keep one. */
+html.theme-dark .shadow-sm,
+html.theme-dark .shadow,
+html.theme-dark .shadow-md {
+  box-shadow: none;
+}
+
+html.theme-dark .shadow-lg,
+html.theme-dark .shadow-xl,
+html.theme-dark .shadow-2xl {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+html.theme-dark ::selection {
+  background: #34478c;
+  color: #f2f4fc;
+}
+
+/* Charts (recharts) draw with hard-coded light greys; soften them. */
+html.theme-dark .recharts-cartesian-grid line {
+  stroke: #262626;
+}
+
+html.theme-dark .recharts-text {
+  fill: #8f8f8f;
+}
+
+html.theme-dark .recharts-default-tooltip {
+  background-color: var(--panel-surface-high) !important;
+  border-color: #262626 !important;
+}
+
+html.theme-dark .scrollbar-nano,
+html.theme-dark .scrollbar-admin {
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+html.theme-dark .scrollbar-nano::-webkit-scrollbar-thumb,
+html.theme-dark .scrollbar-admin::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}

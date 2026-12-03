@@ -26,20 +26,26 @@ export const getOrderChat = asyncHandler(async (req, res) => {
     const threads = await VendorChatThread.find({ orderRef: order._id }).lean();
     const byVendor = new Map(threads.map((t) => [String(t.vendorId), t]));
 
-    const conversations = await Promise.all(
-        (order.vendorItems || []).map(async (group) => {
-            const thread = byVendor.get(String(group.vendorId));
-            const messages = thread
-                ? await VendorChatMessage.find({ threadId: thread._id }).sort({ createdAt: 1 }).lean()
-                : [];
-            return {
-                vendorId: group.vendorId,
-                vendorName: group.vendorName || 'Seller',
-                status: thread?.status || 'active',
-                messages: messages.map(serialize),
-            };
-        })
-    );
+    const threadIds = threads.map((t) => t._id);
+    const allMessages = threadIds.length
+        ? await VendorChatMessage.find({ threadId: { $in: threadIds } }).sort({ createdAt: 1 }).lean()
+        : [];
+    const messagesByThread = new Map();
+    for (const m of allMessages) {
+        const key = String(m.threadId);
+        if (!messagesByThread.has(key)) messagesByThread.set(key, []);
+        messagesByThread.get(key).push(serialize(m));
+    }
+
+    const conversations = (order.vendorItems || []).map((group) => {
+        const thread = byVendor.get(String(group.vendorId));
+        return {
+            vendorId: group.vendorId,
+            vendorName: group.vendorName || 'Seller',
+            status: thread?.status || 'active',
+            messages: thread ? (messagesByThread.get(String(thread._id)) || []) : [],
+        };
+    });
 
     res.status(200).json(new ApiResponse(200, conversations, 'Order chat fetched.'));
 });

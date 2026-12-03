@@ -99,6 +99,7 @@ router.delete('/orders/bulk-delete', ...adminAuth, orderController.bulkDeleteOrd
 router.get('/orders/attention', ...adminAuth, orderController.getOrdersNeedingAttention);
 router.get('/orders/:id', ...adminAuth, orderController.getOrderById);
 router.post('/orders/:id/refunds/:refundId', ...adminAuth, orderController.actOnRefund);
+router.post('/orders/:id/settle-emi', ...adminAuth, orderController.settleEmiOrder);
 router.patch('/orders/:id/status', ...adminAuth, orderController.updateOrderStatus);
 router.post('/orders/:id/tracking/refresh', ...adminAuth, orderController.refreshTracking);
 router.patch('/orders/:id/assign-delivery', ...adminAuth, orderController.assignDeliveryBoy);

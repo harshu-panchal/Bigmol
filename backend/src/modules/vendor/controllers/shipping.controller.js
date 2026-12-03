@@ -210,16 +210,20 @@ export const previewShipping = asyncHandler(async (req, res) => {
     const grams = money(req.query.weightGrams ?? 500, 'Weight', { max: 1000000 });
     const vendor = await Vendor.findById(req.user.id).select(VENDOR_SHIPPING_FIELDS).lean();
     const methods = ['standard', 'express', 'same_day'];
+    const quotes = await Promise.all(
+        methods.map((method) =>
+            quoteShipping({
+                groups: [{ vendorId: req.user.id, vendor, subtotal, items: [{ product: { weightGrams: grams }, quantity: 1 }] }],
+                address: { zipCode: pincode },
+                method,
+                paymentMethod: 'cod',
+            })
+        )
+    );
     const results = {};
-    for (const method of methods) {
-        const quote = await quoteShipping({
-            groups: [{ vendorId: req.user.id, vendor, subtotal, items: [{ product: { weightGrams: grams }, quantity: 1 }] }],
-            address: { zipCode: pincode },
-            method,
-            paymentMethod: 'cod',
-        });
-        const v = Object.values(quote.byVendor)[0];
+    methods.forEach((method, idx) => {
+        const v = Object.values(quotes[idx].byVendor)[0];
         if (v.method === method || !v.deliverable) results[method] = v;
-    }
+    });
     res.status(200).json(new ApiResponse(200, { pincode, area: lookupPincode(pincode), results }, 'Preview ready.'));
 });

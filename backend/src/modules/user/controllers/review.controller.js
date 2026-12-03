@@ -34,14 +34,27 @@ export const getProductReviews = asyncHandler(async (req, res) => {
     if (reviewSettings.displaySettings?.verifiedOnly) filter.isVerifiedPurchase = true;
     if (reviewSettings.displaySettings?.withPhotosOnly) filter['images.0'] = { $exists: true };
 
-    const reviews = await Review.find(filter)
-        .populate('userId', 'name avatar')
-        .sort(sortMap[sort] || { createdAt: -1 })
-        .skip(skip)
-        .limit(numericLimit);
-
-    const total = await Review.countDocuments(filter);
+    const [reviews, total] = await Promise.all([
+        Review.find(filter)
+            .populate('userId', 'name avatar')
+            .sort(sortMap[sort] || { createdAt: -1 })
+            .skip(skip)
+            .limit(numericLimit)
+            .lean(),
+        Review.countDocuments(filter),
+    ]);
     res.status(200).json(new ApiResponse(200, { reviews, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Reviews fetched.'));
+});
+
+const deliveredPurchaseFilter = (userId, productId, vendorId = null) => ({
+    userId,
+    'items.productId': productId,
+    $or: [
+        { status: 'delivered' },
+        ...(vendorId
+            ? [{ vendorItems: { $elemMatch: { vendorId, status: 'delivered' } } }]
+            : [{ vendorItems: { $elemMatch: { status: 'delivered', 'items.productId': productId } } }]),
+    ],
 });
 
 // POST /api/user/reviews
@@ -59,7 +72,9 @@ export const addReview = asyncHandler(async (req, res) => {
 
     // Verify purchase
     if (!mongoose.isValidObjectId(productId)) throw new ApiError(400, 'Invalid product.');
-    const purchase = { userId: req.user.id, 'items.productId': productId, status: 'delivered' };
+    const product = await Product.findById(productId).select('vendorId name').lean();
+    if (!product) throw new ApiError(404, 'Product not found.');
+    const purchase = deliveredPurchaseFilter(req.user.id, productId, product.vendorId);
     const order = mongoose.isValidObjectId(orderId)
         ? await Order.findOne({ _id: orderId, ...purchase })
         : await Order.findOne(purchase).sort({ createdAt: -1 });
@@ -71,8 +86,6 @@ export const addReview = asyncHandler(async (req, res) => {
     if (existing) throw new ApiError(409, 'You have already reviewed this product.');
 
     const autoApprove = reviewSettings.moderationMode === 'auto';
-    const product = await Product.findById(productId).select('vendorId name').lean();
-    if (!product) throw new ApiError(404, 'Product not found.');
     const review = await Review.create({
         productId,
         userId: req.user.id,
@@ -118,7 +131,8 @@ export const getReviewEligibility = asyncHandler(async (req, res) => {
         return res.status(200).json(new ApiResponse(200, { canReview: false, reason: 'already_reviewed', state, review: existing }, 'Already reviewed.'));
     }
 
-    const order = await Order.findOne({ userId: req.user.id, 'items.productId': productId, status: 'delivered' })
+    const product = await Product.findById(productId).select('vendorId').lean();
+    const order = await Order.findOne(deliveredPurchaseFilter(req.user.id, productId, product?.vendorId))
         .sort({ createdAt: -1 })
         .select('_id')
         .lean();

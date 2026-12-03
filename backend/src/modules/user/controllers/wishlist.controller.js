@@ -11,7 +11,9 @@ const wishlistSelect = 'name price image stock unit rating originalPrice isActiv
 
 // GET /api/user/wishlist
 export const getWishlist = asyncHandler(async (req, res) => {
-    const wishlist = await Wishlist.findOne({ userId: req.user.id }).populate(wishlistPopulate, wishlistSelect);
+    const wishlist = await Wishlist.findOne({ userId: req.user.id })
+        .populate(wishlistPopulate, wishlistSelect)
+        .lean();
     const items = (wishlist?.items || []).filter((item) => item?.productId && item?.productId?.isActive !== false);
     res.status(200).json(new ApiResponse(200, items, 'Wishlist fetched.'));
 });
@@ -25,13 +27,15 @@ export const addToWishlist = asyncHandler(async (req, res) => {
         throw new ApiError(400, 'Invalid product id.');
     }
 
-    const product = await Product.findOne({ _id: normalizedProductId, isActive: true }).select('_id');
+    const [product, existing] = await Promise.all([
+        Product.findOne({ _id: normalizedProductId, isActive: true }).select('_id').lean(),
+        Wishlist.findOne({ userId: req.user.id }),
+    ]);
     if (!product) {
         throw new ApiError(404, 'Product not found.');
     }
 
-    let wishlist = await Wishlist.findOne({ userId: req.user.id });
-
+    let wishlist = existing;
     if (!wishlist) {
         wishlist = await Wishlist.create({ userId: req.user.id, items: [{ productId: normalizedProductId }] });
     } else {
@@ -41,8 +45,8 @@ export const addToWishlist = asyncHandler(async (req, res) => {
         await wishlist.save();
     }
 
-    const refreshed = await Wishlist.findOne({ userId: req.user.id }).populate(wishlistPopulate, wishlistSelect);
-    const items = (refreshed?.items || []).filter((item) => item?.productId);
+    await wishlist.populate(wishlistPopulate, wishlistSelect);
+    const items = (wishlist.items || []).filter((item) => item?.productId);
     res.status(201).json(new ApiResponse(201, items, 'Added to wishlist.'));
 });
 
@@ -62,7 +66,7 @@ export const removeFromWishlist = asyncHandler(async (req, res) => {
     wishlist.items = wishlist.items.filter((i) => i.productId.toString() !== normalizedProductId);
     await wishlist.save();
 
-    const refreshed = await Wishlist.findOne({ userId: req.user.id }).populate(wishlistPopulate, wishlistSelect);
-    const items = (refreshed?.items || []).filter((item) => item?.productId);
+    await wishlist.populate(wishlistPopulate, wishlistSelect);
+    const items = (wishlist.items || []).filter((item) => item?.productId);
     res.status(200).json(new ApiResponse(200, items, 'Removed from wishlist.'));
 });

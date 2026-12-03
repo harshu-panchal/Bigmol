@@ -9,6 +9,7 @@ import { useAuthStore } from '../../../shared/store/authStore';
 import PageTransition from '../../../shared/components/PageTransition';
 import usePullToRefresh from '../hooks/usePullToRefresh';
 import toast from 'react-hot-toast';
+import { useRealtimeStream } from '../../../shared/utils/realtime';
 
 const MobileOrders = () => {
   const navigate = useNavigate();
@@ -34,6 +35,15 @@ const MobileOrders = () => {
       fetchUserOrders(1, 20).catch(() => null);
     }
   }, [user?.id, fetchUserOrders]);
+
+  useRealtimeStream(
+    'user',
+    () => {
+      if (!user?.id) return;
+      fetchUserOrders(1, Math.max(20, (orderPagination.page || 1) * 20)).catch(() => null);
+    },
+    { enabled: Boolean(user?.id) },
+  );
 
   const filteredOrders = useMemo(() => {
     if (selectedStatus === 'all') return allOrders;

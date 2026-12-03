@@ -8,6 +8,7 @@ import { useCategoryStore } from '../../shared/store/categoryStore';
 import { useUserNotificationStore } from '../../modules/UserApp/store/userNotificationStore';
 import { formatPrice } from '../../shared/utils/helpers';
 import { appLogo } from '../../data/logos';
+import AbstractWaveBg from '../../shared/components/Auth/AbstractWaveBg';
 import BottomNavBar from '../../shared/components/Layout/BottomNavBar';
 import CartSheet from '../components/CartSheet';
 import { getRootCategories, iconForDepartment } from '../lib/categoryIcons';
@@ -396,7 +397,7 @@ const MobileHomeBar = () => {
 
   return (
     <>
-      <div className="md:hidden bg-white" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+      <div className="relative z-20 md:hidden bg-white" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
         <div className="h-11 px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Link to="/home" aria-label="BigMol home" className="flex-shrink-0">
@@ -422,7 +423,7 @@ const MobileHomeBar = () => {
         </div>
       </div>
 
-      <div className="md:hidden bg-white border-b border-gray-200">
+      <div className="relative z-20 md:hidden bg-white border-b border-gray-200">
         <div className="px-4 pt-1.5 pb-2">
           <Link
             to="/search"
@@ -510,7 +511,7 @@ const Footer = ({ className }) => {
   ];
 
   return (
-    <footer className={cx('mt-8 md:mt-20 border-t border-[#ECE7DC] bg-[#FBF9F4]', className)}>
+    <footer className={cx('mt-8 md:mt-20 border-t border-[#ECE7DC] bg-[#FBF9F4]/95 backdrop-blur-sm', className)}>
       {/* Mobile (< 768px): Ultra-compact minimal footer */}
       <div className="md:hidden px-4 py-4 text-center space-y-2">
         <div className="flex flex-col items-center gap-1">
@@ -617,10 +618,10 @@ const StoreLayout = () => {
 
   const isHome = pathname === '/' || pathname === '/home';
 
-  // Admin → Settings, refreshed at most once a minute while browsing.
+  // Admin → Settings, refreshed at most once every 30s while browsing.
   useEffect(() => {
     loadSettings();
-  }, [pathname, loadSettings]);
+  }, [loadSettings]);
 
   useEffect(() => {
     if (isAuthenticated) ensureNotifs?.();
@@ -638,10 +639,6 @@ const StoreLayout = () => {
 
   const focused = FOCUSED_ROUTES.some((p) => matchPath(p, pathname));
 
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [pathname]);
-
   const navItems = [
     { path: '/home', icon: FiHome, label: 'Home', exact: true },
     { path: '/categories', icon: FiGrid, label: 'Shop' },
@@ -651,7 +648,8 @@ const StoreLayout = () => {
   ].filter(Boolean);
 
   return (
-    <div className="min-h-screen bg-white text-gray-900 storefront flex flex-col">
+    <div className="relative min-h-screen bg-transparent text-gray-900 storefront flex flex-col">
+      <AbstractWaveBg variant="primary" subtle />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[10060] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-primary-700 focus:text-white focus:text-sm focus:font-semibold focus:shadow-lg"
@@ -660,10 +658,10 @@ const StoreLayout = () => {
       </a>
       <WebsiteNavbar storeName={storeName} />
       {isHome && <MobileHomeBar />}
-      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 outline-none">
+      <main id="main-content" tabIndex={-1} className="relative z-10 flex-1 min-w-0 outline-none">
         <Outlet />
       </main>
-      <Footer className={cx(!focused && 'pb-16 md:pb-0')} />
+      <Footer className={cx('relative z-10', !focused && 'pb-16 md:pb-0')} />
       {!focused && <BottomNavBar items={navItems} className="md:hidden" />}
       <CartSheet />
     </div>

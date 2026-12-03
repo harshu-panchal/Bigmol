@@ -11,6 +11,7 @@ import { createNotification } from '../../../services/notification.service.js';
 import { sendEmail } from '../../../services/email.service.js';
 import { encryptField, BANK_SELECT, BANK_CHANGE_HOLD_HOURS, bankSummary } from '../../../utils/fieldCrypto.js';
 import { validateTaxIds, taxIdsForStorage, readTaxIds, maskPan, documentsStatus } from '../../../utils/taxIds.js';
+import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
 // What a seller sees of their own tax details: PAN masked, GSTIN in full.
 const taxSummary = (vendor) => {
@@ -221,6 +222,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
     vendor.refreshTokenHash = undefined;
     vendor.refreshTokenExpiresAt = undefined;
     await vendor.save();
+    invalidateAccountStatusCache('vendor', vendor._id);
 
     return res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
 });
@@ -375,6 +377,7 @@ export const changePassword = asyncHandler(async (req, res) => {
     vendor.password = String(newPassword);
     vendor.passwordChangedAt = new Date(Date.now() - 1000);
     await vendor.save();
+    invalidateAccountStatusCache('vendor', vendor._id);
 
     // A new refresh session replaces the stored one, so other devices can't refresh any more.
     const { accessToken, refreshToken } = generateTokens({ id: vendor._id, role: 'vendor', email: vendor.email });

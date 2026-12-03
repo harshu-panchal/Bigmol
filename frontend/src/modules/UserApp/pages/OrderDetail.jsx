@@ -11,16 +11,19 @@ import toast from 'react-hot-toast';
 import PageTransition from '../../../shared/components/PageTransition';
 import Badge from '../../../shared/components/Badge';
 import LazyImage from '../../../shared/components/LazyImage';
+import { matchesRealtimeOrder, useRealtimeStream } from '../../../shared/utils/realtime';
 
 const MobileOrderDetail = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
-  const { getOrder, cancelOrder, fetchOrderById, requestReturn } = useOrderStore();
+  const { getOrder, cancelOrder, fetchOrderById, requestReturn, fetchUserReturns } = useOrderStore();
   const { addItem } = useCartStore();
   const [isResolving, setIsResolving] = useState(true);
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [returnReason, setReturnReason] = useState('Product issue');
   const [returnVendorId, setReturnVendorId] = useState('');
+  const [returnItems, setReturnItems] = useState({});
+  const [orderReturns, setOrderReturns] = useState([]);
   const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
   const order = getOrder(orderId);
   const shippingAddress = order?.shippingAddress || {};
@@ -52,6 +55,39 @@ const MobileOrderDetail = () => {
       navigate('/orders');
     }
   }, [isResolving, order, navigate]);
+
+  useEffect(() => {
+    let active = true;
+    const st = String(order?.status || '').toLowerCase();
+    const hasDeliveredGroup = (order?.vendorItems || []).some((g) => String(g?.status || '').toLowerCase() === 'delivered');
+    if (!order?.id || (!['delivered', 'returned'].includes(st) && !hasDeliveredGroup)) {
+      setOrderReturns([]);
+      return undefined;
+    }
+    fetchUserReturns({ orderId: order.id, limit: 20 })
+      .then((list) => {
+        if (active) setOrderReturns(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [order?.id, order?.status, order?.vendorItems, fetchUserReturns]);
+
+  useRealtimeStream(
+    'user',
+    (evt) => {
+      const targetId = order?.id || orderId;
+      if (!targetId || !matchesRealtimeOrder(evt, order || targetId)) return;
+      fetchOrderById(targetId, { silent: true }).catch(() => null);
+      fetchUserReturns({ orderId: targetId, limit: 20 })
+        .then((list) => {
+          if (Array.isArray(list)) setOrderReturns(list);
+        })
+        .catch(() => {});
+    },
+    { enabled: Boolean(order?.id || orderId) },
+  );
 
   if (isResolving) {
     return (
@@ -109,9 +145,77 @@ const MobileOrderDetail = () => {
     navigate('/checkout');
   };
 
+  const groups = Array.isArray(order.vendorItems) && order.vendorItems.length > 0 ? order.vendorItems : null;
+  const hasShippedOrDeliveredGroup = (groups || []).some((g) =>
+    ['shipped', 'out_for_delivery', 'delivered', 'returned'].includes(String(g?.status || '').toLowerCase()),
+  );
+  const canCancelOrder = ['pending', 'processing'].includes(order.status) && !hasShippedOrDeliveredGroup;
+
+  const getItemKey = (it) => `${String(it?.productId || it?.id || '')}::${String(it?.variantKey || '')}`;
+  const getReturnableItemsForVendor = (vendorId) => {
+    const vid = String(vendorId || '');
+    const matchingGroup = (groups || []).find((g) => String(g?.vendorId || '') === vid);
+    if (groups && matchingGroup && String(matchingGroup.status || '').toLowerCase() !== 'delivered') {
+      return [];
+    }
+    const vendorItemsList = matchingGroup && Array.isArray(matchingGroup.items) && matchingGroup.items.length > 0
+      ? matchingGroup.items
+      : orderItems.filter((it) => !vid || !it.vendorId || String(it.vendorId) === vid);
+
+    const priorReturns = orderReturns.filter(
+      (r) => r.status !== 'rejected' && (!vid || String(r.vendorId?._id || r.vendorId || '') === vid),
+    );
+    if (priorReturns.some((r) => !Array.isArray(r.items) || r.items.length === 0)) {
+      return [];
+    }
+    const returnedByKey = new Map();
+    const returnedByProduct = new Map();
+    for (const r of priorReturns) {
+      for (const ri of r.items || []) {
+        const key = getItemKey(ri);
+        const qty = Number(ri?.quantity || 0);
+        returnedByKey.set(key, (returnedByKey.get(key) || 0) + qty);
+        const pid = String(ri?.productId || ri?.id || '');
+        returnedByProduct.set(pid, (returnedByProduct.get(pid) || 0) + qty);
+      }
+    }
+    return vendorItemsList
+      .map((it) => {
+        const key = getItemKey(it);
+        const pid = String(it?.productId || it?.id || '');
+        const prior = it?.variantKey ? (returnedByKey.get(key) || 0) : (returnedByProduct.get(pid) || 0);
+        const maxQty = Math.max(0, Number(it?.quantity || 1) - prior);
+        return { ...it, itemKey: key, maxQty };
+      })
+      .filter((it) => it.maxQty > 0);
+  };
+
+  const deliveredVendors = groups
+    ? groups
+      .filter((g) => String(g?.status || '').toLowerCase() === 'delivered')
+      .map((g) => ({ id: String(g?.vendorId || ''), name: g?.vendorName || 'Vendor' }))
+      .filter((v) => v.id)
+    : (order.status === 'delivered' ? (vendorOptions.length > 0 ? vendorOptions : [{ id: '', name: 'Seller' }]) : []);
+
+  const returnableVendors = deliveredVendors.filter((v) => getReturnableItemsForVendor(v.id).length > 0);
+  const canRequestReturn = returnableVendors.length > 0;
+
+  const initReturnItemsSelection = (vid) => {
+    const next = {};
+    for (const it of getReturnableItemsForVendor(vid)) {
+      next[it.itemKey] = it.maxQty;
+    }
+    setReturnItems(next);
+  };
+
+  const shippedGroups = (groups || []).filter((g) => String(g?.status || '').toLowerCase() === 'shipped');
+  const groupOtps = shippedGroups.filter((g) => g.deliveryCode);
+  const showDeliveryOtpCard = (order.status === 'shipped' || shippedGroups.length > 0)
+    && (groupOtps.length > 0 || order.deliveryCode || order.userId?.deliveryOtp);
+
   const handleCancel = async () => {
     if (window.confirm('Are you sure you want to cancel this order?')) {
-      if (['pending', 'processing'].includes(order.status)) {
+      if (canCancelOrder) {
         try {
           await cancelOrder(order.id);
           toast.success('Order cancelled successfully');
@@ -126,15 +230,15 @@ const MobileOrderDetail = () => {
   };
 
   const openReturnModal = () => {
-    if (order.status !== 'delivered') {
-      toast.error('Return can only be requested for delivered orders');
+    if (!canRequestReturn) {
+      toast.error('Return can only be requested for delivered items');
       return;
     }
-    if (vendorOptions.length === 1) {
-      setReturnVendorId(vendorOptions[0].id);
-    } else if (!vendorOptions.find((v) => v.id === returnVendorId)) {
-      setReturnVendorId(vendorOptions[0]?.id || '');
-    }
+    const targetVendor = returnableVendors.length === 1
+      ? returnableVendors[0].id
+      : (returnableVendors.find((v) => v.id === returnVendorId)?.id || returnableVendors[0]?.id || '');
+    setReturnVendorId(targetVendor);
+    initReturnItemsSelection(targetVendor);
     setShowReturnModal(true);
   };
 
@@ -147,8 +251,22 @@ const MobileOrderDetail = () => {
       return;
     }
 
-    if (vendorOptions.length > 1 && !returnVendorId) {
+    if (returnableVendors.length > 1 && !returnVendorId) {
       toast.error('Please select a vendor for return request');
+      return;
+    }
+
+    const vendorId = returnVendorId || (returnableVendors.length === 1 ? returnableVendors[0].id : '');
+    const candidateItems = getReturnableItemsForVendor(vendorId);
+    const payloadItems = candidateItems
+      .filter((it) => Number(returnItems[it.itemKey] || 0) > 0)
+      .map((it) => ({
+        productId: it.productId || it.id,
+        quantity: Math.min(it.maxQty, Math.max(1, Number(returnItems[it.itemKey] || 1))),
+        ...(it.variantKey ? { variantKey: it.variantKey } : {}),
+      }));
+    if (candidateItems.length > 0 && payloadItems.length === 0) {
+      toast.error('Please select at least one item to return');
       return;
     }
 
@@ -156,11 +274,15 @@ const MobileOrderDetail = () => {
       setIsSubmittingReturn(true);
       await requestReturn(order.id, {
         reason,
-        ...(returnVendorId ? { vendorId: returnVendorId } : {}),
+        ...(vendorId ? { vendorId } : {}),
+        ...(payloadItems.length > 0 ? { items: payloadItems } : {}),
       });
+      const updated = await fetchUserReturns({ orderId: order.id, limit: 20 }).catch(() => null);
+      if (Array.isArray(updated)) setOrderReturns(updated);
       toast.success('Return request submitted successfully');
       setShowReturnModal(false);
       setReturnReason('Product issue');
+      setReturnItems({});
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || 'Failed to submit return request');
     } finally {
@@ -191,22 +313,85 @@ const MobileOrderDetail = () => {
 
           <div className="px-4 py-4 space-y-4">
             {/* Delivery Verification Code */}
-            {order.status === 'shipped' && (order.deliveryCode || order.userId?.deliveryOtp) && (
-              <div className="glass-card rounded-2xl p-4 bg-primary-50 border border-primary-100 overflow-hidden relative">
-                <div className="absolute -right-4 -top-4 w-20 h-20 bg-primary-500/5 rounded-full blur-2xl" />
-                <h2 className="text-base font-bold text-gray-800 mb-2 flex items-center gap-2">
-                  <FiShield className="text-primary-600" />
-                  Delivery Code
-                </h2>
-                <p className="text-[11px] text-gray-600 mb-3">
-                  Share this 6-digit code with the delivery partner to verify and complete your delivery.
-                </p>
-                <div className="flex justify-center">
-                  <div className="bg-white border-2 border-dashed border-primary-200 rounded-xl px-8 py-3 shadow-sm">
-                    <span className="text-3xl font-black tracking-[0.3em] text-primary-600 font-mono">
-                      {order.deliveryCode || order.userId?.deliveryOtp}
-                    </span>
+            {showDeliveryOtpCard && (
+              groupOtps.length > 0 ? (
+                <div className="space-y-3">
+                  {groupOtps.map((g) => (
+                    <div key={g.vendorId} className="glass-card rounded-2xl p-4 bg-primary-50 border border-primary-100 overflow-hidden relative">
+                      <h2 className="text-base font-bold text-gray-800 mb-1 flex items-center gap-2">
+                        <FiShield className="text-primary-600" />
+                        Delivery Code · {g.vendorName || 'Seller'}
+                      </h2>
+                      <p className="text-[11px] text-gray-600 mb-3">
+                        Share this 6-digit code with the delivery partner for {g.vendorName || 'this seller'} only after receiving your parcel.
+                      </p>
+                      <div className="flex justify-center">
+                        <div className="bg-white border-2 border-dashed border-primary-200 rounded-xl px-8 py-3 shadow-sm">
+                          <span className="text-3xl font-black tracking-[0.3em] text-primary-600 font-mono">
+                            {g.deliveryCode}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="glass-card rounded-2xl p-4 bg-primary-50 border border-primary-100 overflow-hidden relative">
+                  <div className="absolute -right-4 -top-4 w-20 h-20 bg-primary-500/5 rounded-full blur-2xl" />
+                  <h2 className="text-base font-bold text-gray-800 mb-2 flex items-center gap-2">
+                    <FiShield className="text-primary-600" />
+                    Delivery Code
+                  </h2>
+                  <p className="text-[11px] text-gray-600 mb-3">
+                    Share this 6-digit code with the delivery partner to verify and complete your delivery.
+                  </p>
+                  <div className="flex justify-center">
+                    <div className="bg-white border-2 border-dashed border-primary-200 rounded-xl px-8 py-3 shadow-sm">
+                      <span className="text-3xl font-black tracking-[0.3em] text-primary-600 font-mono">
+                        {order.deliveryCode || order.userId?.deliveryOtp}
+                      </span>
+                    </div>
                   </div>
+                </div>
+              )
+            )}
+
+            {/* Return Requests & Live Pickup OTP */}
+            {orderReturns.length > 0 && (
+              <div className="glass-card rounded-2xl p-4 space-y-3">
+                <h2 className="text-base font-bold text-gray-800 flex items-center gap-2">
+                  <FiRotateCw className="text-primary-600" />
+                  Return Requests ({orderReturns.length})
+                </h2>
+                <div className="space-y-2.5">
+                  {orderReturns.map((ret) => (
+                    <div key={ret.id || ret._id} className="rounded-xl border border-gray-200 bg-gray-50 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-gray-800">
+                          Return #{String(ret.id || ret._id).slice(-6).toUpperCase()}
+                        </span>
+                        <Badge variant={ret.status === 'completed' ? 'delivered' : ret.status === 'rejected' ? 'cancelled' : 'pending'}>
+                          {String(ret.status || '').replace(/_/g, ' ').toUpperCase()}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-gray-600">{ret.reason}</p>
+                      {ret.status === 'pickup_assigned' && ret.pickupCode && (
+                        <div className="rounded-lg p-2.5 border border-primary-200 bg-primary-50 flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-bold text-gray-800">Return Pickup OTP</p>
+                            <p className="text-[11px] text-gray-600">Share when rider collects parcel</p>
+                          </div>
+                          <span className="font-mono text-lg font-black tracking-[0.2em] text-primary-700 bg-white px-3 py-1 rounded-lg border border-primary-200">
+                            {ret.pickupCode}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between text-[11px] text-gray-500 pt-1 border-t border-gray-200/70">
+                        <span>Refund: <strong className="text-gray-800">{formatPrice(ret.refundAmount || 0)}</strong></span>
+                        <span className="capitalize">{ret.refundStatus || 'pending'}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -378,7 +563,7 @@ const MobileOrderDetail = () => {
 
             {/* Actions */}
             <div className="space-y-2">
-              {['pending', 'processing'].includes(order.status) && (
+              {canCancelOrder && (
                 <button
                   onClick={handleCancel}
                   className="w-full py-3 bg-red-50 text-red-600 rounded-xl font-semibold hover:bg-red-100 transition-colors"
@@ -393,7 +578,7 @@ const MobileOrderDetail = () => {
                 <FiRotateCw className="text-lg" />
                 Reorder
               </button>
-              {order.status === 'delivered' && (
+              {canRequestReturn && (
                 <button
                   onClick={openReturnModal}
                   className="w-full py-3 bg-amber-50 text-amber-700 rounded-xl font-semibold flex items-center justify-center gap-2 hover:bg-amber-100 transition-colors"
@@ -438,18 +623,22 @@ const MobileOrderDetail = () => {
                 </button>
               </div>
 
-              {vendorOptions.length > 1 && (
+              {returnableVendors.length > 1 && (
                 <div className="mb-4">
                   <label className="block text-sm font-semibold text-gray-700 mb-2">
                     Select Vendor
                   </label>
                   <select
                     value={returnVendorId}
-                    onChange={(e) => setReturnVendorId(e.target.value)}
+                    onChange={(e) => {
+                      const nextVendor = e.target.value;
+                      setReturnVendorId(nextVendor);
+                      initReturnItemsSelection(nextVendor);
+                    }}
                     className="w-full px-3 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
                   >
                     <option value="">Choose vendor</option>
-                    {vendorOptions.map((vendor) => (
+                    {returnableVendors.map((vendor) => (
                       <option key={vendor.id} value={vendor.id}>
                         {vendor.name}
                       </option>
@@ -457,6 +646,58 @@ const MobileOrderDetail = () => {
                   </select>
                 </div>
               )}
+
+              {(() => {
+                const activeVendor = returnVendorId || (returnableVendors.length === 1 ? returnableVendors[0].id : '');
+                const candidateItems = activeVendor || returnableVendors.length === 1 ? getReturnableItemsForVendor(activeVendor) : [];
+                if (!candidateItems.length) return null;
+                return (
+                  <div className="mb-4">
+                    <label className="block text-sm font-semibold text-gray-700 mb-2">
+                      Items to Return
+                    </label>
+                    <div className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-gray-50 max-h-44 overflow-y-auto">
+                      {candidateItems.map((it) => {
+                        const selectedQty = Number(returnItems[it.itemKey] || 0);
+                        const checked = selectedQty > 0;
+                        return (
+                          <div key={it.itemKey} className="flex items-center justify-between gap-2 px-3 py-2">
+                            <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => setReturnItems((prev) => ({
+                                  ...prev,
+                                  [it.itemKey]: e.target.checked ? it.maxQty : 0,
+                                }))}
+                                className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-gray-800 truncate">{it.name}</p>
+                                <p className="text-[11px] text-gray-500">Max qty: {it.maxQty}</p>
+                              </div>
+                            </label>
+                            {checked && it.maxQty > 1 && (
+                              <select
+                                value={selectedQty}
+                                onChange={(e) => setReturnItems((prev) => ({
+                                  ...prev,
+                                  [it.itemKey]: Number(e.target.value),
+                                }))}
+                                className="text-xs rounded-lg border border-gray-200 bg-white px-2 py-1 font-semibold text-gray-800"
+                              >
+                                {Array.from({ length: it.maxQty }, (_, idx) => idx + 1).map((q) => (
+                                  <option key={q} value={q}>Qty {q}</option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="mb-4">
                 <label className="block text-sm font-semibold text-gray-700 mb-2">

@@ -40,6 +40,7 @@ import { useCartStore } from '../../shared/store/useStore';
 import { useUserNotificationStore } from '../../modules/UserApp/store/userNotificationStore';
 import { formatPrice } from '../../shared/utils/helpers';
 import { customerOrderStatus, formatDate } from '../lib/catalog';
+import { useRealtimeStream } from '../../shared/utils/realtime';
 import { AddressForm, AddressSummary, EMPTY_ADDRESS, OrderStamp, validateAddress } from '../components/Blocks';
 import { Button, EmptyState, IconButton, Input, PortalHeading, Sheet, Skeleton, cx } from '../ui';
 import { useFeature } from '../lib/storeSettings';
@@ -82,6 +83,14 @@ export const AccountPage = () => {
       if (!addressesHasFetched) fetchAddresses().catch(() => null);
     }
   }, [ensureHydrated, user?.id, ordersHasFetched, addressesHasFetched, fetchUserOrders, fetchAddresses]);
+
+  useRealtimeStream(
+    'user',
+    () => {
+      if (user?.id) fetchUserOrders(1, 10).catch(() => null);
+    },
+    { enabled: Boolean(user?.id) },
+  );
 
   useEffect(() => {
     setProfile({ name: user?.name || '', phone: user?.phone || '' });
@@ -495,7 +504,7 @@ export const AccountPage = () => {
               </div>
 
               {recentOrder ? (
-                <div className="p-3.5 sm:p-4 rounded-xl bg-gray-50/80 border border-gray-100 space-y-3">
+                <div className="p-3.5 sm:p-4 rounded-xl bg-[#FAF9F6] border border-gray-200/80 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="font-mono text-xs sm:text-sm font-bold text-gray-900 break-all">
@@ -508,26 +517,44 @@ export const AccountPage = () => {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide py-1">
-                    {(recentOrder.items || []).slice(0, 4).map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="w-11 h-11 rounded-lg bg-white border border-gray-200/80 overflow-hidden flex-shrink-0 flex items-center justify-center"
-                        title={item.name}
-                      >
-                        {item.image ? (
-                          <img src={item.image} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <FiShoppingBag className="w-4 h-4 text-gray-400" />
-                        )}
-                      </div>
-                    ))}
-                    {(recentOrder.items?.length || 0) > 4 && (
-                      <span className="text-xs font-bold text-gray-500 px-2 flex-shrink-0">
-                        +{recentOrder.items.length - 4} more
-                      </span>
-                    )}
+                  <div className="flex items-center gap-3">
+                    <div className="flex -space-x-2 flex-shrink-0">
+                      {(recentOrder.items || []).slice(0, 3).map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="w-10 h-10 rounded-lg bg-white border border-gray-200 overflow-hidden flex items-center justify-center"
+                          title={item.name}
+                        >
+                          {item.image ? (
+                            <img src={item.image} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <FiShoppingBag className="w-4 h-4 text-gray-400" />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs sm:text-sm font-semibold text-gray-900 truncate">
+                        {recentOrder.items?.[0]?.name || 'Order items'}
+                      </p>
+                      {(recentOrder.items?.length || 0) > 1 && (
+                        <p className="text-[11px] text-gray-500">
+                          + {recentOrder.items.length - 1} more {recentOrder.items.length - 1 === 1 ? 'item' : 'items'}
+                        </p>
+                      )}
+                    </div>
                   </div>
+
+                  {customerOrderStatus(recentOrder) === 'shipped' &&
+                    (recentOrder.deliveryCode || (recentOrder.vendorItems || []).some((g) => g.deliveryCode)) && (
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-primary-50 border border-primary-200 text-xs">
+                        <span className="font-semibold text-primary-900">Delivery OTP Ready</span>
+                        <span className="font-mono font-bold tracking-widest text-primary-700">
+                          {recentOrder.deliveryCode ||
+                            (recentOrder.vendorItems || []).find((g) => g.deliveryCode)?.deliveryCode}
+                        </span>
+                      </div>
+                    )}
 
                   <div className="flex items-center justify-between pt-2 border-t border-gray-200/70 text-xs sm:text-sm">
                     <span className="text-gray-500">Total Amount</span>

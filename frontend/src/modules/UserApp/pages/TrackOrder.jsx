@@ -9,6 +9,7 @@ import PageTransition from '../../../shared/components/PageTransition';
 import Badge from '../../../shared/components/Badge';
 import LazyImage from '../../../shared/components/LazyImage';
 import { useAuthStore } from '../../../shared/store/authStore';
+import { matchesRealtimeOrder, usePublicOrderTrackingStream, useRealtimeStream } from '../../../shared/utils/realtime';
 
 const MobileTrackOrder = () => {
   const { orderId } = useParams();
@@ -43,10 +44,10 @@ const MobileTrackOrder = () => {
     
     load();
 
-    // Auto-refresh tracking every 30 seconds if order is shipped
+    // Safety fallback poll every 60 seconds; primary updates arrive via SSE realtime stream.
     let interval;
     if (order?.status === 'shipped') {
-      interval = setInterval(load, 30000);
+      interval = setInterval(load, 60000);
     }
 
     return () => {
@@ -54,6 +55,30 @@ const MobileTrackOrder = () => {
       if (interval) clearInterval(interval);
     };
   }, [order?.status, orderId, fetchOrderById, fetchPublicTrackingOrder]);
+
+  const reloadTrackOrder = () => {
+    if (!orderId) return;
+    fetchOrderById(orderId, { silent: true })
+      .then((priv) => {
+        if (!priv) return fetchPublicTrackingOrder(orderId, { silent: true });
+        return priv;
+      })
+      .catch(() => null);
+  };
+
+  useRealtimeStream(
+    'user',
+    (evt) => {
+      if (matchesRealtimeOrder(evt, order || orderId)) reloadTrackOrder();
+    },
+    { enabled: Boolean(user?.id && orderId) },
+  );
+
+  usePublicOrderTrackingStream(
+    displayOrderId,
+    reloadTrackOrder,
+    Boolean(!user?.id && displayOrderId),
+  );
 
   useEffect(() => {
     if (!isResolving && !order) {

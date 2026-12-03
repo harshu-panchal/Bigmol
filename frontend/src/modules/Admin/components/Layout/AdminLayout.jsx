@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { useApplyPanelTheme } from '../../../../shared/theme/panelTheme';
+import AbstractWaveBg from '../../../../shared/components/Auth/AbstractWaveBg';
 import AdminSidebar from './AdminSidebar';
 import AdminHeader from './AdminHeader';
 import AdminBottomNav from './AdminBottomNav';
@@ -8,7 +9,7 @@ import useAdminHeaderHeight from '../../hooks/useAdminHeaderHeight';
 
 const AdminLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  useApplyPanelTheme();
+  const resolvedTheme = useApplyPanelTheme();
   const headerHeight = useAdminHeaderHeight();
   
   // Bottom nav height is 64px (h-16)
@@ -19,7 +20,13 @@ const AdminLayout = () => {
   const bottomPadding = bottomNavHeight + 8;
 
   return (
-    <div className="min-h-screen bg-gray-100 flex text-gray-900">
+    <div className="relative min-h-screen bg-transparent flex text-gray-900">
+      <AbstractWaveBg
+        variant={resolvedTheme === 'dark' ? 'primaryDark' : 'primary'}
+        subtle
+        className="lg:left-64"
+      />
+
       {/* Sidebar */}
       <AdminSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
@@ -29,8 +36,9 @@ const AdminLayout = () => {
         <AdminHeader onMenuClick={() => setSidebarOpen(true)} />
 
         {/* Page Content - responsive top/bottom spacing for header and mobile bottom nav */}
-        <main 
-          className="flex-1 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 lg:pt-[var(--panel-top)] pb-[calc(80px+env(safe-area-inset-bottom,0px))] lg:pb-8 overflow-y-auto overflow-x-hidden scrollbar-admin w-full min-w-0"
+        <main
+          data-scroll-container
+          className="relative z-10 flex-1 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 lg:pt-[var(--panel-top)] pb-[calc(80px+env(safe-area-inset-bottom,0px))] lg:pb-8 overflow-y-auto overflow-x-hidden scrollbar-admin w-full min-w-0"
           style={{
             '--panel-top': `${Math.max(topPadding + 16, 80)}px`,
           }}

@@ -24,6 +24,7 @@ import MobileLayout from "../components/Layout/MobileLayout";
 import MobileCheckoutSteps from "../components/Mobile/MobileCheckoutSteps";
 import PageTransition from "../../../shared/components/PageTransition";
 import OrderSummary from "../components/Mobile/CheckoutOrderSummary";
+import { computeTax, useStoreSettings } from "../../../storefront/lib/storeSettings";
 
 const MobileCheckout = () => {
   const navigate = useNavigate();
@@ -31,7 +32,7 @@ const MobileCheckout = () => {
   const { user, isAuthenticated } = useAuthStore();
   const { addresses, getDefaultAddress, addAddress, fetchAddresses } = useAddressStore();
   const { createOrder } = useOrderStore();
-
+  const { order: orderRules, tax: taxSettings } = useStoreSettings();
 
   const [step, setStep] = useState(1);
   const [shippingAddress, setShippingAddress] = useState(null);
@@ -41,6 +42,9 @@ const MobileCheckout = () => {
   const [appliedDiscount, setAppliedDiscount] = useState(0);
   const [isApplyingCoupon, setIsApplyingCoupon] = useState(false);
   const [shippingOption, setShippingOption] = useState("standard");
+  const [quote, setQuote] = useState(null);
+  const [shippingLoading, setShippingLoading] = useState(false);
+  const [shippingError, setShippingError] = useState(false);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
   // Payment & Address Form State
@@ -80,11 +84,64 @@ const MobileCheckout = () => {
   }, [isAuthenticated, fetchAddresses, getDefaultAddress]);
 
   const subtotal = useMemo(() => getTotal(), [items, getTotal]);
-  // Basic calc (Real production would hit /shipping/estimate but keep it fast for now)
-  const shipping = subtotal > 1000 ? 0 : 50;
   const discount = appliedDiscount;
-  const tax = Math.round((subtotal - discount) * 0.18);
-  const finalTotal = subtotal + shipping + tax - discount;
+  const gst = computeTax(subtotal - discount, taxSettings);
+  const serverTax = quote && Number.isFinite(Number(quote.tax)) ? Number(quote.tax) : null;
+  const tax = serverTax ?? gst.tax;
+  const taxAdded = gst.inclusive ? 0 : tax;
+  const shipping = Number(quote?.shipping || 0);
+  const codCharge = paymentMethod === 'cod' ? Number(quote?.codChargeIfCod || 0) : 0;
+  const finalTotal = Math.round((subtotal + shipping + codCharge + taxAdded - discount) * 100) / 100;
+  const undeliverable = quote && quote.deliverable === false ? quote.undeliverable || [] : [];
+  const codBlocked = paymentMethod === 'cod' && quote && quote.codAllowed === false;
+  const codReasons = Array.isArray(quote?.codReasons) ? quote.codReasons : [];
+  const minimumOrder = Number(orderRules.minimumOrderValue || 0);
+  const belowMinimum = minimumOrder > 0 && subtotal < minimumOrder;
+
+  const shippingKey = JSON.stringify([
+    items.map((i) => [i.productId || i.id, i.quantity, i.variant]),
+    shippingAddress?.zipCode, shippingAddress?.state, shippingAddress?.city, shippingAddress?.country,
+    appliedCoupon?.type, shippingOption, discount,
+  ]);
+  useEffect(() => {
+    if (!items.length) return undefined;
+    let alive = true;
+    setShippingLoading(true);
+    setShippingError(false);
+    api
+      .post('/shipping/estimate', {
+        items: items.map((i) => ({ productId: i.productId || i.id, quantity: Number(i.quantity || 1), variant: i.variant })),
+        shippingAddress: {
+          zipCode: shippingAddress?.zipCode || '',
+          state: shippingAddress?.state || '',
+          city: shippingAddress?.city || '',
+          country: shippingAddress?.country || 'India',
+        },
+        shippingOption,
+        paymentMethod: 'cod',
+        couponType: appliedCoupon?.type || null,
+        couponDiscount: discount || 0,
+      })
+      .then((res) => {
+        if (!alive) return;
+        const data = res?.data || {};
+        setShippingError(false);
+        setQuote(data);
+        if (Array.isArray(data.methods) && data.methods.length && !data.methods.includes(shippingOption)) {
+          setShippingOption('standard');
+        }
+      })
+      .catch(() => {
+        if (!alive) return;
+        setQuote(null);
+        setShippingError(true);
+      })
+      .finally(() => alive && setShippingLoading(false));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shippingKey]);
 
   const itemsByVendor = useMemo(() => getItemsByVendor(), [items, getItemsByVendor]);
 
@@ -92,15 +149,19 @@ const MobileCheckout = () => {
   const downPayment = useMemo(() => {
     if (paymentMethod !== 'emi') return 0;
     if (selectedEMIProvider === 'snapmint') return Math.round(finalTotal * 0.25);
-    return 0; // Bajaj/TVS usually 0 downpayment in No Cost EMI
+    return 0; // Bajaj/TVS charge full amount via Razorpay EMI financing
   }, [paymentMethod, selectedEMIProvider, finalTotal]);
+
+  const payableNow = useMemo(() => {
+    if (paymentMethod !== 'emi') return finalTotal;
+    return downPayment > 0 ? downPayment : finalTotal;
+  }, [paymentMethod, downPayment, finalTotal]);
 
   const emiInstallment = useMemo(() => {
     if (paymentMethod !== 'emi') return 0;
-    // Precise math for production
     const emiAmount = (finalTotal - downPayment) / selectedEMITenure;
     return Math.round(emiAmount);
-  }, [paymentMethod, finalTotal, downPayment, selectedEMITenure, selectedEMIProvider]);
+  }, [paymentMethod, finalTotal, downPayment, selectedEMITenure]);
 
   const handlePlaceOrder = async (e) => {
     if (e) e.preventDefault();
@@ -117,6 +178,26 @@ const MobileCheckout = () => {
 
     if (!paymentMethod) {
       return toast.error("Please select a payment method");
+    }
+
+    if (belowMinimum) {
+      return toast.error(`Minimum order value is ${formatPrice(minimumOrder)}`);
+    }
+
+    if (undeliverable.length > 0) {
+      return toast.error(undeliverable[0]?.reason || "Some items cannot be delivered to this address");
+    }
+
+    if (codBlocked) {
+      return toast.error(codReasons[0] || "Cash on Delivery is unavailable for your cart or address");
+    }
+
+    if (shippingLoading) {
+      return toast.error("Please wait while we calculate shipping charges");
+    }
+
+    if (shippingError) {
+      return toast.error("Could not verify shipping rates. Please check your address.");
     }
 
     setIsPlacingOrder(true);
@@ -172,7 +253,9 @@ const MobileCheckout = () => {
         amount: Math.round((order.downPaymentAmount || order.total) * 100),
         currency: "INR",
         name: "BigMol",
-        description: paymentMethod === 'emi' ? `EMI Downpayment - ${selectedEMIProvider.toUpperCase()}` : "Order Payment",
+        description: paymentMethod === 'emi'
+          ? (downPayment > 0 ? `EMI Downpayment - ${selectedEMIProvider.toUpperCase()}` : `Financed EMI Order - ${selectedEMIProvider.toUpperCase()}`)
+          : "Order Payment",
         order_id: order.razorpayOrderId,
         prefill: {
           name: user?.name,
@@ -303,9 +386,31 @@ const MobileCheckout = () => {
                     ))}
                   </div>
                 </section>
+                {Array.isArray(quote?.methods) && quote.methods.length > 1 && (
+                  <section className="mt-4">
+                    <h3 className="text-sm font-bold text-gray-800 mb-2">Delivery Option</h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      {quote.methods.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setShippingOption(m)}
+                          className={`p-3 rounded-xl border-2 text-left text-xs font-bold capitalize transition-all ${shippingOption === m ? "border-primary-500 bg-primary-50 text-primary-700" : "border-white bg-white text-gray-600 shadow-sm"}`}
+                        >
+                          {m} Delivery
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+                {undeliverable.length > 0 && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+                    {undeliverable[0]?.reason || "One or more items cannot be delivered to the selected address."}
+                  </div>
+                )}
                 <div className="fixed bottom-0 left-0 right-0 p-4 bg-white/80 backdrop-blur-md border-t z-50">
-                  <button type="button" onClick={() => setStep(2)} disabled={!shippingAddress} className="w-full py-4 gradient-green text-white rounded-2xl font-bold shadow-glow-green disabled:opacity-50">
-                    Next: Payment Options
+                  <button type="button" onClick={() => setStep(2)} disabled={!shippingAddress || shippingLoading || undeliverable.length > 0} className="w-full py-4 gradient-green text-white rounded-2xl font-bold shadow-glow-green disabled:opacity-50">
+                    {shippingLoading ? "Checking Delivery..." : "Next: Payment Options"}
                   </button>
                 </div>
               </motion.div>
@@ -325,7 +430,9 @@ const MobileCheckout = () => {
                     total={subtotal}
                     discount={appliedDiscount}
                     shipping={shipping}
+                    codCharge={codCharge}
                     tax={tax}
+                    taxInclusive={gst.inclusive}
                     finalTotal={finalTotal}
                     paymentMethod={paymentMethod}
                     downPayment={downPayment}
@@ -386,7 +493,10 @@ const MobileCheckout = () => {
                         </div>
                         <div className="p-3 bg-gray-50 rounded-xl space-y-2">
                           <div className="flex justify-between text-xs"><span className="text-gray-500">EMI Amount:</span><span className="font-bold">{formatPrice(emiInstallment)}/mo</span></div>
-                          <div className="flex justify-between items-center py-1.5 px-3 bg-green-100 text-green-700 rounded-lg text-xs font-bold"><span>Payable Now:</span><span>{formatPrice(downPayment)}</span></div>
+                          <div className="flex justify-between items-center py-1.5 px-3 bg-green-100 text-green-700 rounded-lg text-xs font-bold">
+                            <span>{downPayment > 0 ? 'Payable Now (Downpayment):' : 'Payable Now (Financed via Razorpay):'}</span>
+                            <span>{formatPrice(payableNow)}</span>
+                          </div>
                         </div>
                       </div>
                     )}
@@ -398,10 +508,16 @@ const MobileCheckout = () => {
                       </div>
                     )}
                     {paymentMethod === 'cod' && (
-                      <div className="p-4 bg-gray-100 rounded-2xl text-center space-y-2">
-                        <FiMapPin className="mx-auto text-2xl text-gray-400" />
-                        <p className="text-sm font-bold text-gray-700">Pay on Delivery</p>
-                        <p className="text-[10px] text-gray-500">Service available for orders below ₹5,000</p>
+                      <div className={`p-4 rounded-2xl text-center space-y-2 ${codBlocked ? "bg-rose-50 border border-rose-200" : "bg-gray-100"}`}>
+                        <FiMapPin className={`mx-auto text-2xl ${codBlocked ? "text-rose-500" : "text-gray-400"}`} />
+                        <p className={`text-sm font-bold ${codBlocked ? "text-rose-700" : "text-gray-700"}`}>
+                          {codBlocked ? "COD Unavailable" : "Pay on Delivery"}
+                        </p>
+                        <p className={`text-[10px] ${codBlocked ? "text-rose-600 font-semibold" : "text-gray-500"}`}>
+                          {codBlocked
+                            ? (codReasons[0] || "Cash on Delivery is unavailable for one or more items or this address")
+                            : (codCharge > 0 ? `COD handling fee of ${formatPrice(codCharge)} applies` : "Pay cash when your parcel arrives")}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -416,14 +532,30 @@ const MobileCheckout = () => {
                     <div className="flex justify-between text-gray-500"><span>Subtotal</span><span>{formatPrice(subtotal)}</span></div>
                     {discount > 0 && <div className="flex justify-between text-green-600"><span>Discount</span><span>-{formatPrice(discount)}</span></div>}
                     <div className="flex justify-between text-gray-500"><span>Shipping</span><span>{shipping === 0 ? "FREE" : formatPrice(shipping)}</span></div>
+                    {codCharge > 0 && <div className="flex justify-between text-gray-500"><span>COD Fee</span><span>{formatPrice(codCharge)}</span></div>}
+                    <div className="flex justify-between text-gray-500"><span>{gst.inclusive ? "Tax (included)" : "Tax"}</span><span>{formatPrice(tax)}</span></div>
                     <div className="flex justify-between font-bold text-lg pt-2 border-t text-gray-800"><span>Total</span><span>{formatPrice(finalTotal)}</span></div>
-                    {paymentMethod === 'emi' && <div className="flex justify-between font-black text-green-600 pt-1"><span>Payable Now</span><span>{formatPrice(downPayment)}</span></div>}
+                    {paymentMethod === 'emi' && (
+                      <div className="flex justify-between font-black text-green-600 pt-1">
+                        <span>{downPayment > 0 ? "Payable Now (Downpayment)" : "Payable Now (Financed via Razorpay)"}</span>
+                        <span>{formatPrice(payableNow)}</span>
+                      </div>
+                    )}
                   </div>
                 </section>
 
+                {(belowMinimum || undeliverable.length > 0 || codBlocked || shippingError) && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold space-y-1">
+                    {belowMinimum && <p>Minimum order value is {formatPrice(minimumOrder)}.</p>}
+                    {undeliverable.length > 0 && <p>{undeliverable[0]?.reason || "Delivery unavailable to this address."}</p>}
+                    {codBlocked && <p>{codReasons[0] || "Cash on Delivery is unavailable for this order."}</p>}
+                    {shippingError && <p>Could not fetch shipping quote for this address.</p>}
+                  </div>
+                )}
+
                 <div className="fixed bottom-0 left-0 right-0 p-4 bg-white/80 backdrop-blur-md border-t z-50 flex gap-3">
                   <button type="button" onClick={() => setStep(1)} className="p-4 bg-gray-100 text-gray-500 rounded-2xl font-bold"><FiArrowLeft /></button>
-                  <button type="submit" disabled={isPlacingOrder} className="flex-1 py-4 gradient-green text-white rounded-2xl font-bold shadow-glow-green">
+                  <button type="submit" disabled={isPlacingOrder || belowMinimum || undeliverable.length > 0 || codBlocked || shippingLoading || shippingError} className="flex-1 py-4 gradient-green text-white rounded-2xl font-bold shadow-glow-green disabled:opacity-50">
                     {isPlacingOrder ? "Processing..." : "Confirm & Place Order"}
                   </button>
                 </div>

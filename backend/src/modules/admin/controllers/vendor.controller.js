@@ -9,6 +9,7 @@ import { sendEmail } from '../../../services/email.service.js';
 import { createNotification } from '../../../services/notification.service.js';
 import { cancelVendorPart } from '../../../services/orderLifecycle.service.js';
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
+import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 import { readTaxIds, maskPan, documentsStatus } from '../../../utils/taxIds.js';
 
 const escapeRegex = (value = '') => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -183,6 +184,7 @@ export const updateVendorStatus = asyncHandler(async (req, res) => {
     vendor.status = status;
     vendor.suspensionReason = status === 'approved' ? '' : reason;
     await vendor.save({ validateBeforeSave: false });
+    invalidateAccountStatusCache('vendor', vendor._id);
 
     // Suspending: optionally cancel orders the seller can no longer accept or ship.
     let cancelled = 0;

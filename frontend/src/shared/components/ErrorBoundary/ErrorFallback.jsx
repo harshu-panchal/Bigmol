@@ -1,5 +1,4 @@
 import { FiAlertCircle, FiRefreshCw, FiHome } from 'react-icons/fi';
-import { motion } from 'framer-motion';
 
 const ErrorFallback = ({ error, errorInfo, onReset, fallback }) => {
   // Allow custom fallback UI
@@ -15,19 +14,10 @@ const ErrorFallback = ({ error, errorInfo, onReset, fallback }) => {
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass-card rounded-3xl p-8 max-w-2xl w-full text-center"
-      >
-        <motion.div
-          initial={{ scale: 0 }}
-          animate={{ scale: 1 }}
-          transition={{ delay: 0.2, type: 'spring' }}
-          className="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6"
-        >
+      <div className="glass-card rounded-3xl p-8 max-w-2xl w-full text-center">
+        <div className="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6">
           <FiAlertCircle className="text-4xl text-red-500" />
-        </motion.div>
+        </div>
 
         <h1 className="text-3xl md:text-4xl font-bold text-gray-800 mb-4">
           Oops! Something went wrong
@@ -68,12 +58,10 @@ const ErrorFallback = ({ error, errorInfo, onReset, fallback }) => {
             Go Home
           </button>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 };
-
-// hgjhgjhbjhb
 
 export default ErrorFallback;
 

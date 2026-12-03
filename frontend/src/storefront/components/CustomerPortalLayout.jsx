@@ -135,7 +135,7 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
     navItems.find((item) => (activeKey ? activeKey === item.key : currentPath.startsWith(item.path))) || navItems[0];
 
   return (
-    <div className="min-h-screen bg-[#F7F6F3]">
+    <div className="min-h-screen bg-transparent">
       {/* Mobile header (< md) */}
       {!desktop && <PageHeader title={pageTitle || currentItem.label} backTo={currentItem?.key === 'profile' ? '/home' : '/profile'} />}
 
@@ -167,7 +167,7 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
                     className={cx(
                       'flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors',
                       active
-                        ? 'bg-gray-900 text-white shadow-sm'
+                        ? 'bg-primary-600 text-white shadow-sm'
                         : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50',
                     )}
                   >
@@ -236,8 +236,8 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
                     className={cx(
                       'flex items-center justify-between h-10 px-3 rounded-xl transition-colors text-[13.5px] gap-2',
                       active
-                        ? 'bg-gray-900 text-white font-medium'
-                        : 'text-gray-700 hover:text-gray-900 hover:bg-gray-100 font-medium',
+                        ? 'bg-primary-600 text-white font-medium shadow-sm'
+                        : 'text-gray-700 hover:text-primary-700 hover:bg-primary-50/70 font-medium',
                     )}
                   >
                     <span className="flex items-center gap-2.5 min-w-0 flex-1">

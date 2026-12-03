@@ -2,8 +2,8 @@ import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import {
-    uploadLocalFileToCloudinaryAndCleanup,
-    deleteFromCloudinary,
+    optimizeLocalFileToMediaAndCleanup,
+    deleteStoredAsset,
     cleanupLocalFiles,
 } from '../../../services/upload.service.js';
 
@@ -29,7 +29,7 @@ export const uploadImage = asyncHandler(async (req, res) => {
     const folder = `${sanitizeVendorFolder(req.body?.folder)}/${req.user.id}`;
 
     try {
-        const uploaded = await uploadLocalFileToCloudinaryAndCleanup(req.file.path, folder);
+        const uploaded = await optimizeLocalFileToMediaAndCleanup(req.file.path, folder);
         return res
             .status(201)
             .json(new ApiResponse(201, uploaded, 'Image uploaded successfully'));
@@ -48,7 +48,7 @@ export const uploadImages = asyncHandler(async (req, res) => {
 
     const folder = `${sanitizeVendorFolder(req.body?.folder)}/${req.user.id}`;
     const settledUploads = await Promise.allSettled(
-        files.map((file) => uploadLocalFileToCloudinaryAndCleanup(file.path, folder))
+        files.map((file) => optimizeLocalFileToMediaAndCleanup(file.path, folder))
     );
 
     const successfulUploads = settledUploads
@@ -57,12 +57,9 @@ export const uploadImages = asyncHandler(async (req, res) => {
     const failedUploads = settledUploads.filter((item) => item.status === 'rejected');
 
     if (failedUploads.length > 0) {
-        // Roll back successful Cloudinary uploads to keep this endpoint atomic.
+        // Roll back successful uploads to keep this endpoint atomic.
         await Promise.allSettled(
-            successfulUploads
-                .map((upload) => upload?.publicId)
-                .filter(Boolean)
-                .map((publicId) => deleteFromCloudinary(publicId))
+            successfulUploads.map((upload) => deleteStoredAsset(upload))
         );
 
         // Best-effort cleanup for any temp files that may still exist.

@@ -1,7 +1,91 @@
 import cloudinary from '../config/cloudinary.js';
+import crypto from 'crypto';
 import fs from 'fs/promises';
+import path from 'path';
 import mongoose from 'mongoose';
+import sharp from 'sharp';
 import Media from '../models/Media.model.js';
+
+const FOLDER_IMAGE_PROFILES = {
+    banners: { maxWidth: 1600, maxHeight: 1000, quality: 82 },
+    campaigns: { maxWidth: 1600, maxHeight: 1000, quality: 82 },
+    categories: { maxWidth: 640, maxHeight: 640, quality: 82 },
+    brands: { maxWidth: 640, maxHeight: 640, quality: 82 },
+    'users/avatars': { maxWidth: 512, maxHeight: 512, quality: 82 },
+    'vendors/avatars': { maxWidth: 512, maxHeight: 512, quality: 82 },
+    'vendors/logos': { maxWidth: 640, maxHeight: 640, quality: 82 },
+    'vendors/banners': { maxWidth: 1600, maxHeight: 1000, quality: 82 },
+};
+
+const hasCloudinaryConfig = () => Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+);
+
+const resolveImageProfile = (folder = 'general', options = {}) => {
+    const cleanFolder = String(folder || 'general').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const matchedKey = Object.keys(FOLDER_IMAGE_PROFILES).find(
+        (key) => cleanFolder === key || cleanFolder.startsWith(`${key}/`)
+    );
+    const preset = FOLDER_IMAGE_PROFILES[matchedKey] || { maxWidth: 1200, maxHeight: 1200, quality: 82 };
+    return {
+        cleanFolder: cleanFolder || 'general',
+        maxWidth: Number(options.maxWidth) || preset.maxWidth,
+        maxHeight: Number(options.maxHeight) || preset.maxHeight,
+        quality: Number(options.quality) || preset.quality,
+    };
+};
+
+/**
+ * Optimize a temporary uploaded image into a sized WebP asset stored in MongoDB Media,
+ * then remove the temporary file. No external Cloudinary dependency required.
+ * @returns {Promise<{url: string, publicId: string, width: number, height: number, size: number, contentType: string}>}
+ */
+export const optimizeLocalFileToMediaAndCleanup = async (
+    localFilePath,
+    folder = 'general',
+    options = {}
+) => {
+    const { cleanFolder, maxWidth, maxHeight, quality } = resolveImageProfile(folder, options);
+    try {
+        const inputBuffer = await fs.readFile(localFilePath);
+        const { data, info } = await sharp(inputBuffer, { limitInputPixels: 40_000_000 })
+            .rotate()
+            .resize({ width: maxWidth, height: maxHeight, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality, effort: 4 })
+            .toBuffer({ resolveWithObject: true });
+
+        const baseName = path
+            .basename(localFilePath, path.extname(localFilePath))
+            .replace(/[^a-zA-Z0-9_-]/g, '')
+            .slice(0, 40) || 'img';
+        const key = `${cleanFolder}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${baseName}.webp`;
+
+        const doc = await Media.create({
+            key,
+            contentType: 'image/webp',
+            size: data.length,
+            sourceSize: inputBuffer.length,
+            data,
+        });
+
+        return {
+            url: `/api/media/${doc._id}`,
+            publicId: '',
+            width: info.width,
+            height: info.height,
+            size: data.length,
+            contentType: 'image/webp',
+        };
+    } finally {
+        try {
+            await fs.unlink(localFilePath);
+        } catch {
+            // Non-fatal: do not fail the request if temp cleanup fails.
+        }
+    }
+};
 
 /**
  * Upload a local image file to Cloudinary
@@ -76,9 +160,10 @@ export const uploadLocalFileToCloudinaryAndCleanupWithType = async (
 };
 
 /**
- * Delete a file from Cloudinary by public ID
+ * Delete a file from Cloudinary by public ID (no-op if Cloudinary is not configured)
  */
 export const deleteFromCloudinary = async (publicId) => {
+    if (!publicId || !hasCloudinaryConfig()) return null;
     return cloudinary.uploader.destroy(publicId);
 };
 
@@ -135,15 +220,6 @@ export const deleteStoredAsset = async ({ url = '', publicId = '' } = {}) => {
     const explicitId = String(publicId || '').trim();
     if (!rawUrl && !explicitId) return false;
 
-    if (explicitId) {
-        try {
-            await deleteFromCloudinary(explicitId);
-            return true;
-        } catch {
-            return false;
-        }
-    }
-
     const mediaMatch = rawUrl.match(/^\/api\/media\/([a-fA-F0-9]{24})(?:[/?#]|$)/i);
     if (mediaMatch && mongoose.isValidObjectId(mediaMatch[1])) {
         try {
@@ -154,8 +230,18 @@ export const deleteStoredAsset = async ({ url = '', publicId = '' } = {}) => {
         }
     }
 
+    if (explicitId) {
+        if (!hasCloudinaryConfig()) return false;
+        try {
+            await deleteFromCloudinary(explicitId);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     const parsedPublicId = extractCloudinaryPublicId(rawUrl);
-    if (!parsedPublicId) return false;
+    if (!parsedPublicId || !hasCloudinaryConfig()) return false;
     try {
         await deleteFromCloudinary(parsedPublicId);
         return true;

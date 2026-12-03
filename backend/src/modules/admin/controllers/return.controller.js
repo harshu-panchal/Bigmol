@@ -8,6 +8,7 @@ import { ApiResponse } from '../../../utils/ApiResponse.js';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { completeReturn, noteReturnApproved } from '../../../services/orderLifecycle.service.js';
 import { syncReturnShipment } from '../../../services/shipment.service.js';
+import { emitReturnRealtime } from '../../../services/realtime.service.js';
 
 const enrichReturnItems = (request) => {
     const orderItems = Array.isArray(request?.orderId?.items) ? request.orderId.items : [];
@@ -297,6 +298,7 @@ export const updateReturnRequestStatus = asyncHandler(async (req, res) => {
         await Promise.allSettled(notificationTasks);
     }
 
+    emitReturnRealtime(request, { event: `return_${request.status}` });
     const normalized = normalizeReturnRequest(request);
 
     res.status(200).json(new ApiResponse(200, normalized, 'Return request status updated successfully'));
@@ -331,13 +333,18 @@ export const assignDeliveryBoyForPickup = asyncHandler(async (req, res) => {
         throw new ApiError(409, `Return pickup is already handled by ${request.shipment?.courierName || 'Shiprocket'}.`);
     }
 
-    const isReassigned = request.deliveryBoyId && String(request.deliveryBoyId) !== String(deliveryBoyId);
+    const prevRiderId = request.deliveryBoyId ? String(request.deliveryBoyId) : '';
+    const isReassigned = prevRiderId && prevRiderId !== String(deliveryBoyId);
 
     request.pickupMethod = 'manual';
     request.deliveryBoyId = deliveryBoyId;
     request.status = 'pickup_assigned';
     await request.save();
     await request.populate('deliveryBoyId', 'name phone email vehicleType vehicleNumber vendorId');
+    emitReturnRealtime(request, {
+        event: 'return_pickup_assigned',
+        extraRiderIds: isReassigned ? [prevRiderId] : [],
+    });
 
     const orderNum = String(request.orderId?.orderId || '');
     const tasks = [

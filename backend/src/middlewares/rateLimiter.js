@@ -7,7 +7,17 @@ export const apiLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, message: 'Too many requests from this IP, please try again after 15 minutes.' },
-    skip: (req) => req.method === 'OPTIONS', // Skip preflight requests
+    skip: (req) => req.method === 'OPTIONS' || req.originalUrl?.startsWith('/api/realtime'),
+});
+
+// SSE realtime connection limiter
+export const realtimeLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: process.env.NODE_ENV === 'production' ? 60 : 600,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many realtime connections, please wait a moment.' },
+    skip: (req) => req.method === 'OPTIONS',
 });
 
 // Strict limiter for auth endpoints - 10 attempts per 15 minutes

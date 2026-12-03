@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatPrice } from '../../shared/utils/helpers';
+import { buildMediaSrcSet } from '../../shared/utils/mediaUrl';
 import { isExternalLink } from '../lib/catalog';
+import { useIsDesktop } from '../ui';
+import './MarketplaceHero.css';
 
 const HERO_STANDIN = {
   src: '/assets/img/photo-f154176708-1280.jpg',
   srcSet:
     '/assets/img/photo-f154176708-500.jpg 500w, /assets/img/photo-f154176708-960.jpg 960w, /assets/img/photo-f154176708-1280.jpg 1280w',
+  webpSrcSet:
+    '/assets/img/photo-f154176708-500.webp 500w, /assets/img/photo-f154176708-960.webp 960w, /assets/img/photo-f154176708-1280.webp 1280w',
+  avifSrcSet:
+    '/assets/img/photo-f154176708-500.avif 500w, /assets/img/photo-f154176708-960.avif 960w, /assets/img/photo-f154176708-1280.avif 1280w',
   sizes: '(max-width: 639px) 167vw, 100vw',
   width: 1280,
   height: 962,
@@ -46,6 +53,7 @@ const MarketplaceHero = ({
   heroReady = true,
   dealsOn = true,
 }) => {
+  const isDesktop = useIsDesktop('(min-width: 768px)');
   const animate = useMemo(() => shouldAnimateEntrance(), []);
   const [bgFailed, setBgFailed] = useState(false);
 
@@ -74,7 +82,11 @@ const MarketplaceHero = ({
   }, [customBgUrl]);
 
   const activeCustomUrl = !bgFailed ? customBgUrl : '';
-  const showBgImage = Boolean(activeCustomUrl) || heroReady;
+  const showBgImage = isDesktop && (Boolean(activeCustomUrl) || heroReady);
+  const customMedia = useMemo(
+    () => (activeCustomUrl ? buildMediaSrcSet(activeCustomUrl, { widths: [800, 1280, 1600], defaultWidth: 1280 }) : { src: '', srcSet: undefined }),
+    [activeCustomUrl],
+  );
 
   const headline = hasCustomBanner && heroBanner.title ? heroBanner.title : null;
   const lead =
@@ -89,6 +101,8 @@ const MarketplaceHero = ({
   const secondaryHref = dealsOn ? '/daily-deals' : '/new-arrivals';
   const secondaryLabel = dealsOn ? 'See daily deals' : 'See new arrivals';
 
+  if (!isDesktop) return null;
+
   return (
     <section
       className="bm-hero hero hero--photo"
@@ -99,22 +113,41 @@ const MarketplaceHero = ({
     >
       <div className="bm-hero__bg-wrap">
         {showBgImage && (
-          <img
-            key={activeCustomUrl || 'stand-in'}
-            className="bm-hero__bg"
-            src={activeCustomUrl || HERO_STANDIN.src}
-            srcSet={activeCustomUrl ? undefined : HERO_STANDIN.srcSet}
-            sizes={activeCustomUrl ? '100vw' : HERO_STANDIN.sizes}
-            width={activeCustomUrl ? undefined : HERO_STANDIN.width}
-            height={activeCustomUrl ? undefined : HERO_STANDIN.height}
-            alt={hasCustomBanner ? heroBanner.title || 'Featured marketplace collection' : uploadedHeroUrl ? 'BigMol storefront hero background' : HERO_STANDIN.alt}
-            fetchPriority="high"
-            loading="eager"
-            decoding="async"
-            onError={activeCustomUrl ? () => setBgFailed(true) : undefined}
-            data-source={activeCustomUrl ? 'client' : 'stand-in'}
-            data-subject="marketplace-studio"
-          />
+          activeCustomUrl ? (
+            <img
+              key={activeCustomUrl}
+              className="bm-hero__bg"
+              src={customMedia.src}
+              srcSet={customMedia.srcSet}
+              sizes={customMedia.srcSet ? '100vw' : undefined}
+              alt={hasCustomBanner ? heroBanner.title || 'Featured marketplace collection' : 'BigMol storefront hero background'}
+              fetchPriority="high"
+              loading="eager"
+              decoding="sync"
+              onError={() => setBgFailed(true)}
+              data-source="client"
+              data-subject="marketplace-studio"
+            />
+          ) : (
+            <picture key="stand-in" className="block w-full h-full">
+              <source type="image/avif" srcSet={HERO_STANDIN.avifSrcSet} sizes={HERO_STANDIN.sizes} />
+              <source type="image/webp" srcSet={HERO_STANDIN.webpSrcSet} sizes={HERO_STANDIN.sizes} />
+              <img
+                className="bm-hero__bg"
+                src={HERO_STANDIN.src}
+                srcSet={HERO_STANDIN.srcSet}
+                sizes={HERO_STANDIN.sizes}
+                width={HERO_STANDIN.width}
+                height={HERO_STANDIN.height}
+                alt={HERO_STANDIN.alt}
+                fetchPriority="high"
+                loading="eager"
+                decoding="sync"
+                data-source="stand-in"
+                data-subject="marketplace-studio"
+              />
+            </picture>
+          )
         )}
         <div className="bm-hero__scrim" aria-hidden="true" />
       </div>

@@ -23,7 +23,7 @@ import { cleanPincode, lookupPincode, normalizeState, pincodeInList } from './pi
 export const SHIPPING_METHODS = ['standard', 'express', 'same_day'];
 export const VENDOR_SHIPPING_FIELDS =
     'storeName shippingEnabled deliveryMode defaultShippingRate freeShippingThreshold handlingTime shippingRules address campaigns';
-export const PRODUCT_SHIPPING_FIELDS = 'weightGrams dimensions shippingRules categoryId';
+export const PRODUCT_SHIPPING_FIELDS = 'weightGrams dimensions shippingRules categoryId codAllowed';
 
 const ZONE_PRIORITY = ['pincodes', 'local', 'same_state', 'states', 'metro', 'special', 'rest_of_india', 'countries'];
 const DEFAULT_TRANSIT = {
@@ -367,8 +367,12 @@ export const quoteShipping = async ({
         out.eta = { from: dates.from.toISOString(), to: dates.to.toISOString() };
 
         // 7. Cash on delivery.
+        const codBlockedItem = items.find(({ product }) => product?.codAllowed === false);
         if (!out.codAllowed) out.codReason = 'Cash on delivery is turned off.';
-        else if (destPin && pincodeInList(destPin, rules.codBlockedPincodes)) {
+        else if (codBlockedItem) {
+            out.codAllowed = false;
+            out.codReason = `${codBlockedItem.product?.name || 'An item in your order'} is not eligible for cash on delivery.`;
+        } else if (destPin && pincodeInList(destPin, rules.codBlockedPincodes)) {
             out.codAllowed = false;
             out.codReason = `${out.vendorName} does not offer cash on delivery to ${destPin}.`;
         } else if (num(rules.codMaxOrderValue) > 0 && subtotal > num(rules.codMaxOrderValue)) {

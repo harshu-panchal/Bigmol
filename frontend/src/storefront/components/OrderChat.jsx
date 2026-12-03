@@ -32,7 +32,9 @@ const OrderChat = ({ orderId }) => {
 
   useEffect(() => {
     if (!open) return undefined;
-    const t = setInterval(load, 10000);
+    const t = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) load();
+    }, 10000);
     return () => clearInterval(t);
   }, [open, load]);
 

@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import React from 'react';
 import { FiChevronLeft, FiChevronRight, FiChevronDown, FiChevronUp } from 'react-icons/fi';
+import { useIsDesktop } from '../../../storefront/ui';
 import Button from './Button';
 
 const DataTable = ({
@@ -16,6 +17,7 @@ const DataTable = ({
   onSelectionChange = () => {},
   uniqueKey = 'id'
 }) => {
+  const isDesktop = useIsDesktop('(min-width: 768px)');
   const [currentPage, setCurrentPage] = useState(1);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
 
@@ -86,8 +88,8 @@ const DataTable = ({
 
   return (
     <div className={`bg-white rounded-xl shadow-sm overflow-hidden ${className}`}>
-      {/* Mobile Card View - Show on mobile, hide on desktop */}
-      <div className="md:hidden">
+      {!isDesktop ? (
+      <div>
         {paginatedData.length === 0 ? (
           <div className="px-4 py-12 text-center text-gray-500">
             No data available
@@ -160,9 +162,8 @@ const DataTable = ({
           </div>
         )}
       </div>
-
-      {/* Desktop Table View - Hide on mobile, show on desktop */}
-      <div className="hidden md:block overflow-x-auto scrollbar-admin">
+      ) : (
+      <div className="overflow-x-auto scrollbar-admin">
         <table className="w-full">
           <thead className="bg-gray-50 border-b border-gray-200">
             <tr>
@@ -269,6 +270,7 @@ const DataTable = ({
           </tbody>
         </table>
       </div>
+      )}
 
       {/* Pagination */}
       {pagination && totalPages > 1 && (

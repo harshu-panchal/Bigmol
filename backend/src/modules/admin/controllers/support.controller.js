@@ -103,33 +103,46 @@ export const getTicketById = asyncHandler(async (req, res) => {
     const ticket = await SupportTicket.findById(req.params.id)
         .populate('userId', 'name email phone')
         .populate('vendorId', 'storeName name email')
-        .populate('ticketTypeId', 'name');
+        .populate('ticketTypeId', 'name')
+        .lean();
 
     if (!ticket) {
         throw new ApiError(404, 'Ticket not found');
     }
 
-    // Enrich messages with sender info safely
-    const enrichedMessages = await Promise.all(ticket.messages.map(async (msg) => {
+    const adminIds = new Set();
+    const userIds = new Set();
+    const vendorIds = new Set();
+    for (const msg of ticket.messages || []) {
+        if (!msg.senderId || !mongoose.isValidObjectId(msg.senderId)) continue;
+        const idStr = String(msg.senderId);
+        if (msg.senderType === 'admin') adminIds.add(idStr);
+        else if (msg.senderType === 'user') userIds.add(idStr);
+        else if (msg.senderType === 'vendor') vendorIds.add(idStr);
+    }
+
+    const [admins, users, vendors] = await Promise.all([
+        adminIds.size ? mongoose.model('Admin').find({ _id: { $in: [...adminIds] } }).select('name').lean() : [],
+        userIds.size ? mongoose.model('User').find({ _id: { $in: [...userIds] } }).select('name').lean() : [],
+        vendorIds.size ? mongoose.model('Vendor').find({ _id: { $in: [...vendorIds] } }).select('storeName name').lean() : [],
+    ]);
+
+    const adminMap = new Map(admins.map((a) => [String(a._id), a.name]));
+    const userMap = new Map(users.map((u) => [String(u._id), u.name]));
+    const vendorMap = new Map(vendors.map((v) => [String(v._id), v.storeName || v.name]));
+
+    const enrichedMessages = (ticket.messages || []).map((msg) => {
+        const idStr = msg.senderId ? String(msg.senderId) : '';
         let senderName = 'Unknown';
-        const hasValidId = msg.senderId && mongoose.isValidObjectId(msg.senderId);
-        if (msg.senderType === 'admin') {
-            const admin = hasValidId ? await mongoose.model('Admin').findById(msg.senderId).select('name').lean() : null;
-            senderName = admin?.name || 'Support Admin';
-        } else if (msg.senderType === 'user') {
-            const user = hasValidId ? await mongoose.model('User').findById(msg.senderId).select('name').lean() : null;
-            senderName = user?.name || 'Customer';
-        } else if (msg.senderType === 'vendor') {
-            const vendor = hasValidId ? await mongoose.model('Vendor').findById(msg.senderId).select('storeName name').lean() : null;
-            senderName = vendor?.storeName || vendor?.name || 'Seller';
-        }
-        const raw = typeof msg.toObject === 'function' ? msg.toObject() : msg;
-        return { ...raw, senderName };
-    }));
+        if (msg.senderType === 'admin') senderName = adminMap.get(idStr) || 'Support Admin';
+        else if (msg.senderType === 'user') senderName = userMap.get(idStr) || 'Customer';
+        else if (msg.senderType === 'vendor') senderName = vendorMap.get(idStr) || 'Seller';
+        return { ...msg, senderName };
+    });
 
     // Normalize
     const normalized = {
-        ...ticket._doc,
+        ...ticket,
         id: ticket._id,
         messages: enrichedMessages,
         customer: ticket.userId ? {

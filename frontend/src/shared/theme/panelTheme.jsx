@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { FiMoon, FiSun } from 'react-icons/fi';
+import './panelTheme.css';
 
 /**
  * Light/dark preference for the admin and seller panels.

@@ -4,6 +4,7 @@ import ApiError from '../../../utils/ApiError.js';
 import User from '../../../models/User.model.js';
 import Order from '../../../models/Order.model.js';
 import Address from '../../../models/Address.model.js';
+import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
 const escapeRegex = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -75,11 +76,11 @@ export const getAllCustomers = asyncHandler(async (req, res) => {
             return key === 'lastOrderDate' ? (v ? new Date(v).getTime() : 0) : Number(v) || 0;
         };
         const pageIds = ids.sort((a, b) => value(b) - value(a)).slice(skip, skip + numericLimit);
-        const docs = await User.find({ _id: { $in: pageIds } }).lean();
+        const docs = await User.find({ _id: { $in: pageIds } }).select('-password -otp -otpExpiry -resetOtp -resetOtpExpiry -refreshTokenHash -refreshTokenExpiresAt').lean();
         const byId = new Map(docs.map((d) => [String(d._id), d]));
         customers = pageIds.map((id) => byId.get(String(id))).filter(Boolean);
     } else {
-        customers = await User.find(filter).sort({ createdAt: sort === 'oldest' ? 1 : -1 }).skip(skip).limit(numericLimit).lean();
+        customers = await User.find(filter).select('-password -otp -otpExpiry -resetOtp -resetOtpExpiry -refreshTokenHash -refreshTokenExpiresAt').sort({ createdAt: sort === 'oldest' ? 1 : -1 }).skip(skip).limit(numericLimit).lean();
     }
 
     const customerIds = customers.map((customer) => customer._id);
@@ -121,7 +122,7 @@ export const getAllCustomers = asyncHandler(async (req, res) => {
  * @access  Private (Admin)
  */
 export const getCustomerById = asyncHandler(async (req, res) => {
-    const customer = await User.findOne({ _id: req.params.id, role: 'customer' }).lean();
+    const customer = await User.findOne({ _id: req.params.id, role: 'customer' }).select('-password -otp -otpExpiry -resetOtp -resetOtpExpiry -refreshTokenHash -refreshTokenExpiresAt').lean();
 
     if (!customer) {
         throw new ApiError(404, 'Customer not found');
@@ -176,6 +177,8 @@ export const updateCustomerStatus = asyncHandler(async (req, res) => {
         throw new ApiError(404, 'Customer not found');
     }
 
+    invalidateAccountStatusCache('customer', customer._id);
+
     res.status(200).json(
         new ApiResponse(200, publicCustomer(customer), isActive ? 'Customer unblocked' : 'Customer blocked and signed out')
     );
@@ -200,6 +203,8 @@ export const updateCustomerDetail = asyncHandler(async (req, res) => {
     if (!customer) {
         throw new ApiError(404, 'Customer not found');
     }
+
+    invalidateAccountStatusCache('customer', customer._id);
 
     res.status(200).json(
         new ApiResponse(200, publicCustomer(customer), 'Customer updated successfully')

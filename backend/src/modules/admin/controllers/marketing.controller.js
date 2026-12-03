@@ -428,12 +428,15 @@ export const getAllCoupons = asyncHandler(async (req, res) => {
         query.startsAt = { $gt: now };
     }
 
-    const coupons = await Coupon.find(query)
-        .sort({ createdAt: -1 })
-        .limit(parsedLimit)
-        .skip((parsedPage - 1) * parsedLimit);
-
-    const count = await Coupon.countDocuments(query);
+    const [coupons, count] = await Promise.all([
+        Coupon.find(query)
+            .select('-usedBy')
+            .sort({ createdAt: -1 })
+            .limit(parsedLimit)
+            .skip((parsedPage - 1) * parsedLimit)
+            .lean(),
+        Coupon.countDocuments(query),
+    ]);
 
     return res.status(200).json(
         new ApiResponse(200, {
@@ -511,7 +514,7 @@ export const deleteCoupon = asyncHandler(async (req, res) => {
 
 // ─── Banners ──────────────────────────────────────────────────────────────────
 export const getAllBanners = asyncHandler(async (req, res) => {
-    const banners = await Banner.find().sort({ order: 1, createdAt: -1 });
+    const banners = await Banner.find().sort({ order: 1, createdAt: -1 }).lean();
     return res.status(200).json(new ApiResponse(200, banners, 'Banners fetched successfully'));
 });
 
@@ -584,7 +587,7 @@ export const getAllCampaigns = asyncHandler(async (req, res) => {
     if (status) query.status = status;
     if (type) query.type = type;
 
-    const campaigns = await Campaign.find(query).sort({ createdAt: -1 });
+    const campaigns = await Campaign.find(query).sort({ createdAt: -1 }).lean();
     return res.status(200).json(new ApiResponse(200, campaigns, 'Campaigns fetched successfully'));
 });
 

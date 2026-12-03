@@ -177,6 +177,9 @@ export const useAddressStore = create(
     {
       name: 'address-storage',
       storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        addresses: state.addresses,
+      }),
     }
   )
 );

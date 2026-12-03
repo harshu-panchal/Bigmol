@@ -82,6 +82,8 @@ const productSchema = new mongoose.Schema(
 productSchema.index({ vendorId: 1, isActive: 1 });
 productSchema.index({ isActive: 1, isVisible: 1, vendorId: 1, createdAt: -1 });
 productSchema.index({ categoryId: 1, isActive: 1 });
+productSchema.index({ brandId: 1, isActive: 1, createdAt: -1 });
+productSchema.index({ isActive: 1, isVisible: 1, categoryId: 1, createdAt: -1 });
 productSchema.index({ isActive: 1, createdAt: -1 });
 productSchema.index({ isActive: 1, price: 1 });
 productSchema.index({ isActive: 1, reviewCount: -1, rating: -1 });

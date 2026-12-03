@@ -1,5 +1,6 @@
-import { Component } from 'react';
-import ErrorFallback from './ErrorFallback';
+import { Component, lazy, Suspense } from 'react';
+
+const ErrorFallback = lazy(() => import('./ErrorFallback'));
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -29,12 +30,14 @@ class ErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <ErrorFallback
-          error={this.state.error}
-          errorInfo={this.state.errorInfo}
-          onReset={this.handleReset}
-          fallback={this.props.fallback}
-        />
+        <Suspense fallback={<div className="min-h-screen bg-gray-50 flex items-center justify-center p-4 text-sm text-gray-600">Something went wrong. Please reload the page.</div>}>
+          <ErrorFallback
+            error={this.state.error}
+            errorInfo={this.state.errorInfo}
+            onReset={this.handleReset}
+            fallback={this.props.fallback}
+          />
+        </Suspense>
       );
     }
 

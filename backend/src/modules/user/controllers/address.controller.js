@@ -19,7 +19,7 @@ const buildAddressPayload = (input = {}) => ({
 
 // GET /api/user/addresses
 export const getAddresses = asyncHandler(async (req, res) => {
-    const addresses = await Address.find({ userId: req.user.id }).sort({ isDefault: -1 });
+    const addresses = await Address.find({ userId: req.user.id }).sort({ isDefault: -1 }).lean();
     res.status(200).json(new ApiResponse(200, addresses, 'Addresses fetched.'));
 });
 

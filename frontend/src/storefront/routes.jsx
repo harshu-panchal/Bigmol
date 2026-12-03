@@ -1,14 +1,14 @@
 import { lazy } from 'react';
 import { Link, Route } from 'react-router-dom';
+import StoreLayout from './layout/StoreLayout';
+import Home from './pages/Home';
 import ProtectedRoute from '../shared/components/Auth/ProtectedRoute';
 import { useFeature } from './lib/storeSettings';
 import { PageHeader } from './ui';
 
 const lazyNamed = (loader, name) => lazy(() => loader().then((m) => ({ default: m[name] })));
 
-const StoreLayout = lazy(() => import('./layout/StoreLayout'));
 const AuthLayout = lazy(() => import('./layout/AuthLayout'));
-const Home = lazy(() => import('./pages/Home'));
 const Product = lazy(() => import('./pages/Product'));
 const Checkout = lazy(() => import('./pages/Checkout'));
 const CategoriesPage = lazyNamed(() => import('./pages/Browse'), 'CategoriesPage');

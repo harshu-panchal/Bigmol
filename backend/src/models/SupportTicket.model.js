@@ -27,6 +27,10 @@ const supportTicketSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+supportTicketSchema.index({ userId: 1, createdAt: -1 }, { sparse: true });
+supportTicketSchema.index({ vendorId: 1, createdAt: -1 }, { sparse: true });
+supportTicketSchema.index({ status: 1, createdAt: -1 });
+
 const SupportTicket = mongoose.model('SupportTicket', supportTicketSchema);
 export { SupportTicket };
 export default SupportTicket;

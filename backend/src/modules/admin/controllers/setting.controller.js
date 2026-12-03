@@ -5,7 +5,7 @@ import Banner from '../../../models/Banner.model.js';
 import { adminView, getSettings, updateSettings as saveSettings } from '../../../services/settings.service.js';
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
 import {
-    uploadLocalFileToCloudinaryAndCleanup,
+    optimizeLocalFileToMediaAndCleanup,
     cleanupLocalFiles,
     deleteStoredAsset,
 } from '../../../services/upload.service.js';
@@ -124,7 +124,11 @@ export const uploadHeroImage = asyncHandler(async (req, res) => {
     const prevHomepage = (await getSettings()).homepage || {};
     let uploaded;
     try {
-        uploaded = await uploadLocalFileToCloudinaryAndCleanup(req.file.path, 'banners');
+        uploaded = await optimizeLocalFileToMediaAndCleanup(req.file.path, 'banners', {
+            maxWidth: 1600,
+            maxHeight: 1000,
+            quality: 82,
+        });
     } catch (error) {
         await cleanupLocalFiles([req.file.path]);
         throw error;

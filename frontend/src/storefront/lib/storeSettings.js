@@ -22,6 +22,8 @@ const DEFAULTS = {
   seo: { metaTitle: '', metaDescription: '', metaKeywords: '', ogImage: '' },
 };
 
+const STORAGE_KEY = 'bm:store-settings:v1';
+
 const merge = (base, patch) => {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return patch ?? base;
   const out = { ...base };
@@ -31,23 +33,50 @@ const merge = (base, patch) => {
   return out;
 };
 
+const readCachedSettings = () => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return merge(DEFAULTS, parsed);
+  } catch {
+    return null;
+  }
+};
+
+const writeCachedSettings = (data) => {
+  if (typeof window === 'undefined' || !data || typeof data !== 'object') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore private mode / quota limits
+  }
+};
+
+const initialCached = readCachedSettings();
 let settingsInFlight = null;
 
 /** Admin → Settings, as the storefront sees them (GET /api/store-settings). */
 export const useStoreSettings = create((set, get) => ({
-  settings: DEFAULTS,
+  settings: initialCached || DEFAULTS,
   loadedAt: 0,
   hasLoaded: false,
+  hasCached: Boolean(initialCached),
   load: async (force = false) => {
     if (!force && get().hasLoaded && Date.now() - get().loadedAt < 30_000) return;
     if (settingsInFlight && !force) return settingsInFlight;
     const request = (async () => {
       try {
         const res = await api.get('/store-settings', { silent: true });
+        const raw = res?.data || {};
+        writeCachedSettings(raw);
         set({
-          settings: merge(DEFAULTS, res?.data || {}),
+          settings: merge(DEFAULTS, raw),
           loadedAt: Date.now(),
           hasLoaded: true,
+          hasCached: true,
         });
       } catch {
         set({ hasLoaded: true });

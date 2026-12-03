@@ -20,7 +20,6 @@ const queryClient = new QueryClient({
 });
 
 import storefrontRoutes from "./storefront/routes";
-import ProtectedRoute from "./shared/components/Auth/ProtectedRoute";
 import ErrorBoundary from "./shared/components/ErrorBoundary/ErrorBoundary";
 import ScrollToTop from "./shared/components/ScrollToTop";
 import AppBootstrap from "./shared/components/AppBootstrap";

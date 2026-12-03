@@ -13,6 +13,7 @@ import {
 import { motion } from 'framer-motion';
 import { useVendorAuthStore } from "../store/vendorAuthStore";
 import { getAllVendorOrders } from '../services/vendorService';
+import { useRealtimeStream } from '../../../shared/utils/realtime';
 
 const Orders = () => {
   const navigate = useNavigate();
@@ -39,6 +40,17 @@ const Orders = () => {
 
     fetchOrders();
   }, [vendorId]);
+
+  useRealtimeStream(
+    'vendor',
+    () => {
+      if (!vendorId) return;
+      getAllVendorOrders({ limit: 100 })
+        .then((data) => setOrders(data?.orders ?? []))
+        .catch(() => {});
+    },
+    { enabled: Boolean(vendorId), events: ['order:update'] },
+  );
 
   // Derive stat counts from real orders
   const orderStats = useMemo(() => {

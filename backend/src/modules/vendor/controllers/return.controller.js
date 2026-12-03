@@ -9,6 +9,7 @@ import DeliveryBoy from '../../../models/DeliveryBoy.model.js';
 import { createNotification } from '../../../services/notification.service.js';
 import { completeReturn, noteReturnApproved } from '../../../services/orderLifecycle.service.js';
 import { bookReturnShipment, syncReturnShipment } from '../../../services/shipment.service.js';
+import { emitReturnRealtime } from '../../../services/realtime.service.js';
 
 const enrichReturnItems = (request) => {
     const orderItems = Array.isArray(request?.orderId?.items) ? request.orderId.items : [];
@@ -81,12 +82,17 @@ const applyManualReturnRider = async (request, vendorId, deliveryBoyId) => {
         throw new ApiError(400, `${deliveryBoy.name} is inactive. Activate them before assigning.`);
     }
 
-    const isReassigned = request.deliveryBoyId && String(request.deliveryBoyId) !== String(deliveryBoyId);
+    const prevRiderId = request.deliveryBoyId ? String(request.deliveryBoyId) : '';
+    const isReassigned = prevRiderId && prevRiderId !== String(deliveryBoyId);
     request.pickupMethod = 'manual';
     request.deliveryBoyId = deliveryBoyId;
     request.status = 'pickup_assigned';
     await request.save();
     await request.populate('deliveryBoyId', 'name phone email vehicleType vehicleNumber vendorId');
+    emitReturnRealtime(request, {
+        event: 'return_pickup_assigned',
+        extraRiderIds: isReassigned ? [prevRiderId] : [],
+    });
 
     const orderNum = String(request.orderId?.orderId || '');
     const tasks = [
@@ -338,6 +344,7 @@ export const updateVendorReturnRequestStatus = asyncHandler(async (req, res) => 
     });
 
     await Promise.allSettled(notificationTasks);
+    emitReturnRealtime(request, { event: `return_${request.status}` });
 
     if (status === 'approved') {
         if (deliveryBoyId) {

@@ -2,7 +2,7 @@ import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import {
-    uploadLocalFileToCloudinaryAndCleanup,
+    optimizeLocalFileToMediaAndCleanup,
     cleanupLocalFiles,
 } from '../../../services/upload.service.js';
 
@@ -17,7 +17,7 @@ const ALLOWED_ADMIN_UPLOAD_FOLDERS = new Set([
 ]);
 
 /**
- * @desc    Upload single image to Cloudinary via temp local file
+ * @desc    Upload single image as optimized WebP in Media storage via temp local file
  * @route   POST /api/admin/uploads/image
  * @access  Private (Admin)
  */
@@ -30,7 +30,7 @@ export const uploadImage = asyncHandler(async (req, res) => {
     const folder = ALLOWED_ADMIN_UPLOAD_FOLDERS.has(rawFolder) ? rawFolder : 'general';
 
     try {
-        const uploaded = await uploadLocalFileToCloudinaryAndCleanup(req.file.path, folder);
+        const uploaded = await optimizeLocalFileToMediaAndCleanup(req.file.path, folder);
         return res.status(201).json(
             new ApiResponse(201, uploaded, 'Image uploaded successfully')
         );

@@ -15,6 +15,7 @@ import vendorRoutes from './modules/vendor/routes/vendor.routes.js';
 import deliveryRoutes from './modules/delivery/routes/delivery.routes.js';
 import mediaRoutes from './routes/media.routes.js';
 import webhookRoutes from './routes/webhook.routes.js';
+import realtimeRoutes from './routes/realtime.routes.js';
 import * as paymentController from './modules/user/controllers/payment.controller.js';
 
 // Middleware imports
@@ -44,7 +45,9 @@ const normalizeStaticPath = (rawPath = '') => {
 };
 
 // ─── Security Middleware ─────────────────────────────────────────────────────
-app.use(helmet());
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
 
 const devOrigins = ['http://localhost:3000', 'http://localhost:5173', 'http://localhost:3001'];
 const configuredOrigins = (process.env.CLIENT_URL || '')
@@ -68,18 +71,26 @@ app.use(cors({
     credentials: true,
 }));
 
-// Compress JSON responses to reduce payload transfer time.
-app.use(compression());
-
-// ─── Body Parsing & Sanitization ─────────────────────────────────────────────
-// Retain raw buffer on req.rawBody before sanitization for webhook HMAC verification.
-app.use(express.json({
-    limit: '10mb',
-    verify: (req, _res, buf) => {
-        req.rawBody = buf;
+// Compress JSON responses (never compress Server-Sent Events streams).
+app.use(compression({
+    filter: (req, res) => {
+        if (req.originalUrl?.startsWith('/api/realtime')) return false;
+        return compression.filter(req, res);
     },
 }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// ─── Body Parsing & Sanitization ─────────────────────────────────────────────
+// Retain raw buffer on req.rawBody only on signed webhook endpoints before sanitization.
+app.use(express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+        const url = req.originalUrl || req.url || '';
+        if (url.startsWith('/api/payments/webhook') || url.startsWith('/api/webhooks')) {
+            req.rawBody = buf;
+        }
+    },
+}));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(mongoSanitize());
 
 // Images stored in MongoDB (mounted before the rate limiter: one page loads many images)
@@ -87,6 +98,8 @@ app.use('/api/media', mediaRoutes);
 // Courier & Payment webhooks (signature-verified using raw payload; not IP rate limited)
 app.use('/api/webhooks', webhookRoutes);
 app.post('/api/payments/webhook', paymentController.handleWebhook);
+// Realtime SSE streams (own limiter inside route)
+app.use('/api/realtime', realtimeRoutes);
 
 // ─── Rate Limiting ───────────────────────────────────────────────────────────
 app.use('/api', apiLimiter);
@@ -120,7 +133,14 @@ const verifyDeliveryDocAccess = (req, res, next) => {
 app.use(
     '/uploads/delivery-docs',
     verifyDeliveryDocAccess,
-    express.static(deliveryDocsRoot, { fallthrough: false, dotfiles: 'deny' })
+    express.static(deliveryDocsRoot, {
+        fallthrough: false,
+        dotfiles: 'deny',
+        maxAge: 0,
+        setHeaders: (res) => {
+            res.setHeader('Cache-Control', 'private, no-store');
+        },
+    })
 );
 
 app.use(
@@ -140,7 +160,11 @@ app.use(
         res.setHeader('X-Content-Type-Options', 'nosniff');
         next();
     },
-    express.static(uploadsRoot, { dotfiles: 'deny' })
+    express.static(uploadsRoot, {
+        dotfiles: 'deny',
+        maxAge: '30d',
+        immutable: true,
+    })
 );
 app.use('/api', publicRoutes);            // Public: products, categories, brands, coupons, banners
 app.use('/api/user', userRoutes);         // Customer: auth, addresses, wishlist, reviews, orders

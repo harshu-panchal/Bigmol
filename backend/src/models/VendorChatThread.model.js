@@ -38,6 +38,9 @@ const vendorChatThreadSchema = new mongoose.Schema(
 );
 
 vendorChatThreadSchema.index({ vendorId: 1, orderRef: 1 }, { unique: true });
+vendorChatThreadSchema.index({ vendorId: 1, lastActivity: -1 });
+vendorChatThreadSchema.index({ vendorId: 1, status: 1, lastActivity: -1 });
+vendorChatThreadSchema.index({ customerUserId: 1, lastActivity: -1 }, { sparse: true });
 
 const VendorChatThread = mongoose.model('VendorChatThread', vendorChatThreadSchema);
 export { VendorChatThread };

@@ -2,7 +2,7 @@ import { FiShoppingBag } from "react-icons/fi";
 import { formatPrice } from "../../../../shared/utils/helpers";
 import { formatVariantLabel, getVariantSignature } from "../../../../shared/utils/variant";
 
-const OrderSummary = ({ itemsByVendor, total, discount, shipping, tax, finalTotal, paymentMethod, downPayment }) => {
+const OrderSummary = ({ itemsByVendor, total, discount, shipping, codCharge = 0, tax, taxInclusive = false, finalTotal, paymentMethod, downPayment }) => {
   return (
     <div className="glass-card rounded-xl p-4">
       <h3 className="text-base font-bold text-gray-800 mb-3">Order Summary</h3>
@@ -71,8 +71,14 @@ const OrderSummary = ({ itemsByVendor, total, discount, shipping, tax, finalTota
             {shipping === 0 ? <span className="text-green-600 font-semibold">FREE</span> : formatPrice(shipping)}
           </span>
         </div>
+        {codCharge > 0 && (
+          <div className="flex justify-between text-gray-600">
+            <span>COD Handling Fee</span>
+            <span>{formatPrice(codCharge)}</span>
+          </div>
+        )}
         <div className="flex justify-between text-gray-600">
-          <span>Tax</span>
+          <span>{taxInclusive ? 'Tax (included)' : 'Tax'}</span>
           <span>{formatPrice(tax)}</span>
         </div>
         <div className="flex justify-between text-lg font-bold text-gray-800 pt-2 border-t border-gray-200">
@@ -81,9 +87,9 @@ const OrderSummary = ({ itemsByVendor, total, discount, shipping, tax, finalTota
         </div>
         
         {paymentMethod === 'emi' && (
-          <div className="flex justify-between items-center text-xl font-extrabold text-[#10b981] mt-4 p-3 bg-green-50 rounded-xl border border-green-100 shadow-sm">
-            <span>Payable Now</span>
-            <span>{formatPrice(downPayment)}</span>
+          <div className="flex justify-between items-center text-base font-extrabold text-[#10b981] mt-4 p-3 bg-green-50 rounded-xl border border-green-100 shadow-sm">
+            <span>{downPayment > 0 ? 'Payable Now (Downpayment)' : 'Payable Now (Financed via Razorpay)'}</span>
+            <span>{formatPrice(downPayment > 0 ? downPayment : finalTotal)}</span>
           </div>
         )}
       </div>

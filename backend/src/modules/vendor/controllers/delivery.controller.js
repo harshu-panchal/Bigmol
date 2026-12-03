@@ -5,7 +5,14 @@ import ApiError from '../../../utils/ApiError.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import asyncHandler from '../../../utils/asyncHandler.js';
 import { sendEmail } from '../../../services/email.service.js';
-import { recordHistory } from '../../../services/orderLifecycle.service.js';
+import {
+    recordHistory,
+    isCodOrder,
+    isGroupCashSettled,
+    computeVendorCodAmounts,
+} from '../../../services/orderLifecycle.service.js';
+import { emitOrderRealtime } from '../../../services/realtime.service.js';
+import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
 const ACTIVE_STATUSES = ['pending', 'processing', 'shipped'];
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -36,7 +43,7 @@ const statsForVendorRiders = async (ids, vendorId) => {
             { deliveryBoyId: { $in: ids } },
             { vendorItems: { $elemMatch: { vendorId, deliveryBoyId: { $in: ids } } } },
         ],
-    }).select('status paymentMethod isCashSettled total deliveryBoyId vendorItems').lean();
+    }).select('status paymentMethod isCashSettled total subtotal discount shipping codCharge tax deliveryBoyId vendorItems').lean();
 
     for (const order of orders) {
         const group = (order.vendorItems || []).find((g) => String(g.vendorId) === String(vendorId));
@@ -46,9 +53,11 @@ const statsForVendorRiders = async (ids, vendorId) => {
         const entry = map.get(riderId) || { totalDeliveries: 0, pendingDeliveries: 0, cashInHand: 0 };
         if (partStatus === 'delivered') {
             entry.totalDeliveries += 1;
-            if (['cod', 'cash'].includes(order.paymentMethod) && !order.isCashSettled) {
-                const amount = (order.vendorItems || []).length > 1
-                    ? Number(group?.subtotal || 0) + Number(group?.shipping || 0) + Number(group?.codCharge || 0)
+            const settled = group ? isGroupCashSettled(order, group) : Boolean(order.isCashSettled);
+            if (isCodOrder(order) && !settled) {
+                const vendorAmounts = group ? computeVendorCodAmounts(order) : null;
+                const amount = group
+                    ? Number(vendorAmounts?.get(String(vendorId)) || 0)
                     : Number(order.total || 0);
                 entry.cashInHand = r2(entry.cashInHand + amount);
             }
@@ -192,6 +201,7 @@ export const updateVendorDeliveryBoy = asyncHandler(async (req, res) => {
     }
 
     await boy.save();
+    invalidateAccountStatusCache('delivery', boy._id);
     const fresh = await DeliveryBoy.findById(boy._id).lean();
     res.status(200).json(new ApiResponse(200, toVendorRider(fresh), 'Delivery boy updated successfully.'));
 });
@@ -200,9 +210,8 @@ export const updateVendorDeliveryBoy = asyncHandler(async (req, res) => {
 const releaseVendorActiveOrders = async (boy, vendorId, actorId) => {
     const orders = await Order.find({
         isDeleted: { $ne: true },
-        status: { $in: ['pending', 'processing'] },
         $or: [
-            { deliveryBoyId: boy._id, 'vendorItems.vendorId': vendorId },
+            { deliveryBoyId: boy._id, 'vendorItems.vendorId': vendorId, status: { $in: ['pending', 'processing'] } },
             { vendorItems: { $elemMatch: { vendorId, deliveryBoyId: boy._id, status: { $in: ['pending', 'processing'] } } } },
         ],
     });
@@ -214,6 +223,13 @@ const releaseVendorActiveOrders = async (boy, vendorId, actorId) => {
                 g.deliveryBoyId = undefined;
                 g.manualDelivery = undefined;
                 g.deliveryMethod = undefined;
+                g.riderAcceptance = undefined;
+                g.sellerPickupOtpHash = undefined;
+                g.sellerPickupOtpExpiry = undefined;
+                g.sellerPickupOtpSentAt = undefined;
+                g.sellerPickupCode = undefined;
+                g.sellerPickupOtpAttempts = 0;
+                g.sellerPickupVerifiedAt = undefined;
                 modified = true;
             }
         }
@@ -224,6 +240,7 @@ const releaseVendorActiveOrders = async (boy, vendorId, actorId) => {
         if (modified) {
             recordHistory(order, { scope: 'delivery', vendorId, to: 'rider_unassigned', role: 'vendor', actorId, note: `${boy.name}: rider deactivated` });
             await order.save();
+            emitOrderRealtime(order, { event: 'rider_unassigned', vendorId, extraRiderIds: [String(boy._id)] });
             released.push(order.orderId);
         }
     }
@@ -245,6 +262,7 @@ export const updateVendorDeliveryBoyStatus = asyncHandler(async (req, res) => {
         boy.status = 'available';
     }
     await boy.save();
+    invalidateAccountStatusCache('delivery', boy._id);
 
     const released = isActive ? [] : await releaseVendorActiveOrders(boy, req.user.id, req.user.id);
     const fresh = await DeliveryBoy.findById(boy._id).lean();
@@ -261,9 +279,8 @@ export const deleteVendorDeliveryBoy = asyncHandler(async (req, res) => {
 
     const activeAssignments = await Order.countDocuments({
         isDeleted: { $ne: true },
-        status: { $in: ACTIVE_STATUSES },
         $or: [
-            { deliveryBoyId: boy._id },
+            { deliveryBoyId: boy._id, status: { $in: ACTIVE_STATUSES } },
             { vendorItems: { $elemMatch: { deliveryBoyId: boy._id, status: { $in: ACTIVE_STATUSES } } } },
         ],
     });

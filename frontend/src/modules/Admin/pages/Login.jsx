@@ -4,6 +4,7 @@ import { FiMail, FiLock, FiEye, FiEyeOff, FiArrowLeft } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import { useAdminAuthStore } from '../store/adminStore';
 import { appLogo } from '../../../data/logos';
+import AbstractWaveBg from '../../../shared/components/Auth/AbstractWaveBg';
 import toast from 'react-hot-toast';
 
 const AdminLogin = () => {
@@ -60,11 +61,13 @@ const AdminLogin = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4 sm:p-6 font-sans text-slate-800">
+    <div className="relative min-h-screen overflow-hidden bg-[#FAFAF8] flex flex-col justify-center items-center p-4 sm:p-6 font-sans text-slate-800">
+      <AbstractWaveBg />
+
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-md"
+        className="relative z-10 w-full max-w-md"
       >
         {/* Brand Header */}
         <div className="text-center mb-6">
@@ -85,7 +88,7 @@ const AdminLogin = () => {
         </div>
 
         {/* Form Card */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 sm:p-8">
+        <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-primary-100/90 shadow-[0_14px_40px_-16px_rgba(28,41,98,0.16)] p-6 sm:p-8">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -152,7 +155,7 @@ const AdminLogin = () => {
           </form>
 
           {/* Quick Demo Credentials */}
-          <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+          <div className="mt-5 pt-4 border-t border-slate-100 hidden sm:flex items-center justify-between text-xs text-slate-500">
             <span>Demo: admin@admin.com</span>
             <button
               type="button"
@@ -165,10 +168,10 @@ const AdminLogin = () => {
         </div>
 
         {/* Back to store */}
-        <div className="text-center mt-5">
+        <div className="text-center mt-5 hidden sm:block">
           <Link
             to="/home"
-            className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-medium bg-white/90 backdrop-blur-md border border-slate-200/80 rounded-full px-4 py-1.5 text-slate-600 hover:text-primary-700 shadow-sm transition-colors"
           >
             <FiArrowLeft className="w-3.5 h-3.5" />
             Back to store

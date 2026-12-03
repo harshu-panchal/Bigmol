@@ -14,18 +14,43 @@ import { INDIAN_STATES, lookupPincode } from '../services/pincode.service.js';
 import { cacheResponse } from '../middlewares/responseCache.js';
 import { getSettings, publicView, computeLineTax, productTaxRate } from '../services/settings.service.js';
 import { notInHiddenCatalog } from '../services/catalogVisibility.service.js';
-import { campaignPricingMiddleware, campaignsForProducts, discountedPrice } from '../services/campaignPricing.service.js';
+import {
+    applyCampaignPricing,
+    campaignsForProducts,
+    discountedPrice,
+    getCampaignPricingVersion,
+    liveCampaigns,
+} from '../services/campaignPricing.service.js';
 
 
 const router = Router();
-// Live campaign prices on every product this API returns (runs under the response
-// cache, so cached pages still get today's prices).
-router.use(campaignPricingMiddleware);
-const listCache = cacheResponse({ ttlSeconds: 30, maxEntries: 1000 });
-const detailCache = cacheResponse({ ttlSeconds: 60, maxEntries: 1000 });
-const catalogCache = cacheResponse({ ttlSeconds: 300, maxEntries: 200 });
-const marketingCache = cacheResponse({ ttlSeconds: 120, maxEntries: 300 });
-const PRODUCT_LIST_SELECT = '-faqs -relatedProducts -seo -metaTitle -metaDescription -__v';
+const listCache = cacheResponse({
+    ttlSeconds: 30,
+    maxEntries: 1000,
+    tags: ['products'],
+    transform: applyCampaignPricing,
+    versionGetter: getCampaignPricingVersion,
+});
+const detailCache = cacheResponse({
+    ttlSeconds: 60,
+    maxEntries: 1000,
+    tags: ['products', 'vendors', 'campaigns'],
+    transform: applyCampaignPricing,
+    versionGetter: getCampaignPricingVersion,
+});
+const catalogCache = cacheResponse({
+    ttlSeconds: 300,
+    maxEntries: 200,
+    tags: ['catalog'],
+});
+const marketingCache = cacheResponse({
+    ttlSeconds: 120,
+    maxEntries: 300,
+    tags: ['marketing', 'products'],
+    transform: applyCampaignPricing,
+    versionGetter: getCampaignPricingVersion,
+});
+const PRODUCT_LIST_SELECT = '-faqs -relatedProducts -seoTitle -seoDescription -dimensions -weightGrams -shippingRules -hsnCode -warrantyPeriod -guaranteePeriod -__v';
 
 const APPROVED_VENDORS_TTL_MS = 15_000;
 let approvedVendorCache = null;
@@ -168,12 +193,13 @@ const collectCampaignProductIds = (campaigns = []) => {
 };
 
 const getActiveSaleProductIds = async (type = null) => {
+    if (!type) {
+        return collectCampaignProductIds(await liveCampaigns());
+    }
     const now = new Date();
     const query = {
         ...activeCampaignWindowQuery(now),
-        type: type
-            ? String(type || '').trim()
-            : { $in: EXCLUSIVE_SALE_CAMPAIGN_TYPES },
+        type: String(type || '').trim(),
     };
 
     const campaigns = await Campaign.find(query)
@@ -373,6 +399,7 @@ router.get('/products/:id', detailCache, getProductDetail);
 // GET /api/categories (public)
 router.get(['/categories', '/categories/all'], catalogCache, asyncHandler(async (req, res) => {
     const categories = await Category.find({ isActive: true })
+        .select('-__v')
         .sort({ order: 1, name: 1 })
         .lean();
     res.status(200).json(new ApiResponse(200, categories, 'Categories fetched.'));
@@ -380,7 +407,7 @@ router.get(['/categories', '/categories/all'], catalogCache, asyncHandler(async 
 
 // GET /api/brands (public)
 router.get(['/brands', '/brands/all'], catalogCache, asyncHandler(async (req, res) => {
-    const brands = await Brand.find({ isActive: true }).sort({ name: 1 }).lean();
+    const brands = await Brand.find({ isActive: true }).select('-__v').sort({ name: 1 }).lean();
     res.status(200).json(new ApiResponse(200, brands, 'Brands fetched.'));
 }));
 
@@ -533,7 +560,7 @@ router.post('/shipping/estimate', asyncHandler(async (req, res) => {
 
     const products = await Product.find(await visibleProducts({ _id: { $in: productIds } }, { listing: false }))
         .populate('vendorId', VENDOR_SHIPPING_FIELDS)
-        .select(`_id vendorId price taxRate variants.prices ${PRODUCT_SHIPPING_FIELDS}`)
+        .select(`_id name vendorId price taxRate variants.prices ${PRODUCT_SHIPPING_FIELDS}`)
         .lean();
     const productMap = new Map(products.map((p) => [String(p._id), p]));
 
@@ -592,7 +619,7 @@ router.get('/shipping/check', asyncHandler(async (req, res) => {
 
     const product = await Product.findOne(await visibleProducts({ _id: productId }, { listing: false }))
         .populate('vendorId', VENDOR_SHIPPING_FIELDS)
-        .select(`_id vendorId price ${PRODUCT_SHIPPING_FIELDS}`)
+        .select(`_id name vendorId price ${PRODUCT_SHIPPING_FIELDS}`)
         .lean();
     if (!product?.vendorId) throw new ApiError(404, 'Product not found.');
     const quantity = Math.min(100, Math.max(1, Number(req.query.quantity) || 1));
@@ -654,7 +681,7 @@ router.get('/banners', marketingCache, asyncHandler(async (req, res) => {
 // GET /api/campaigns
 router.get('/campaigns', marketingCache, asyncHandler(async (req, res) => {
     const { type, limit = 20 } = req.query;
-    const parsedLimit = Math.max(parseInt(limit, 10) || 20, 1);
+    const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
     const now = new Date();
 
     const query = {

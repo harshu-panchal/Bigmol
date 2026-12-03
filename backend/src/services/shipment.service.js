@@ -10,7 +10,8 @@ import PickupLocation from '../models/PickupLocation.model.js';
 import ApiError from '../utils/ApiError.js';
 import { createNotification } from './notification.service.js';
 import { shiprocket, providerName, isMockMode } from './shiprocket.service.js';
-import { applyShipmentProgress, isAwaitingPayment, recordHistory } from './orderLifecycle.service.js';
+import { applyShipmentProgress, deriveOrderStatus, isAwaitingPayment, recordHistory } from './orderLifecycle.service.js';
+import { emitOrderRealtime, emitReturnRealtime } from './realtime.service.js';
 
 const ACTIVE = ['booked', 'in_transit', 'out_for_delivery'];
 const RANK = { booked: 0, in_transit: 1, out_for_delivery: 2, delivered: 3, rto: 4, failed: 4, cancelled: 4 };
@@ -107,12 +108,13 @@ export const bookShipment = async (order, vendorId, pkgInput, { actorId } = {}) 
     const group = findGroup(order, vendorId);
     if (!group) throw new ApiError(404, 'This order has no items from your store.');
     if (isAwaitingPayment(order)) throw new ApiError(409, 'This order is still waiting for online payment.');
+    const canRebookAfterFailure = group.status === 'shipped' && ['rto', 'failed', 'cancelled'].includes(group.shipment?.status);
     if (group.status === 'pending') throw new ApiError(409, 'Accept the order before shipping it.');
-    if (group.status !== 'processing') throw new ApiError(409, `Your part of this order is already ${group.status}.`);
+    if (group.status !== 'processing' && !canRebookAfterFailure) throw new ApiError(409, `Your part of this order is already ${group.status}.`);
     if (order.deliveryBoyId || group.deliveryBoyId || group.deliveryMethod === 'manual') {
         throw new ApiError(409, 'A delivery partner or manual delivery is already assigned to this order.');
     }
-    if (group.shipment && !['cancelled', 'failed'].includes(group.shipment.status)) {
+    if (group.shipment && !['cancelled', 'failed', 'rto'].includes(group.shipment.status)) {
         throw new ApiError(409, `Already booked with ${group.shipment.courierName || 'the courier'} (AWB ${group.shipment.awb}).`);
     }
 
@@ -159,6 +161,12 @@ export const bookShipment = async (order, vendorId, pkgInput, { actorId } = {}) 
     }
 
     group.deliveryMethod = 'shiprocket';
+    if (canRebookAfterFailure) {
+        group.status = 'processing';
+        const prevOrderStatus = order.status;
+        const derived = deriveOrderStatus(order.vendorItems, prevOrderStatus);
+        if (derived !== prevOrderStatus) order.status = derived;
+    }
     group.shipment = {
         provider: providerName(),
         ...booked,
@@ -168,12 +176,13 @@ export const bookShipment = async (order, vendorId, pkgInput, { actorId } = {}) 
         events: [],
         lastSyncedAt: new Date(),
     };
-    if (!order.trackingNumber) order.trackingNumber = booked.awb;
+    if (!order.trackingNumber || canRebookAfterFailure) order.trackingNumber = booked.awb;
     recordHistory(order, {
         scope: 'shipment', vendorId, to: 'booked', role: 'vendor', actorId,
         note: `${booked.courierName || 'Courier'} · AWB ${booked.awb}`,
     });
     await order.save();
+    emitOrderRealtime(order, { event: 'shipment_booked', vendorId });
 
     if (order.userId) {
         createNotification({
@@ -284,7 +293,10 @@ export const applyTracking = async (order, vendorId, tracking) => {
         if (next === 'delivered') applyShipmentProgress(order, vendorId, 'delivered', { note: `Delivered by ${s.courierName || 'courier'}` });
     }
     await order.save();
-    if (changed) announce(order, findGroup(order, vendorId), next).catch(() => {});
+    if (changed) {
+        emitOrderRealtime(order, { event: 'shipment_updated', vendorId });
+        announce(order, findGroup(order, vendorId), next).catch(() => {});
+    }
     return changed;
 };
 
@@ -381,6 +393,7 @@ export const bookReturnShipment = async (returnRequest, vendorId, pkgInput) => {
     };
     returnRequest.status = 'pickup_assigned';
     await returnRequest.save();
+    emitReturnRealtime(returnRequest, { event: 'return_shipment_booked', order });
 
     const orderNum = String(order.orderId || '');
     const noteTasks = [];
@@ -423,6 +436,7 @@ export const applyReturnTracking = async (returnRequest, tracking) => {
     await returnRequest.save();
 
     if (changed || returnRequest.status !== prevReturnStatus) {
+        emitReturnRealtime(returnRequest, { event: 'return_tracking_updated' });
         const orderIdVal = String(returnRequest.orderId?.orderId || returnRequest.orderId || '');
         const tasks = [];
         if (returnRequest.userId) {
@@ -492,23 +506,36 @@ let shipmentSyncInterval = null;
 let shipmentSyncTimeout = null;
 let shipmentSyncRunning = false;
 
+const runWithConcurrency = async (items = [], limit = 5, worker) => {
+    if (!items.length) return;
+    let index = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (index < items.length) {
+            const current = items[index++];
+            await worker(current).catch((err) => console.warn('[shipment-sync]', err?.message || err));
+        }
+    });
+    await Promise.all(workers);
+};
+
 /** Background safety net for missed webhooks (and the only source in test mode / localhost). */
 export const syncActiveShipments = async () => {
     if (shipmentSyncRunning) return;
     shipmentSyncRunning = true;
     try {
-        const orders = await Order.find({
-            'vendorItems.shipment.status': { $in: ACTIVE },
-            status: { $nin: ['cancelled', 'returned'] },
-            isDeleted: { $ne: true },
-        }).limit(100);
-        for (const order of orders) await syncOrderShipments(order);
-
-        const returns = await ReturnRequest.find({
-            'shipment.status': { $in: ACTIVE },
-            status: { $in: ['pickup_assigned', 'picked_up'] },
-        }).limit(100);
-        for (const ret of returns) await syncReturnShipment(ret);
+        const [orders, returns] = await Promise.all([
+            Order.find({
+                'vendorItems.shipment.status': { $in: ACTIVE },
+                status: { $nin: ['cancelled', 'returned'] },
+                isDeleted: { $ne: true },
+            }).limit(100),
+            ReturnRequest.find({
+                'shipment.status': { $in: ACTIVE },
+                status: { $in: ['pickup_assigned', 'picked_up'] },
+            }).limit(100),
+        ]);
+        await runWithConcurrency(orders, 5, (order) => syncOrderShipments(order));
+        await runWithConcurrency(returns, 5, (ret) => syncReturnShipment(ret));
     } finally {
         shipmentSyncRunning = false;
     }

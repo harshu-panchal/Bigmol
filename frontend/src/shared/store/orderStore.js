@@ -49,6 +49,8 @@ const buildIdempotencyKey = (payload, userId = null) => {
     paymentMethod: payload?.paymentMethod || "",
     couponCode: payload?.couponCode || "",
     shippingOption: payload?.shippingOption || "standard",
+    emiDetails: payload?.emiDetails || null,
+    downPaymentAmount: payload?.downPaymentAmount ?? null,
   });
 
   if (
@@ -362,6 +364,10 @@ export const useOrderStore = create(
     {
       name: 'order-storage',
       storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        orders: state.orders.slice(0, 20),
+        orderPagination: state.orderPagination,
+      }),
     }
   )
 );

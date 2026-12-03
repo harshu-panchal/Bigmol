@@ -6,8 +6,8 @@ import { generateTokens } from '../../../utils/generateToken.js';
 import { sendOTP, generateOtpCode, hashOtp, isValidOtpHash, OTP_MAX_ATTEMPTS } from '../../../services/otp.service.js';
 import { sendEmail } from '../../../services/email.service.js';
 import {
-    uploadLocalFileToCloudinaryAndCleanup,
-    deleteFromCloudinary,
+    optimizeLocalFileToMediaAndCleanup,
+    deleteStoredAsset,
     cleanupLocalFiles,
 } from '../../../services/upload.service.js';
 import {
@@ -16,20 +16,7 @@ import {
     revokeMatchingRefreshSession,
     rotateRefreshSession,
 } from '../../../services/refreshToken.service.js';
-
-const extractCloudinaryPublicId = (url = '') => {
-    const raw = String(url || '').trim();
-    if (!raw || !raw.includes('/upload/')) return null;
-    try {
-        const afterUpload = raw.split('/upload/')[1] || '';
-        const withoutTransform = afterUpload.includes('/') ? afterUpload.substring(afterUpload.indexOf('/') + 1) : afterUpload;
-        const cleaned = withoutTransform.replace(/^v\d+\//, '');
-        const withoutExtension = cleaned.replace(/\.[^/.]+$/, '');
-        return withoutExtension || null;
-    } catch {
-        return null;
-    }
-};
+import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
 // POST /api/user/auth/register
 export const register = asyncHandler(async (req, res) => {
@@ -251,6 +238,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
     user.refreshTokenHash = undefined;
     user.refreshTokenExpiresAt = undefined;
     await user.save();
+    invalidateAccountStatusCache('customer', user._id);
 
     return res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
 });
@@ -306,6 +294,7 @@ export const changePassword = asyncHandler(async (req, res) => {
     user.refreshTokenHash = undefined;
     user.refreshTokenExpiresAt = undefined;
     await user.save();
+    invalidateAccountStatusCache('customer', user._id);
 
     res.status(200).json(new ApiResponse(200, null, 'Password changed successfully.'));
 });
@@ -318,12 +307,13 @@ export const uploadProfileAvatar = asyncHandler(async (req, res) => {
 
     let uploaded = null;
     try {
-        uploaded = await uploadLocalFileToCloudinaryAndCleanup(
+        uploaded = await optimizeLocalFileToMediaAndCleanup(
             req.file.path,
-            'users/avatars'
+            'users/avatars',
+            { maxWidth: 512, maxHeight: 512, quality: 82 }
         );
 
-        const existingUser = await User.findById(req.user.id).select('avatar');
+        const existingUser = await User.findById(req.user.id).select('avatar').lean();
         if (!existingUser) throw new ApiError(404, 'User not found.');
         const previousAvatar = String(existingUser.avatar || '').trim();
 
@@ -334,9 +324,8 @@ export const uploadProfileAvatar = asyncHandler(async (req, res) => {
         );
         if (!user) throw new ApiError(404, 'User not found.');
 
-        const previousPublicId = extractCloudinaryPublicId(previousAvatar);
-        if (previousPublicId && previousPublicId !== uploaded.publicId) {
-            await deleteFromCloudinary(previousPublicId).catch(() => null);
+        if (previousAvatar && previousAvatar !== uploaded.url) {
+            await deleteStoredAsset({ url: previousAvatar }).catch(() => null);
         }
 
         return res.status(200).json(
@@ -349,9 +338,8 @@ export const uploadProfileAvatar = asyncHandler(async (req, res) => {
     } catch (error) {
         if (!uploaded) {
             await cleanupLocalFiles([req.file?.path]);
-        }
-        if (uploaded?.publicId) {
-            await deleteFromCloudinary(uploaded.publicId).catch(() => null);
+        } else {
+            await deleteStoredAsset(uploaded).catch(() => null);
         }
         throw error;
     }

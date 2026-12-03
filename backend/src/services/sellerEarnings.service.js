@@ -27,19 +27,10 @@ const deliveredAtFor = (order, group) => {
     return order?.deliveredAt ? new Date(order.deliveredAt) : null;
 };
 
-/**
- * Classify commissions. `commissions` must have `orderId` populated with
- * orderId status paymentMethod paymentStatus deliveredAt statusHistory vendorItems.
- */
-export const classifyCommissions = async (vendorId, commissions, now = new Date()) => {
-    const windowDays = Number((await getSettings()).orders.returnWindowDays ?? 7);
-    const orderIds = commissions.map((c) => c.orderId?._id).filter(Boolean);
-    const openReturns = new Set(
-        (await ReturnRequest.find({ vendorId, orderId: { $in: orderIds }, status: { $in: OPEN_RETURN } }).select('orderId').lean())
-            .map((r) => String(r.orderId)),
-    );
+const ORDER_POPULATE_SELECT = 'orderId status paymentMethod paymentStatus deliveredAt statusHistory vendorItems.vendorId vendorItems.status vendorItems.deliveredAt';
 
-    return commissions.map((c) => {
+const classifyVendorCommissions = (vendorId, commissions, openReturns, windowDays, now = new Date()) =>
+    commissions.map((c) => {
         const order = c.orderId && typeof c.orderId === 'object' ? c.orderId : null;
         const base = {
             id: String(c._id),
@@ -62,8 +53,12 @@ export const classifyCommissions = async (vendorId, commissions, now = new Date(
 
         const group = groupOf(order, vendorId);
         if (!order) return { ...base, stage: 'on_hold', reason: 'Order not found' };
-        if (ONLINE_METHODS.includes(String(order.paymentMethod || '')) && ['pending', 'failed'].includes(String(order.paymentStatus || ''))) {
+        const payStatus = String(order.paymentStatus || '');
+        if (ONLINE_METHODS.includes(String(order.paymentMethod || '')) && ['pending', 'failed'].includes(payStatus)) {
             return { ...base, stage: 'on_hold', reason: 'Waiting for the customer\'s payment' };
+        }
+        if (ONLINE_METHODS.includes(String(order.paymentMethod || '')) && payStatus === 'partially_paid') {
+            return { ...base, stage: 'on_hold', reason: 'Awaiting full EMI settlement' };
         }
         const delivered = group?.status === 'delivered' || order.status === 'delivered';
         if (!delivered) return { ...base, stage: 'on_hold', reason: 'Not delivered yet' };
@@ -74,6 +69,21 @@ export const classifyCommissions = async (vendorId, commissions, now = new Date(
         if (releaseAt > now) return { ...base, stage: 'on_hold', reason: 'Return window open', releaseAt };
         return { ...base, stage: 'ready', releaseAt };
     });
+
+/**
+ * Classify commissions. `commissions` must have `orderId` populated with
+ * orderId status paymentMethod paymentStatus deliveredAt statusHistory vendorItems.
+ */
+export const classifyCommissions = async (vendorId, commissions, now = new Date()) => {
+    const windowDays = Number((await getSettings()).orders.returnWindowDays ?? 7);
+    const orderIds = commissions.map((c) => c.orderId?._id).filter(Boolean);
+    const openReturns = new Set(
+        orderIds.length
+            ? (await ReturnRequest.find({ vendorId, orderId: { $in: orderIds }, status: { $in: OPEN_RETURN } }).select('orderId').lean())
+                .map((r) => String(r.orderId))
+            : [],
+    );
+    return classifyVendorCommissions(vendorId, commissions, openReturns, windowDays, now);
 };
 
 /** All of a seller's commissions, classified (newest first). */
@@ -81,10 +91,50 @@ export const loadSellerLines = async (vendorId, { from, to } = {}) => {
     const filter = { vendorId };
     if (from || to) filter.createdAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
     const docs = await Commission.find(filter)
-        .populate('orderId', 'orderId status paymentMethod paymentStatus deliveredAt statusHistory vendorItems.vendorId vendorItems.status vendorItems.deliveredAt')
+        .populate('orderId', ORDER_POPULATE_SELECT)
         .sort({ createdAt: -1 })
         .lean();
     return classifyCommissions(vendorId, docs);
+};
+
+/** Batch-load and classify commissions for many sellers in constant DB roundtrips. */
+export const loadAllSellerLines = async (vendorIds = []) => {
+    const byVendor = new Map();
+    if (!vendorIds.length) return byVendor;
+    const [settings, docs, returns] = await Promise.all([
+        getSettings(),
+        Commission.find({ vendorId: { $in: vendorIds } })
+            .populate('orderId', ORDER_POPULATE_SELECT)
+            .sort({ createdAt: -1 })
+            .lean(),
+        ReturnRequest.find({ vendorId: { $in: vendorIds }, status: { $in: OPEN_RETURN } })
+            .select('vendorId orderId')
+            .lean(),
+    ]);
+
+    const windowDays = Number(settings.orders.returnWindowDays ?? 7);
+    const returnsByVendor = new Map();
+    for (const r of returns) {
+        const vid = String(r.vendorId);
+        if (!returnsByVendor.has(vid)) returnsByVendor.set(vid, new Set());
+        if (r.orderId) returnsByVendor.get(vid).add(String(r.orderId));
+    }
+
+    const docsByVendor = new Map();
+    for (const d of docs) {
+        const vid = String(d.vendorId);
+        if (!docsByVendor.has(vid)) docsByVendor.set(vid, []);
+        docsByVendor.get(vid).push(d);
+    }
+
+    const now = new Date();
+    for (const rawId of vendorIds) {
+        const vid = String(rawId);
+        const list = docsByVendor.get(vid) || [];
+        const openReturns = returnsByVendor.get(vid) || new Set();
+        byVendor.set(vid, classifyVendorCommissions(vid, list, openReturns, windowDays, now));
+    }
+    return byVendor;
 };
 
 export const summariseLines = (lines) => {
@@ -97,7 +147,7 @@ export const summariseLines = (lines) => {
         ready: sum('ready'),
         onHold: sum('on_hold'),
         onHoldBreakdown: {
-            notDelivered: r2(holdBy('Not delivered yet') + holdBy('Waiting for the customer\'s payment')),
+            notDelivered: r2(holdBy('Not delivered yet') + holdBy('Waiting for the customer\'s payment') + holdBy('Awaiting full EMI settlement')),
             returnWindow: holdBy('Return window open'),
             returnInProgress: holdBy('Return in progress'),
         },
@@ -110,13 +160,11 @@ export const summariseLines = (lines) => {
     };
 };
 
-/** What a payout of these ready lines would be, after deductions. */
-export const payoutPreview = async (readyLines) => {
-    const p = (await getSettings()).payouts;
+export const computePayoutPreview = (readyLines, payoutSettings = {}) => {
     const rates = {
-        gstOnCommissionRate: Number(p.gstOnCommissionRate || 0),
-        tcsRate: Number(p.tcsRate || 0),
-        tdsRate: Number(p.tdsRate || 0),
+        gstOnCommissionRate: Number(payoutSettings.gstOnCommissionRate || 0),
+        tcsRate: Number(payoutSettings.tcsRate || 0),
+        tdsRate: Number(payoutSettings.tdsRate || 0),
     };
     const grossSales = r2(readyLines.reduce((s, l) => s + l.grossSales, 0));
     const commission = r2(readyLines.reduce((s, l) => s + l.commission, 0));
@@ -135,6 +183,12 @@ export const payoutPreview = async (readyLines) => {
         tds,
         amount: r2(earnings - gstOnCommission - tcs - tds),
         rates,
-        minimumPayout: Number(p.minimumPayout || 0),
+        minimumPayout: Number(payoutSettings.minimumPayout || 0),
     };
+};
+
+/** What a payout of these ready lines would be, after deductions. */
+export const payoutPreview = async (readyLines) => {
+    const p = (await getSettings()).payouts;
+    return computePayoutPreview(readyLines, p);
 };

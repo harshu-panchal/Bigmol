@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import toast from "react-hot-toast";
 import * as adminService from "../../modules/Admin/services/adminService";
-import logoImage from "../../../data/logos/BigMol_Logo.png";
+import logoImage from "../../../data/logos/BigMol_Logo.webp";
 
 const defaultSettings = {
   general: {

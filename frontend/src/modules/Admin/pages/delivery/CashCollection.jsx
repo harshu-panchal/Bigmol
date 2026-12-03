@@ -6,6 +6,7 @@ import Pagination from "../../components/Pagination";
 import AnimatedSelect from "../../components/AnimatedSelect";
 import { formatCurrency } from "../../utils/adminHelpers";
 import { settleCash as settleCashApi, getAllDeliveryBoys, getRiderCash } from "../../services/adminService";
+import { useRealtimeStream } from "../../../../shared/utils/realtime";
 
 const ITEMS_PER_PAGE = 20;
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -217,6 +218,14 @@ const CashCollection = () => {
     const t = setTimeout(load, 300);
     return () => clearTimeout(t);
   }, [load]);
+
+  useRealtimeStream(
+    "admin",
+    () => {
+      load();
+    },
+    { enabled: true, events: ["order:update", "cash:update"] },
+  );
 
   useEffect(() => {
     setCurrentPage(1);

@@ -33,6 +33,7 @@ import {
   refreshVendorReturnTracking,
 } from "../../services/vendorService";
 import toast from "react-hot-toast";
+import { matchesRealtimeOrder, matchesRealtimeReturn, useRealtimeStream } from "../../../../shared/utils/realtime";
 
 const DEFAULT_RETURN_PKG = { weight: "0.5", length: "20", breadth: "15", height: "10" };
 const ACTIVE_SHIPMENT_STATUSES = ["booked", "in_transit", "out_for_delivery"];
@@ -188,6 +189,23 @@ const ReturnRequestDetail = () => {
   const isShipmentActive = ACTIVE_SHIPMENT_STATUSES.includes(returnRequest?.shipment?.status);
   const shouldAutoPollReturn =
     isShipmentActive || ["pickup_assigned", "picked_up"].includes(returnRequest?.status);
+
+  useRealtimeStream(
+    "vendor",
+    (evt) => {
+      if (!matchesRealtimeReturn(evt, returnRequest || id) && !matchesRealtimeOrder(evt, returnRequest?.orderId)) {
+        return;
+      }
+      getVendorReturnRequestById(id)
+        .then((res) => {
+          const data = res?.data ?? res;
+          if (data) setReturnRequest(data);
+        })
+        .catch(() => {});
+    },
+    { enabled: Boolean(vendorId && id), events: ["return:update", "order:update"] },
+  );
+
   useEffect(() => {
     if (!shouldAutoPollReturn) return undefined;
     const t = setInterval(() => {
@@ -200,7 +218,7 @@ const ReturnRequestDetail = () => {
           }
         })
         .catch(() => {});
-    }, 15000);
+    }, 60000);
     return () => clearInterval(t);
   }, [shouldAutoPollReturn, id]);
 

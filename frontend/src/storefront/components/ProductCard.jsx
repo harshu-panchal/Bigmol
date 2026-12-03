@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { FiCheck, FiHeart, FiPlus, FiShoppingBag } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import { useCartStore } from '../../shared/store/useStore';
+import { useAuthStore } from '../../shared/store/authStore';
 import { useWishlistStore } from '../../shared/store/wishlistStore';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 import { hasVariants } from '../lib/catalog';
 import { Price, Rating, Skeleton, cx } from '../ui';
 import { useFeature } from '../lib/storeSettings';
@@ -15,12 +17,17 @@ import { VariantOptionSheet } from './VariantPicker';
  */
 const ProductCard = memo(function ProductCard({ product, sale = false, eager = false, className }) {
   const addItem = useCartStore((s) => s.addItem);
-  const cartQty = useCartStore((s) =>
-    s.items
-      .filter((i) => String(i.id) === String(product.id))
-      .reduce((sum, i) => sum + (Number(i.quantity) || 1), 0),
+  const cartQty = useCartStore((s) => {
+    let total = 0;
+    for (const i of s.items) {
+      if (String(i.id) === String(product.id)) total += Number(i.quantity) || 1;
+    }
+    return total;
+  });
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const saved = useWishlistStore((s) =>
+    Boolean(isAuthenticated && s.hasFetched && s.items.some((i) => String(i.id) === String(product.id))),
   );
-  const saved = useWishlistStore((s) => s.isInWishlist(product.id));
   const addToWishlist = useWishlistStore((s) => s.addItem);
   const removeFromWishlist = useWishlistStore((s) => s.removeItem);
   const wishlistOn = useFeature('wishlistEnabled');
@@ -76,7 +83,7 @@ const ProductCard = memo(function ProductCard({ product, sale = false, eager = f
         <Link to={link} tabIndex={-1} aria-hidden="true" className="block w-full h-full">
           {product.image && !imgFailed ? (
             <img
-              src={product.image}
+              src={withMediaWidth(product.image, 400)}
               alt=""
               loading={eager ? 'eager' : 'lazy'}
               decoding="async"
@@ -209,7 +216,7 @@ export const ProductGrid = ({ products, loading, sale, eager = false, skeletonCo
 );
 
 /** Fixed-width cards for horizontal rails. */
-export const RailCard = ({ eager = true, className, ...props }) => (
+export const RailCard = ({ eager = false, className, ...props }) => (
   <div className="w-[152px] sm:w-[204px] lg:w-[224px] flex-shrink-0 snap-start flex">
     <ProductCard eager={eager} className={cx('w-full h-full', className)} {...props} />
   </div>

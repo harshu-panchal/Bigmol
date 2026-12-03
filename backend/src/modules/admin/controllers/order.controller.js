@@ -8,9 +8,10 @@ import User from '../../../models/User.model.js';
 import { createNotification } from '../../../services/notification.service.js';
 import {
     AWAITING_PAYMENT_FILTER, PAYMENT_CLEARED_FILTER, applyOrderStatus, cancelOrder, isAwaitingPayment,
-    markRefundProcessed, processRefunds, recordHistory, sendDeliveryCodeEmail,
+    isRefundActionable, markRefundProcessed, processRefunds, recordHistory, sendDeliveryCodeEmail,
 } from '../../../services/orderLifecycle.service.js';
 import { syncOrderShipments } from '../../../services/shipment.service.js';
+import { emitOrderRealtime } from '../../../services/realtime.service.js';
 
 // POST /api/admin/orders/:id/tracking/refresh
 export const refreshTracking = asyncHandler(async (req, res) => {
@@ -79,6 +80,7 @@ export const getAllOrders = asyncHandler(async (req, res) => {
 
     const [orders, total] = await Promise.all([
         Order.find(filter)
+            .select('-deliveryOtpHash -deliveryOtpDebug -deliveryCode -vendorItems.deliveryOtpHash -vendorItems.deliveryOtpDebug -vendorItems.deliveryCode -vendorItems.sellerPickupOtpHash -vendorItems.sellerPickupCode')
             .populate('userId', 'name email phone')
             .populate('deliveryBoyId', 'name phone')
             .sort({ createdAt: -1 })
@@ -123,6 +125,7 @@ const changeOrderStatusAsAdmin = async (order, nextStatus, { actorId, reason }) 
     const { changed, deliveryCode } = applyOrderStatus(order, nextStatus, { role: 'admin', actorId, reason });
     if (!changed) return order;
     await order.save();
+    emitOrderRealtime(order, { event: 'admin_status_updated' });
     if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
 
     const message = `Order ${order.orderId} is now ${nextStatus}.`;
@@ -213,6 +216,10 @@ export const assignDeliveryBoy = asyncHandler(async (req, res) => {
         applyOrderStatus(order, 'processing', { role: 'admin', actorId: req.user?.id, reason: 'Rider assigned' });
     }
     await order.save();
+    emitOrderRealtime(order, {
+        event: isReassigned ? 'rider_reassigned' : 'rider_assigned',
+        extraRiderIds: isReassigned ? [previousDeliveryBoyId] : [],
+    });
 
     await createNotification({
         recipientId: deliveryBoy._id,
@@ -410,7 +417,29 @@ export const getOrdersNeedingAttention = asyncHandler(async (req, res) => {
             key: 'refund_action',
             label: 'Refunds needing action',
             hint: 'Retry failed refunds, or mark manual ones as paid.',
-            filter: { ...live, 'refunds.status': { $in: ['pending', 'failed'] } },
+            filter: {
+                ...live,
+                refunds: {
+                    $elemMatch: {
+                        $or: [
+                            { status: { $in: ['pending', 'failed'] } },
+                            { status: 'processing', processingStartedAt: { $lte: new Date(now - 5 * 60 * 1000) } },
+                            { status: 'processing', processingStartedAt: { $exists: false } },
+                            { status: 'processing', processingStartedAt: null },
+                        ],
+                    },
+                },
+            },
+        },
+        {
+            key: 'shipment_issue',
+            label: 'Courier RTO or failed shipments',
+            hint: 'Courier returned or lost the parcel — seller can rebook or cancel and refund.',
+            filter: {
+                ...live,
+                status: { $nin: ['cancelled', 'returned'] },
+                'vendorItems.shipment.status': { $in: ['rto', 'failed'] },
+            },
         },
         {
             key: 'awaiting_payment',
@@ -444,9 +473,34 @@ export const actOnRefund = asyncHandler(async (req, res) => {
     if (action === 'mark_processed') {
         markRefundProcessed(order, refund._id, { actorId: req.user?.id, note });
         await order.save();
+        emitOrderRealtime(order, { event: 'refund_updated' });
     } else {
         if (!order.razorpayPaymentId) throw new ApiError(409, 'No online payment to refund against. Settle it manually and mark it as paid.');
+        if (!isRefundActionable(refund)) throw new ApiError(409, 'This refund is currently in progress or already processed.');
         await processRefunds(order, { only: refund._id });
     }
     res.status(200).json(new ApiResponse(200, order, action === 'retry' ? 'Refund retried.' : 'Refund marked as paid.'));
+});
+
+// POST /api/admin/orders/:id/settle-emi  body: { note? }
+export const settleEmiOrder = asyncHandler(async (req, res) => {
+    const order = await Order.findOne(orderLookup(req.params.id));
+    if (!order) throw new ApiError(404, 'Order not found.');
+    if (order.paymentMethod !== 'emi') {
+        throw new ApiError(400, 'Only EMI orders can be marked EMI-settled.');
+    }
+    if (order.paymentStatus === 'paid') {
+        return res.status(200).json(new ApiResponse(200, order, 'EMI order is already fully paid.'));
+    }
+    if (order.paymentStatus !== 'partially_paid') {
+        throw new ApiError(409, `Cannot settle EMI while payment status is ${order.paymentStatus}.`);
+    }
+    const note = String(req.body?.note || '').trim() || 'Remaining EMI settlement confirmed by admin';
+    const prev = order.paymentStatus;
+    order.paymentStatus = 'paid';
+    if (order.emiDetails) order.emiDetails.emiStatus = 'approved';
+    recordHistory(order, { scope: 'payment', from: prev, to: 'paid', role: 'admin', actorId: req.user?.id, note });
+    await order.save();
+    emitOrderRealtime(order, { event: 'emi_settled' });
+    res.status(200).json(new ApiResponse(200, order, 'EMI balance marked as paid.'));
 });
