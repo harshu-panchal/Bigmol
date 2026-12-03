@@ -38,3 +38,9 @@ uploads/
 /init
 backend/init
 frontend/init
+
+# Unused local assets (not referenced by the app)
+frontend/public/pexels-*.jpg
+frontend/data/logos/ChatGPT Image*.png
+frontend/data/animations/
+frontend/data/sounds/
