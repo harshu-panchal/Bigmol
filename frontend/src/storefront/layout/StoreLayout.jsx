@@ -8,7 +8,6 @@ import { useCategoryStore } from '../../shared/store/categoryStore';
 import { useUserNotificationStore } from '../../modules/UserApp/store/userNotificationStore';
 import { formatPrice } from '../../shared/utils/helpers';
 import { appLogo } from '../../data/logos';
-import AbstractWaveBg from '../../shared/components/Auth/AbstractWaveBg';
 import BottomNavBar from '../../shared/components/Layout/BottomNavBar';
 import CartSheet from '../components/CartSheet';
 import { getRootCategories, iconForDepartment } from '../lib/categoryIcons';
@@ -648,8 +647,7 @@ const StoreLayout = () => {
   ].filter(Boolean);
 
   return (
-    <div className="relative min-h-screen bg-transparent text-gray-900 storefront flex flex-col">
-      <AbstractWaveBg variant="primary" subtle />
+    <div className="relative min-h-screen bg-[#FAFAF8] text-gray-900 storefront flex flex-col">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[10060] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-primary-700 focus:text-white focus:text-sm focus:font-semibold focus:shadow-lg"
