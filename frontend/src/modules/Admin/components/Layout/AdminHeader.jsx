@@ -64,7 +64,10 @@ const AdminHeader = ({ onMenuClick }) => {
       settings: 'Settings',
       more: 'More',
     };
-    return pageNames[path] || path.charAt(0).toUpperCase() + path.slice(1);
+    return pageNames[path] || path
+      .split('-')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
   };
 
   const pageName = getPageName(location.pathname);

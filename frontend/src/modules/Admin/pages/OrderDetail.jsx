@@ -221,8 +221,11 @@ const OrderDetail = () => {
   const getPaymentMethodName = (method) => {
     if (!method) return 'N/A';
     const methods = {
-      card: 'Credit/Debit Card',
+      cod: 'Cash on Delivery',
       cash: 'Cash on Delivery',
+      online: 'Online Payment',
+      emi: 'EMI / Pay Later',
+      card: 'Credit/Debit Card',
       upi: 'UPI',
       wallet: 'Digital Wallet',
       bank: 'Bank Transfer'

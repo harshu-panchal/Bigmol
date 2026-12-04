@@ -121,7 +121,7 @@ const MarketplaceHero = ({
               srcSet={customMedia.srcSet}
               sizes={customMedia.srcSet ? '100vw' : undefined}
               alt={hasCustomBanner ? heroBanner.title || 'Featured marketplace collection' : 'BigMol storefront hero background'}
-              fetchPriority="high"
+              fetchpriority="high"
               loading="eager"
               decoding="sync"
               onError={() => setBgFailed(true)}
@@ -140,7 +140,7 @@ const MarketplaceHero = ({
                 width={HERO_STANDIN.width}
                 height={HERO_STANDIN.height}
                 alt={HERO_STANDIN.alt}
-                fetchPriority="high"
+                fetchpriority="high"
                 loading="eager"
                 decoding="sync"
                 data-source="stand-in"

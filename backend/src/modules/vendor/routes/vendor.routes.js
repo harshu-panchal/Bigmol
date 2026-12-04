@@ -15,6 +15,7 @@ import * as shippingController from '../controllers/shipping.controller.js';
 import * as deliveryController from '../controllers/delivery.controller.js';
 import * as uploadController from '../controllers/upload.controller.js';
 import * as supportController from '../controllers/support.controller.js';
+import * as campaignController from '../controllers/campaign.controller.js';
 import { authenticate } from '../../../middlewares/authenticate.js';
 import { authorize, enforceAccountStatus } from '../../../middlewares/authorize.js';
 import { authLimiter, otpLimiter } from '../../../middlewares/rateLimiter.js';
@@ -66,6 +67,8 @@ router.post('/auth/change-email/request', ...vendorAuth, authLimiter, authContro
 router.post('/auth/change-email/confirm', ...vendorAuth, authLimiter, authController.confirmEmailChange);
 router.get('/auth/bank-details', ...vendorAuth, authController.getBankDetails);
 router.put('/auth/bank-details', ...vendorAuth, authLimiter, authController.updateBankDetails);
+router.get('/auth/tax-details', ...vendorAuth, authController.getTaxDetails);
+router.put('/auth/tax-details', ...vendorAuth, authLimiter, authController.updateTaxDetails);
 
 // Products
 router.get('/products', ...vendorAuth, productController.getVendorProducts);
@@ -73,7 +76,6 @@ router.get('/products/:id', ...vendorAuth, validate(productIdParamSchema, 'param
 router.post('/products', ...vendorAuth, validate(createProductSchema), productController.createProduct);
 router.put('/products/:id', ...vendorAuth, validate(productIdParamSchema, 'params'), validate(updateProductSchema), productController.updateProduct);
 router.patch('/products/:id/stock', ...vendorAuth, validate(productIdParamSchema, 'params'), productController.updateProductStock);
-router.patch('/stock/:id', ...vendorAuth, validate(productIdParamSchema, 'params'), productController.updateProductStock);
 router.delete('/products/:id', ...vendorAuth, validate(productIdParamSchema, 'params'), productController.deleteProduct);
 
 // Orders
@@ -171,5 +173,10 @@ router.get('/shipping/preview', ...vendorAuth, shippingController.previewShippin
 // Uploads (Cloudinary via temp local multer upload)
 router.post('/uploads/image', ...vendorAuth, uploadSingle('image'), uploadController.uploadImage);
 router.post('/uploads/images', ...vendorAuth, uploadMultiple('images', 8), uploadController.uploadImages);
+
+// Campaigns & Promotions
+router.get('/campaigns', ...vendorAuth, campaignController.getVendorCampaigns);
+router.post('/campaigns/:id/join', ...vendorAuth, campaignController.joinVendorCampaign);
+router.post('/campaigns/:id/leave', ...vendorAuth, campaignController.leaveVendorCampaign);
 
 export default router;

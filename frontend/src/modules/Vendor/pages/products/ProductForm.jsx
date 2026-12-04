@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { FiArrowLeft, FiImage, FiLayers, FiPackage, FiPlus, FiSave, FiShoppingBag, FiTag, FiTrash2, FiUpload, FiX } from "react-icons/fi";
 import { motion } from "framer-motion";
@@ -106,6 +106,9 @@ const ProductForm = () => {
     initBrands();
   }, [initCategories, initBrands]);
 
+  const loadedProductRef = useRef(null);
+  const categoryResolvedRef = useRef(false);
+
   useEffect(() => {
     if (!vendorId) {
       toast.error("Please log in to edit products");
@@ -114,18 +117,46 @@ const ProductForm = () => {
     }
 
     if (isEdit) {
+      let active = true;
+      categoryResolvedRef.current = false;
       // Always load the full product: the list cache leaves out FAQs and
       // related products, and saving from it would wipe them.
       fetchProductById(id).then((product) => {
+        if (!active) return;
         if (!product) {
           toast.error("Product not found");
           navigate("/vendor/products/manage-products");
           return;
         }
+        loadedProductRef.current = product;
         populateForm(product, categories);
+        if (categories.length > 0) categoryResolvedRef.current = true;
       });
+      return () => {
+        active = false;
+      };
     }
-  }, [isEdit, id, vendorId, navigate, categories, fetchProductById]);
+  }, [isEdit, id, vendorId, navigate, fetchProductById]);
+
+  useEffect(() => {
+    if (!isEdit || categoryResolvedRef.current || !loadedProductRef.current || categories.length === 0) {
+      return;
+    }
+    const product = loadedProductRef.current;
+    const normalizedCategoryId = normalizeId(product.categoryId);
+    const normalizedSubcategoryId = normalizeId(product.subcategoryId);
+    const category = categories.find(
+      (cat) => String(cat._id ?? cat.id) === String(normalizedCategoryId)
+    );
+    const normalizedParentCategoryId = normalizeId(category?.parentId);
+    const isSubcategory = Boolean(normalizedParentCategoryId);
+    categoryResolvedRef.current = true;
+    setFormData((prev) => ({
+      ...prev,
+      categoryId: isSubcategory ? normalizedParentCategoryId : normalizedCategoryId || prev.categoryId,
+      subcategoryId: isSubcategory ? normalizedCategoryId : normalizedSubcategoryId || prev.subcategoryId,
+    }));
+  }, [isEdit, categories]);
 
   const populateForm = (product, cats) => {
     const normalizedCategoryId = normalizeId(product.categoryId);

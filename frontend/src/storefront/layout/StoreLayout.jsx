@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, matchPath, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { FiBell, FiGrid, FiHeart, FiHelpCircle, FiHome, FiLogOut, FiMapPin, FiPackage, FiSearch, FiShoppingBag, FiUser, FiX } from 'react-icons/fi';
 import { useCartStore, useUIStore } from '../../shared/store/useStore';
@@ -9,8 +9,10 @@ import { useUserNotificationStore } from '../../modules/UserApp/store/userNotifi
 import { formatPrice } from '../../shared/utils/helpers';
 import { appLogo } from '../../data/logos';
 import BottomNavBar from '../../shared/components/Layout/BottomNavBar';
+import { RouteContentSkeleton, RoutePageFrame } from '../../shared/components/SmoothOutlet';
 import CartSheet from '../components/CartSheet';
 import { getRootCategories, iconForDepartment } from '../lib/categoryIcons';
+import { prefetchStorefrontRoute, warmCommonStorefrontRoutes } from '../lib/prefetch';
 import { IconButton, cx } from '../ui';
 import { useFeature, useStoreSettings } from '../lib/storeSettings';
 
@@ -293,19 +295,23 @@ const ShopNavLinks = ({ className }) => {
   const dealsOn = useFeature('dailyDealsEnabled');
   const navLink = ({ isActive }) =>
     cx(
-      'h-8 px-3 inline-flex items-center rounded-lg text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150',
+      'h-8 px-3 inline-flex items-center rounded-lg text-[13.5px] font-medium whitespace-nowrap transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97]',
       isActive
         ? 'bg-black text-white'
         : 'text-gray-600 hover:bg-black hover:text-white',
     );
+  const prefetchProps = (to) => ({
+    onMouseEnter: () => prefetchStorefrontRoute(to),
+    onFocus: () => prefetchStorefrontRoute(to),
+  });
 
   return (
     <nav className={cx('flex items-center gap-1 lg:gap-2', className)} aria-label="Shop">
-      <NavLink to="/categories" className={navLink}>Categories</NavLink>
-      <NavLink to="/offers" className={navLink}>Offers</NavLink>
-      <NavLink to="/new-arrivals" className={navLink}>New in</NavLink>
-      {dealsOn && <NavLink to="/daily-deals" className={navLink}>Deals</NavLink>}
-      {isAuthenticated && <NavLink to="/orders" className={navLink}>My orders</NavLink>}
+      <NavLink to="/categories" className={navLink} {...prefetchProps('/categories')}>Categories</NavLink>
+      <NavLink to="/offers" className={navLink} {...prefetchProps('/offers')}>Offers</NavLink>
+      <NavLink to="/new-arrivals" className={navLink} {...prefetchProps('/new-arrivals')}>New in</NavLink>
+      {dealsOn && <NavLink to="/daily-deals" className={navLink} {...prefetchProps('/daily-deals')}>Deals</NavLink>}
+      {isAuthenticated && <NavLink to="/orders" className={navLink} {...prefetchProps('/orders')}>My orders</NavLink>}
     </nav>
   );
 };
@@ -341,7 +347,7 @@ const WebsiteNavbar = ({ storeName }) => {
   return (
     <header
       ref={headerRef}
-      className="hidden md:block sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-gray-200/80 text-gray-900"
+      className="hidden md:block sticky top-0 z-40 bg-white border-b border-gray-200/80 shadow-[0_1px_12px_rgba(29,28,25,0.03)] text-gray-900"
     >
       <div className="max-w-[1320px] mx-auto px-6 xl:px-8 h-[60px] flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] gap-4">
         <Link to="/home" aria-label={`${storeName || 'BigMol'} home`} className="justify-self-start flex-shrink-0">
@@ -606,7 +612,8 @@ const Footer = ({ className }) => {
 const FOCUSED_ROUTES = ['/product/:id', '/checkout', '/order-confirmation/:orderId', '/orders/:orderId', '/track-order/:orderId'];
 
 const StoreLayout = () => {
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const wishCount = useWishlistStore((s) => s.getItemCount());
   const wishlistOn = useFeature('wishlistEnabled');
@@ -621,6 +628,8 @@ const StoreLayout = () => {
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
+
+  useEffect(() => warmCommonStorefrontRoutes(), []);
 
   useEffect(() => {
     if (isAuthenticated) ensureNotifs?.();
@@ -646,10 +655,27 @@ const StoreLayout = () => {
     { path: isAuthenticated ? '/profile' : '/login', icon: FiUser, label: 'Account' },
   ].filter(Boolean);
 
+  useEffect(() => {
+    if (hash === '#main-content') {
+      navigate(`${pathname}${search}`, { replace: true });
+      document.getElementById('main-content')?.focus({ preventScroll: true });
+    }
+  }, [hash, navigate, pathname, search]);
+
+  const handleSkipToMain = (e) => {
+    e.preventDefault();
+    const main = document.getElementById('main-content');
+    if (main) {
+      main.focus({ preventScroll: false });
+      main.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <div className="relative min-h-screen bg-[#FAFAF8] text-gray-900 storefront flex flex-col">
       <a
         href="#main-content"
+        onClick={handleSkipToMain}
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[10060] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-primary-700 focus:text-white focus:text-sm focus:font-semibold focus:shadow-lg"
       >
         Skip to main content
@@ -657,10 +683,14 @@ const StoreLayout = () => {
       <WebsiteNavbar storeName={storeName} />
       {isHome && <MobileHomeBar />}
       <main id="main-content" tabIndex={-1} className="relative z-10 flex-1 min-w-0 outline-none">
-        <Outlet />
+        <Suspense fallback={<RouteContentSkeleton />}>
+          <RoutePageFrame>
+            <Outlet />
+          </RoutePageFrame>
+        </Suspense>
       </main>
       <Footer className={cx('relative z-10', !focused && 'pb-16 md:pb-0')} />
-      {!focused && <BottomNavBar items={navItems} className="md:hidden" />}
+      {!focused && <BottomNavBar items={navItems} onPrefetchItem={prefetchStorefrontRoute} className="md:hidden" />}
       <CartSheet />
     </div>
   );

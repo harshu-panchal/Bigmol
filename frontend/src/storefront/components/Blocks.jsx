@@ -78,7 +78,7 @@ export const HeroCarousel = ({ slides }) => {
               alt={s.title || ''}
               className="w-full h-full object-cover"
               loading={i === 0 ? 'eager' : 'lazy'}
-              fetchPriority={i === 0 ? 'high' : 'auto'}
+              fetchpriority={i === 0 ? 'high' : 'auto'}
               decoding="async"
             />
             {(s.title || s.subtitle) && (

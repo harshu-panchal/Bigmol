@@ -27,7 +27,7 @@ const deliveredAtFor = (order, group) => {
     return order?.deliveredAt ? new Date(order.deliveredAt) : null;
 };
 
-const ORDER_POPULATE_SELECT = 'orderId status paymentMethod paymentStatus deliveredAt statusHistory vendorItems.vendorId vendorItems.status vendorItems.deliveredAt';
+const ORDER_POPULATE_SELECT = 'orderId status paymentMethod paymentStatus deliveredAt statusHistory vendorItems.vendorId vendorItems.status vendorItems.deliveredAt isDeleted';
 
 const classifyVendorCommissions = (vendorId, commissions, openReturns, windowDays, now = new Date()) =>
     commissions.map((c) => {
@@ -52,7 +52,7 @@ const classifyVendorCommissions = (vendorId, commissions, openReturns, windowDay
         if (base.type === 'adjustment') return { ...base, stage: 'ready', reason: 'Deducted from your next payout' };
 
         const group = groupOf(order, vendorId);
-        if (!order) return { ...base, stage: 'on_hold', reason: 'Order not found' };
+        if (!order || order.isDeleted === true) return { ...base, stage: 'cancelled', reason: 'Order deleted' };
         const payStatus = String(order.paymentStatus || '');
         if (ONLINE_METHODS.includes(String(order.paymentMethod || '')) && ['pending', 'failed'].includes(payStatus)) {
             return { ...base, stage: 'on_hold', reason: 'Waiting for the customer\'s payment' };

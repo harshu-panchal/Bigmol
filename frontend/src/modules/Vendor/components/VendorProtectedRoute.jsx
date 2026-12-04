@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useVendorAuthStore } from '../store/vendorAuthStore';
 
@@ -30,20 +31,22 @@ const VendorProtectedRoute = ({ children }) => {
   const hasValidRefresh = Boolean(refreshToken && isTokenValid(refreshToken));
   const role = String(payload?.role || (hasValidRefresh && vendor ? 'vendor' : '')).toLowerCase();
 
-  const clearVendorAuth = () => {
-    localStorage.removeItem('vendor-token');
-    localStorage.removeItem('vendor-refresh-token');
-    localStorage.removeItem('vendor-auth-storage');
-    useVendorAuthStore.setState({ vendor: null, token: null, refreshToken: null, isAuthenticated: false });
-  };
+  const isAuthorized = Boolean(
+    (hasValidAccess || hasValidRefresh) &&
+    !(accessToken && !payload) &&
+    role === 'vendor'
+  );
 
-  if ((!hasValidAccess && !hasValidRefresh) || (accessToken && !payload)) {
-    clearVendorAuth();
-    return <Navigate to="/vendor/login" state={{ from: location }} replace />;
-  }
+  useEffect(() => {
+    if (!isAuthorized) {
+      localStorage.removeItem('vendor-token');
+      localStorage.removeItem('vendor-refresh-token');
+      localStorage.removeItem('vendor-auth-storage');
+      useVendorAuthStore.setState({ vendor: null, token: null, refreshToken: null, isAuthenticated: false });
+    }
+  }, [isAuthorized]);
 
-  if (role !== 'vendor') {
-    clearVendorAuth();
+  if (!isAuthorized) {
     return <Navigate to="/vendor/login" state={{ from: location }} replace />;
   }
 

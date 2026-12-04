@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 
@@ -30,20 +31,22 @@ const ProtectedRoute = ({ children }) => {
   const hasValidRefresh = Boolean(refreshToken && isTokenValid(refreshToken));
   const resolvedRole = String(accessPayload?.role || (hasValidRefresh ? userRole : '') || '').toLowerCase();
 
-  const clearCustomerAuth = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refresh-token');
-    localStorage.removeItem('auth-storage');
-    useAuthStore.setState({ user: null, token: null, refreshToken: null, isAuthenticated: false });
-  };
+  const isAuthorized = Boolean(
+    (hasValidAccess || hasValidRefresh) &&
+    !(accessToken && !accessPayload) &&
+    resolvedRole === 'customer'
+  );
 
-  if ((!hasValidAccess && !hasValidRefresh) || (accessToken && !accessPayload)) {
-    clearCustomerAuth();
-    return <Navigate to="/login" state={{ from: location }} replace />;
-  }
+  useEffect(() => {
+    if (!isAuthorized) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh-token');
+      localStorage.removeItem('auth-storage');
+      useAuthStore.setState({ user: null, token: null, refreshToken: null, isAuthenticated: false });
+    }
+  }, [isAuthorized]);
 
-  if (resolvedRole !== 'customer') {
-    clearCustomerAuth();
+  if (!isAuthorized) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 

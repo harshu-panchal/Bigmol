@@ -270,30 +270,6 @@ export const getRecentOrders = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, orders, 'Recent orders fetched.'));
 });
 
-// GET /api/admin/analytics/sales
-export const getSalesData = asyncHandler(async (req, res) => {
-    const { period = 'monthly', startDate, endDate } = req.query;
-    const sales = await withCache(`sales_${period}_${startDate || ''}_${endDate || ''}`, () => {
-        const groupFormat = period === 'daily' ? '%Y-%m-%d' : period === 'weekly' ? '%Y-%U' : '%Y-%m';
-        const match = { ...REVENUE_MATCH_BASE };
-        const createdAt = parseCreatedAtRange(startDate, endDate);
-        if (createdAt) match.createdAt = createdAt;
-
-        const pipeline = [
-            { $match: match },
-            { $group: { _id: { $dateToString: { format: groupFormat, date: '$createdAt' } }, sales: { $sum: '$total' }, orders: { $sum: 1 } } },
-        ];
-        if (!startDate && !endDate) {
-            pipeline.push({ $sort: { _id: -1 } }, { $limit: 12 });
-        }
-        pipeline.push({ $sort: { _id: 1 } });
-
-        return Order.aggregate(pipeline);
-    });
-
-    res.status(200).json(new ApiResponse(200, sales, 'Sales data fetched.'));
-});
-
 // GET /api/admin/analytics/payment-breakdown
 export const getPaymentBreakdown = asyncHandler(async (req, res) => {
     const result = await withCache('payment_breakdown', async () => {
@@ -351,30 +327,6 @@ export const getFinancialSummary = asyncHandler(async (req, res) => {
     });
 
     res.status(200).json(new ApiResponse(200, summary, 'Financial summary fetched.'));
-});
-
-// GET /api/admin/analytics/inventory-stats
-export const getInventoryStats = asyncHandler(async (req, res) => {
-    const stats = await withCache('inventory_stats', async () => {
-        const [facets] = await Product.aggregate([
-            {
-                $facet: {
-                    total: [{ $count: 'count' }],
-                    outOfStock: [{ $match: { stock: 'out_of_stock' } }, { $count: 'count' }],
-                    lowStock: [{ $match: { stock: 'low_stock' } }, { $count: 'count' }],
-                    activeProducts: [{ $match: { isActive: true } }, { $count: 'count' }],
-                },
-            },
-        ]);
-        return {
-            totalProducts: facets?.total?.[0]?.count || 0,
-            outOfStock: facets?.outOfStock?.[0]?.count || 0,
-            lowStock: facets?.lowStock?.[0]?.count || 0,
-            activeProducts: facets?.activeProducts?.[0]?.count || 0,
-        };
-    });
-
-    res.status(200).json(new ApiResponse(200, stats, 'Inventory stats fetched.'));
 });
 
 /**

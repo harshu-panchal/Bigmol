@@ -60,7 +60,8 @@ export const Button = forwardRef(function Button(
     <As
       ref={ref}
       className={cx(
-        'inline-flex items-center justify-center rounded-full font-medium transition-colors duration-150 disabled:cursor-not-allowed select-none touch-manipulation max-w-full min-w-0',
+        'inline-flex items-center justify-center rounded-full font-medium transition-[background-color,border-color,color,transform,box-shadow] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] disabled:cursor-not-allowed select-none touch-manipulation max-w-full min-w-0',
+        variant === 'filled' && 'bm-btn-shine',
         !wrap && 'whitespace-nowrap',
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
@@ -90,7 +91,7 @@ export const IconButton = forwardRef(function IconButton({ icon: Icon, label, cl
       ref={ref}
       type="button"
       className={cx(
-        'relative inline-flex items-center justify-center transition-colors duration-150 flex-shrink-0 touch-manipulation',
+        'relative inline-flex items-center justify-center transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-90 flex-shrink-0 touch-manipulation',
         variantCls,
         className,
       )}

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAdminAuthStore } from '../store/adminStore';
 
@@ -30,20 +31,22 @@ const AdminProtectedRoute = ({ children }) => {
   const hasValidRefresh = Boolean(refreshToken && isTokenValid(refreshToken));
   const role = String(payload?.role || (hasValidRefresh ? admin?.role : '') || '').toLowerCase();
 
-  const clearAdminAuth = () => {
-    localStorage.removeItem('adminToken');
-    localStorage.removeItem('adminRefreshToken');
-    localStorage.removeItem('admin-auth-storage');
-    useAdminAuthStore.setState({ admin: null, token: null, refreshToken: null, isAuthenticated: false });
-  };
+  const isAuthorized = Boolean(
+    (hasValidAccess || hasValidRefresh) &&
+    !(accessToken && !payload) &&
+    (role === 'admin' || role === 'superadmin')
+  );
 
-  if ((!hasValidAccess && !hasValidRefresh) || (accessToken && !payload)) {
-    clearAdminAuth();
-    return <Navigate to="/admin/login" state={{ from: location }} replace />;
-  }
+  useEffect(() => {
+    if (!isAuthorized) {
+      localStorage.removeItem('adminToken');
+      localStorage.removeItem('adminRefreshToken');
+      localStorage.removeItem('admin-auth-storage');
+      useAdminAuthStore.setState({ admin: null, token: null, refreshToken: null, isAuthenticated: false });
+    }
+  }, [isAuthorized]);
 
-  if (role !== 'admin' && role !== 'superadmin') {
-    clearAdminAuth();
+  if (!isAuthorized) {
     return <Navigate to="/admin/login" state={{ from: location }} replace />;
   }
 

@@ -5,38 +5,50 @@ import Home from './pages/Home';
 import ProtectedRoute from '../shared/components/Auth/ProtectedRoute';
 import { useFeature } from './lib/storeSettings';
 import { PageHeader } from './ui';
+import {
+  loadAccount,
+  loadAuthLayout,
+  loadAuthPages,
+  loadBrowse,
+  loadCheckout,
+  loadHelp,
+  loadListings,
+  loadOrders,
+  loadPolicy,
+  loadProduct,
+} from './lib/prefetch';
 
 const lazyNamed = (loader, name) => lazy(() => loader().then((m) => ({ default: m[name] })));
 
-const AuthLayout = lazy(() => import('./layout/AuthLayout'));
-const Product = lazy(() => import('./pages/Product'));
-const Checkout = lazy(() => import('./pages/Checkout'));
-const CategoriesPage = lazyNamed(() => import('./pages/Browse'), 'CategoriesPage');
-const SearchPage = lazyNamed(() => import('./pages/Browse'), 'SearchPage');
-const BrandPage = lazyNamed(() => import('./pages/Listings'), 'BrandPage');
-const CampaignPage = lazyNamed(() => import('./pages/Listings'), 'CampaignPage');
-const CategoryPage = lazyNamed(() => import('./pages/Listings'), 'CategoryPage');
-const DailyDealsPage = lazyNamed(() => import('./pages/Listings'), 'DailyDealsPage');
-const FlashSalePage = lazyNamed(() => import('./pages/Listings'), 'FlashSalePage');
-const NewArrivalsPage = lazyNamed(() => import('./pages/Listings'), 'NewArrivalsPage');
-const OffersPage = lazyNamed(() => import('./pages/Listings'), 'OffersPage');
-const SellerPage = lazyNamed(() => import('./pages/Listings'), 'SellerPage');
-const OrderConfirmationPage = lazyNamed(() => import('./pages/Orders'), 'OrderConfirmationPage');
-const OrderDetailPage = lazyNamed(() => import('./pages/Orders'), 'OrderDetailPage');
-const OrdersPage = lazyNamed(() => import('./pages/Orders'), 'OrdersPage');
-const TrackOrderPage = lazyNamed(() => import('./pages/Orders'), 'TrackOrderPage');
-const AccountPage = lazyNamed(() => import('./pages/Account'), 'AccountPage');
-const AddressesPage = lazyNamed(() => import('./pages/Account'), 'AddressesPage');
-const NotificationsPage = lazyNamed(() => import('./pages/Account'), 'NotificationsPage');
-const SecurityPage = lazyNamed(() => import('./pages/Account'), 'SecurityPage');
-const WishlistPage = lazyNamed(() => import('./pages/Account'), 'WishlistPage');
-const PolicyPage = lazy(() => import('./pages/Policy'));
-const HelpPage = lazy(() => import('./pages/Help'));
-const ForgotPasswordPage = lazyNamed(() => import('./pages/Auth'), 'ForgotPasswordPage');
-const LoginPage = lazyNamed(() => import('./pages/Auth'), 'LoginPage');
-const RegisterPage = lazyNamed(() => import('./pages/Auth'), 'RegisterPage');
-const ResetPasswordPage = lazyNamed(() => import('./pages/Auth'), 'ResetPasswordPage');
-const VerificationPage = lazyNamed(() => import('./pages/Auth'), 'VerificationPage');
+const AuthLayout = lazy(loadAuthLayout);
+const Product = lazy(loadProduct);
+const Checkout = lazy(loadCheckout);
+const CategoriesPage = lazyNamed(loadBrowse, 'CategoriesPage');
+const SearchPage = lazyNamed(loadBrowse, 'SearchPage');
+const BrandPage = lazyNamed(loadListings, 'BrandPage');
+const CampaignPage = lazyNamed(loadListings, 'CampaignPage');
+const CategoryPage = lazyNamed(loadListings, 'CategoryPage');
+const DailyDealsPage = lazyNamed(loadListings, 'DailyDealsPage');
+const FlashSalePage = lazyNamed(loadListings, 'FlashSalePage');
+const NewArrivalsPage = lazyNamed(loadListings, 'NewArrivalsPage');
+const OffersPage = lazyNamed(loadListings, 'OffersPage');
+const SellerPage = lazyNamed(loadListings, 'SellerPage');
+const OrderConfirmationPage = lazyNamed(loadOrders, 'OrderConfirmationPage');
+const OrderDetailPage = lazyNamed(loadOrders, 'OrderDetailPage');
+const OrdersPage = lazyNamed(loadOrders, 'OrdersPage');
+const TrackOrderPage = lazyNamed(loadOrders, 'TrackOrderPage');
+const AccountPage = lazyNamed(loadAccount, 'AccountPage');
+const AddressesPage = lazyNamed(loadAccount, 'AddressesPage');
+const NotificationsPage = lazyNamed(loadAccount, 'NotificationsPage');
+const SecurityPage = lazyNamed(loadAccount, 'SecurityPage');
+const WishlistPage = lazyNamed(loadAccount, 'WishlistPage');
+const PolicyPage = lazy(loadPolicy);
+const HelpPage = lazy(loadHelp);
+const ForgotPasswordPage = lazyNamed(loadAuthPages, 'ForgotPasswordPage');
+const LoginPage = lazyNamed(loadAuthPages, 'LoginPage');
+const RegisterPage = lazyNamed(loadAuthPages, 'RegisterPage');
+const ResetPasswordPage = lazyNamed(loadAuthPages, 'ResetPasswordPage');
+const VerificationPage = lazyNamed(loadAuthPages, 'VerificationPage');
 
 /** Pages an admin can switch off in Settings → Content & Features. */
 const FeatureGate = ({ feature, children }) =>

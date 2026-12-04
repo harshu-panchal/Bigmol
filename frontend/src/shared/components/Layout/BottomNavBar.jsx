@@ -8,7 +8,7 @@ import { Link, useLocation } from 'react-router-dom';
  * items: [{ path, icon, label, badge?, exact? }]
  * Height is 64px plus the device safe area; pages reserve >= 72px.
  */
-const BottomNavBar = ({ items, className = '' }) => {
+const BottomNavBar = ({ items, className = '', onPrefetchItem }) => {
   const location = useLocation();
 
   const isActive = (item) => {
@@ -34,7 +34,9 @@ const BottomNavBar = ({ items, className = '' }) => {
               <Link
                 to={item.path}
                 aria-current={active ? 'page' : undefined}
-                className="relative flex h-full flex-col items-center justify-center gap-0.5 px-0.5 touch-manipulation active:scale-95 transition-transform"
+                onTouchStart={() => onPrefetchItem?.(item.path)}
+                onMouseEnter={() => onPrefetchItem?.(item.path)}
+                className="relative flex h-full flex-col items-center justify-center gap-0.5 px-0.5 touch-manipulation active:scale-95 transition-transform duration-150"
               >
                 {active && <span className="absolute top-0 w-7 h-[2.5px] rounded-full bg-primary-600" aria-hidden />}
                 <span

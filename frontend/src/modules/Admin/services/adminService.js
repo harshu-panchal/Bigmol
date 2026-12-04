@@ -34,9 +34,6 @@ export const getCustomerGrowth = (period = 'monthly') =>
 export const getRecentOrders = () =>
     api.get('/admin/analytics/recent-orders');
 
-export const getSalesData = (period = 'monthly', params = {}) =>
-    api.get('/admin/analytics/sales', { params: { period, ...params } });
-
 export const getFinancialSummary = (period = 'monthly', params = {}) =>
     api.get('/admin/analytics/finance-summary', { params: { period, ...params } });
 
@@ -49,12 +46,26 @@ export const getOrderTrends = (period = 'daily', params = {}) =>
 export const getPaymentBreakdown = () =>
     api.get('/admin/analytics/payment-breakdown');
 
-export const getInventoryStats = () =>
-    api.get('/admin/analytics/inventory-stats');
-
 // ─── Orders ───────────────────────────────────────────────────────────────────
 export const getAllOrders = (params = {}) =>
     api.get('/admin/orders', { params });
+
+/** Page through /admin/orders (server clamps limit to 100) so overviews never truncate silently. */
+export const fetchAllAdminOrdersPaged = async (params = {}) => {
+    const pageSize = Math.min(Math.max(Number.parseInt(params.limit, 10) || 100, 1), 100);
+    let page = 1;
+    let pages = 1;
+    const allOrders = [];
+    do {
+        const res = await getAllOrders({ ...params, page, limit: pageSize });
+        const payload = res?.data ?? res;
+        const rows = Array.isArray(payload?.orders) ? payload.orders : [];
+        allOrders.push(...rows);
+        pages = Math.max(Number(payload?.pages || 1), 1);
+        page += 1;
+    } while (page <= pages);
+    return allOrders;
+};
 
 export const getOrderById = (id) =>
     api.get(`/admin/orders/${id}`);

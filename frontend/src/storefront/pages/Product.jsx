@@ -39,7 +39,7 @@ const GalleryImage = ({ src, alt, className, priority = false, width = 800 }) =>
       src={withMediaWidth(src, width)}
       alt={alt}
       loading={priority ? 'eager' : 'lazy'}
-      fetchPriority={priority ? 'high' : 'auto'}
+      fetchpriority={priority ? 'high' : 'auto'}
       decoding={priority ? 'sync' : 'async'}
       onError={() => setFailed(true)}
       className={cx('w-full h-full object-cover', className)}
@@ -463,15 +463,16 @@ const Product = () => {
     .map((f) => ({ q: String(f?.question || '').trim(), a: String(f?.answer || '').trim() }))
     .filter((f) => f.q && f.a);
 
-  const primaryAction = inCart ? (
-    <Button size="lg" variant="dark" block icon={FiShoppingBag} onClick={toggleCart}>
-      View in cart ({cartItem.quantity})
-    </Button>
-  ) : (
-    <Button size="lg" block icon={FiShoppingBag} disabled={outOfStock} onClick={handleAdd}>
-      {outOfStock ? 'Out of stock' : 'Add to cart'}
-    </Button>
-  );
+  const renderPrimaryAction = (compact = false) =>
+    inCart ? (
+      <Button size="lg" variant="dark" block icon={FiShoppingBag} onClick={toggleCart} className={compact ? 'px-3 text-sm' : undefined}>
+        View in cart ({cartItem.quantity})
+      </Button>
+    ) : (
+      <Button size="lg" block icon={FiShoppingBag} disabled={outOfStock} onClick={handleAdd} className={compact ? 'px-3 text-sm' : undefined}>
+        {outOfStock ? 'Out of stock' : 'Add to cart'}
+      </Button>
+    );
 
   return (
     <div className="relative">
@@ -607,7 +608,7 @@ const Product = () => {
                   </Button>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {primaryAction}
+                    {renderPrimaryAction(false)}
                     <Button size="lg" variant={inCart ? 'filled' : 'dark'} block icon={FiZap} onClick={handleBuyNow}>
                       Buy now
                     </Button>
@@ -761,9 +762,9 @@ const Product = () => {
             className={cx('border border-gray-300', saved && 'text-discount-600')}
           />
         )}
-        <div className="flex-1 min-w-0">{primaryAction}</div>
+        <div className="flex-1 min-w-0">{renderPrimaryAction(true)}</div>
         {!outOfStock && (
-          <Button size="lg" variant={inCart ? 'filled' : 'dark'} icon={FiZap} onClick={handleBuyNow} className="px-4">
+          <Button size="lg" variant={inCart ? 'filled' : 'dark'} icon={FiZap} onClick={handleBuyNow} className="px-3 text-sm">
             Buy
           </Button>
         )}

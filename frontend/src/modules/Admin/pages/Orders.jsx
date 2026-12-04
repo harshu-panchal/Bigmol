@@ -12,7 +12,7 @@ import {
 
 } from 'react-icons/fi';
 import { motion } from 'framer-motion';
-import { getAllOrders } from '../services/adminService';
+import { fetchAllAdminOrdersPaged } from '../services/adminService';
 import NeedsAttention from '../components/Orders/NeedsAttention';
 import { useRealtimeStream } from '../../../shared/utils/realtime';
 
@@ -26,8 +26,8 @@ const Orders = () => {
     const fetchOrders = async () => {
       setIsLoading(true);
       try {
-        const response = await getAllOrders({ limit: 1000 });
-        setOrders(response.data.orders || []);
+        const fetchedOrders = await fetchAllAdminOrdersPaged();
+        setOrders(fetchedOrders);
       } catch (error) {
         console.error("Orders overview fetch error:", error);
       } finally {
@@ -40,8 +40,8 @@ const Orders = () => {
   useRealtimeStream(
     'admin',
     () => {
-      getAllOrders({ limit: 1000 })
-        .then((response) => setOrders(response.data.orders || []))
+      fetchAllAdminOrdersPaged()
+        .then((fetchedOrders) => setOrders(fetchedOrders))
         .catch(() => {});
     },
     { enabled: true, events: ['order:update', 'return:update'] },

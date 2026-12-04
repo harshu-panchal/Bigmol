@@ -84,9 +84,7 @@ router.get('/analytics/order-status', ...adminAuth, analyticsController.getOrder
 router.get('/analytics/top-products', ...adminAuth, analyticsController.getTopProducts);
 router.get('/analytics/customer-growth', ...adminAuth, analyticsController.getCustomerGrowth);
 router.get('/analytics/recent-orders', ...adminAuth, analyticsController.getRecentOrders);
-router.get('/analytics/sales', ...adminAuth, analyticsController.getSalesData);
 router.get('/analytics/finance-summary', ...adminAuth, analyticsController.getFinancialSummary);
-router.get('/analytics/inventory-stats', ...adminAuth, analyticsController.getInventoryStats);
 router.get('/analytics/profit-loss', ...adminAuth, analyticsController.getProfitLoss);
 router.get('/analytics/order-trends', ...adminAuth, analyticsController.getOrderTrends);
 router.get('/analytics/payment-breakdown', ...adminAuth, analyticsController.getPaymentBreakdown);

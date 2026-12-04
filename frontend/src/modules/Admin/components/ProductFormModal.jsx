@@ -698,8 +698,6 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
     }
   };
 
-  if (!isOpen) return null;
-
   return (
     <AnimatePresence>
       {isOpen && (

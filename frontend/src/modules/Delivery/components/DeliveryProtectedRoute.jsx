@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useDeliveryAuthStore } from '../store/deliveryStore';
 
@@ -30,20 +31,22 @@ const DeliveryProtectedRoute = ({ children }) => {
   const hasValidRefresh = Boolean(refreshToken && isTokenValid(refreshToken));
   const role = String(payload?.role || (hasValidRefresh && deliveryBoy ? 'delivery' : '')).toLowerCase();
 
-  const clearDeliveryAuth = () => {
-    localStorage.removeItem('delivery-token');
-    localStorage.removeItem('delivery-refresh-token');
-    localStorage.removeItem('delivery-auth-storage');
-    useDeliveryAuthStore.setState({ deliveryBoy: null, token: null, refreshToken: null, isAuthenticated: false });
-  };
+  const isAuthorized = Boolean(
+    (hasValidAccess || hasValidRefresh) &&
+    !(accessToken && !payload) &&
+    role === 'delivery'
+  );
 
-  if ((!hasValidAccess && !hasValidRefresh) || (accessToken && !payload)) {
-    clearDeliveryAuth();
-    return <Navigate to="/delivery/login" state={{ from: location }} replace />;
-  }
+  useEffect(() => {
+    if (!isAuthorized) {
+      localStorage.removeItem('delivery-token');
+      localStorage.removeItem('delivery-refresh-token');
+      localStorage.removeItem('delivery-auth-storage');
+      useDeliveryAuthStore.setState({ deliveryBoy: null, token: null, refreshToken: null, isAuthenticated: false });
+    }
+  }, [isAuthorized]);
 
-  if (role !== 'delivery') {
-    clearDeliveryAuth();
+  if (!isAuthorized) {
     return <Navigate to="/delivery/login" state={{ from: location }} replace />;
   }
 

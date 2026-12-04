@@ -321,7 +321,7 @@ export const bulkUpdateOrderStatus = asyncHandler(async (req, res) => {
     const orders = await Order.find({
         $or: [
             { orderId: { $in: orderIds } },
-            { _id: { $in: orderIds.filter(id => id.match(/^[0-9a-fA-F]{24}$/)) } }
+            { _id: { $in: orderIds.filter(id => typeof id === 'string' && /^[0-9a-fA-F]{24}$/.test(id)) } }
         ],
         isDeleted: { $ne: true },
     });
@@ -353,7 +353,7 @@ export const bulkDeleteOrders = asyncHandler(async (req, res) => {
     const archiveFilter = {
         $or: [
             { orderId: { $in: orderIds } },
-            { _id: { $in: orderIds.filter(id => id.match(/^[0-9a-fA-F]{24}$/)) } }
+            { _id: { $in: orderIds.filter(id => typeof id === 'string' && /^[0-9a-fA-F]{24}$/.test(id)) } }
         ],
         isDeleted: { $ne: true },
     };

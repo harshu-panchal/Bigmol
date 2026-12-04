@@ -196,7 +196,7 @@ async function runEndToEndTests() {
     const createdProduct = createProductRes.data?.data;
 
     // Vendor updates stock
-    const updateStockRes = await request(`/api/vendor/stock/${createdProduct._id}`, {
+    const updateStockRes = await request(`/api/vendor/products/${createdProduct._id}/stock`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${vendorToken}` },
       body: { stockQuantity: 45, stock: 'in_stock' },

@@ -25,6 +25,7 @@ const sanitizeFaqs = (faqs) => {
 const normalizeVariantPart = (value) => String(value || '').trim().toLowerCase();
 
 const uniqueAxisValues = (values = []) => {
+    if (!Array.isArray(values)) return [];
     const seen = new Set();
     const out = [];
     for (const raw of values) {

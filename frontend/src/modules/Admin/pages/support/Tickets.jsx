@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { FiSearch, FiEye, FiMessageSquare, FiSend, FiX } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
 import DataTable from '../../components/DataTable';
@@ -291,7 +291,7 @@ const Tickets = () => {
                     {selectedTicket.orderId && (
                       <div className="col-span-2">
                         <p className="text-xs text-gray-500">Related order</p>
-                        <a href={`/admin/orders/${selectedTicket.orderId}`} className="font-semibold text-primary-700 hover:underline">{selectedTicket.orderId}</a>
+                        <Link to={`/admin/orders/${selectedTicket.orderId}`} className="font-semibold text-primary-700 hover:underline">{selectedTicket.orderId}</Link>
                       </div>
                     )}
                   </div>
