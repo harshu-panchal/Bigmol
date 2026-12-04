@@ -5,6 +5,7 @@ import Order from '../../../models/Order.model.js';
 import Product from '../../../models/Product.model.js';
 import Vendor from '../../../models/Vendor.model.js';
 import { loadSellerLines, summariseLines, payoutPreview, r2 } from '../../../services/sellerEarnings.service.js';
+import { PAYMENT_CLEARED_FILTER } from '../../../services/orderLifecycle.service.js';
 import { BANK_SELECT, bankSummary } from '../../../utils/fieldCrypto.js';
 
 const PRODUCT_CARD = 'name image images price stock stockQuantity lowStockThreshold';
@@ -31,29 +32,29 @@ export const getDashboard = asyncHandler(async (req, res) => {
         Vendor.findById(vendorId).select(`storeName name status ${BANK_SELECT}`).lean(),
         // Orders that need the seller: accept (pending) or pack and ship (processing).
         Order.aggregate([
-            { $match: { 'vendorItems.vendorId': vendorId } },
+            { $match: { 'vendorItems.vendorId': vendorId, isDeleted: { $ne: true }, ...PAYMENT_CLEARED_FILTER } },
             { $unwind: '$vendorItems' },
             { $match: { 'vendorItems.vendorId': vendorId, 'vendorItems.status': { $in: ['pending', 'processing'] } } },
             { $group: { _id: '$vendorItems.status', n: { $sum: 1 } } },
         ]),
         // This month, cancelled orders left out.
         Order.aggregate([
-            { $match: { 'vendorItems.vendorId': vendorId, createdAt: { $gte: monthStart } } },
+            { $match: { 'vendorItems.vendorId': vendorId, isDeleted: { $ne: true }, ...PAYMENT_CLEARED_FILTER, createdAt: { $gte: monthStart } } },
             { $unwind: '$vendorItems' },
             { $match: { 'vendorItems.vendorId': vendorId, 'vendorItems.status': { $ne: 'cancelled' } } },
             { $group: { _id: null, orders: { $sum: 1 }, sales: { $sum: '$vendorItems.subtotal' } } },
         ]),
-        Order.find({ vendorItems: mine }).sort({ createdAt: -1 }).limit(5)
+        Order.find({ vendorItems: mine, isDeleted: { $ne: true }, ...PAYMENT_CLEARED_FILTER }).sort({ createdAt: -1 }).limit(5)
             .select('orderId createdAt vendorItems.vendorId vendorItems.status vendorItems.subtotal vendorItems.items.quantity').lean(),
         Product.aggregate([
-            { $match: { vendorId } },
+            { $match: { vendorId, isDeleted: { $ne: true } } },
             { $group: { _id: '$stock', n: { $sum: 1 } } },
         ]),
-        Product.find({ vendorId, stock: { $in: ['low_stock', 'out_of_stock'] } })
+        Product.find({ vendorId, isDeleted: { $ne: true }, stock: { $in: ['low_stock', 'out_of_stock'] } })
             .sort({ stockQuantity: 1 }).limit(5).select(PRODUCT_CARD).lean(),
         // Best sellers: units sold in the last 30 days, cancelled orders left out.
         Order.aggregate([
-            { $match: { 'vendorItems.vendorId': vendorId, createdAt: { $gte: since30 } } },
+            { $match: { 'vendorItems.vendorId': vendorId, isDeleted: { $ne: true }, ...PAYMENT_CLEARED_FILTER, createdAt: { $gte: since30 } } },
             { $unwind: '$vendorItems' },
             { $match: { 'vendorItems.vendorId': vendorId, 'vendorItems.status': { $ne: 'cancelled' } } },
             { $unwind: '$vendorItems.items' },

@@ -29,9 +29,16 @@ export const useProductStore = create((set, get) => ({
                 image: p.image || p.images?.[0] || PRODUCT_IMAGE_PLACEHOLDER
             }));
 
+            const data = response.data || {};
+            const pagination = data.pagination || {
+                total: Number(data.total ?? normalizedProducts.length),
+                page: Number(data.page ?? params.page ?? 1),
+                limit: Number(data.limit ?? params.limit ?? 10),
+                pages: Number(data.pages ?? 1),
+            };
             set({
                 products: normalizedProducts,
-                pagination: response.data.pagination || get().pagination,
+                pagination,
                 isLoading: false
             });
         } catch (error) {

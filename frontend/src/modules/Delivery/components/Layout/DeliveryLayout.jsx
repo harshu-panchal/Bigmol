@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import {
@@ -23,6 +23,7 @@ import DeliveryBottomNav from './DeliveryBottomNav';
 import BottomSheet from '../BottomSheet';
 import { DUTY_STATES, getDutyStateMeta } from '../../utils/deliveryUi';
 import { useRealtimeStream } from '../../../../shared/utils/realtime';
+import { RouteContentSkeleton } from '../../../../shared/components/SmoothOutlet';
 import { appLogo } from '../../../../data/logos';
 
 const NAV_ITEMS = [
@@ -247,7 +248,7 @@ const DeliveryLayout = () => {
               ) : (
                 <span className="font-bold text-base text-gray-900 tracking-tight">BigMol</span>
               )}
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-50 text-primary-700 border border-primary-200/80 text-[11px] font-semibold whitespace-nowrap">
+              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-50 text-primary-700 border border-primary-200/80 text-[11px] font-semibold whitespace-nowrap">
                 <FiTruck className="text-[11px] text-primary-600" />
                 <span>Rider Hub</span>
               </span>
@@ -287,7 +288,7 @@ const DeliveryLayout = () => {
               type="button"
               onClick={() => setDutySheetOpen(true)}
               aria-label="Change shift status"
-              className={`h-9 inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-full border text-xs font-semibold transition-all active:scale-95 ${dutyMeta.badgeClass}`}
+              className={`h-9 inline-flex items-center gap-1.5 px-2.5 sm:px-3 rounded-full border text-xs font-semibold transition-[transform,background-color,border-color] duration-200 active:scale-95 ${dutyMeta.badgeClass}`}
             >
               <span
                 className={`w-2 h-2 rounded-full ${dutyMeta.dotClass} ${
@@ -353,7 +354,7 @@ const DeliveryLayout = () => {
                 type="button"
                 disabled={isUpdatingStatus}
                 onClick={() => handleDutySelect(state.key)}
-                className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 disabled:opacity-60 ${
+                className={`w-full text-left p-3.5 rounded-2xl border transition-[transform,background-color,border-color,box-shadow] duration-200 active:scale-[0.99] flex items-center justify-between gap-3 disabled:opacity-60 ${
                   active
                     ? 'border-primary-600 bg-primary-50/90 text-gray-900 ring-1 ring-primary-600'
                     : 'border-gray-200 bg-white hover:border-primary-300 text-gray-900'
@@ -387,7 +388,9 @@ const DeliveryLayout = () => {
 
       {/* Main Content Container */}
       <main className="max-w-5xl mx-auto md:pt-16 pb-[calc(78px+env(safe-area-inset-bottom,0px))] md:pb-10">
-        <Outlet />
+        <Suspense fallback={<RouteContentSkeleton compact />}>
+          <Outlet />
+        </Suspense>
       </main>
 
       {/* Mobile Bottom Navigation */}

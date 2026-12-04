@@ -6,7 +6,7 @@ import ExportButton from "../../../Admin/components/ExportButton";
 import { formatPrice } from "../../../../shared/utils/helpers";
 import { useVendorAuthStore } from "../../store/vendorAuthStore";
 import { useVendorStore } from "../../store/vendorStore";
-import { getVendorOrders } from "../../services/vendorService";
+import { getAllVendorOrders } from "../../services/vendorService";
 
 const ProductPerformanceReport = () => {
   const { vendor } = useVendorAuthStore();
@@ -33,8 +33,7 @@ const ProductPerformanceReport = () => {
 
     const fetchOrders = async () => {
       try {
-        const res = await getVendorOrders({ limit: 500 });
-        const data = res?.data ?? res;
+        const data = await getAllVendorOrders({ limit: 100 });
         setOrders(data?.orders ?? []);
       } catch {
         setOrders([]);

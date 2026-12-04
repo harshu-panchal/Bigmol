@@ -392,15 +392,15 @@ async function runCustomerPanelTestSuite() {
     assert(campaignsRes.status === 200 && Array.isArray(campaignsRes.data?.data), 'Fetch active marketing campaigns');
 
     // 4.11 New Arrivals Feed
-    const newArrivalsRes = await request('/api/products/new-arrivals?limit=5');
+    const newArrivalsRes = await request('/api/new-arrivals?limit=5');
     assert(newArrivalsRes.status === 200, 'Fetch new arrivals product feed');
 
     // 4.12 Popular Products Feed
-    const popularRes = await request('/api/products/popular');
+    const popularRes = await request('/api/popular');
     assert(popularRes.status === 200, 'Fetch popular products feed');
 
     // 4.13 Similar Products Feed
-    const similarRes = await request(`/api/products/similar/${testProductId}`);
+    const similarRes = await request(`/api/similar/${testProductId}`);
     assert(similarRes.status === 200 && Array.isArray(similarRes.data?.data), 'Fetch similar products recommendations');
 
     // ------------------------------------------------------------------------

@@ -160,17 +160,19 @@ const VendorLogin = () => {
             </button>
           </form>
 
-          {/* Quick Demo Credentials */}
-          <div className="mt-5 pt-4 border-t border-slate-100 hidden sm:flex items-center justify-between text-xs text-slate-500">
-            <span>Demo: fashionhub@example.com</span>
-            <button
-              type="button"
-              onClick={handleFillDemo}
-              className="text-emerald-600 hover:text-emerald-700 font-semibold"
-            >
-              Auto Fill
-            </button>
-          </div>
+          {/* Quick Demo Credentials (dev only) */}
+          {import.meta.env.DEV && (
+            <div className="mt-5 pt-4 border-t border-slate-100 hidden sm:flex items-center justify-between text-xs text-slate-500">
+              <span>Demo: fashionhub@example.com</span>
+              <button
+                type="button"
+                onClick={handleFillDemo}
+                className="text-emerald-600 hover:text-emerald-700 font-semibold"
+              >
+                Auto Fill
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Register link & Back to store */}

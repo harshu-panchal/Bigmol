@@ -480,7 +480,9 @@ export const confirmEmailChange = asyncHandler(async (req, res) => {
         await vendor.save({ validateBeforeSave: false });
         throw new ApiError(400, 'The code has expired. Request a new one.');
     }
-    const ok = crypto.timingSafeEqual(Buffer.from(hashOtp(otp), 'hex'), Buffer.from(vendor.emailChangeOtpHash, 'hex'));
+    const expectedHash = Buffer.from(String(vendor.emailChangeOtpHash || ''), 'hex');
+    const actualHash = Buffer.from(hashOtp(otp), 'hex');
+    const ok = expectedHash.length === actualHash.length && crypto.timingSafeEqual(actualHash, expectedHash);
     if (!ok) {
         vendor.emailChangeAttempts = (vendor.emailChangeAttempts || 0) + 1;
         const left = EMAIL_OTP_MAX_ATTEMPTS - vendor.emailChangeAttempts;

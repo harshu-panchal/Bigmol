@@ -157,7 +157,7 @@ const OrderStatusPieChart = ({ data = [] }) => {
 
       {/* Status Breakdown Legend Grid */}
       {chartData.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-4 border-t border-gray-100 mt-2">
+        <div className="grid grid-cols-2 gap-2 pt-4 border-t border-gray-100 mt-2">
           {chartData.map((item) => {
             const pct = totalOrders > 0 ? Math.round((item.value / totalOrders) * 100) : 0;
             return (

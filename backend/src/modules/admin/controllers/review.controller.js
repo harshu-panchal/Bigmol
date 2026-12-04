@@ -12,8 +12,8 @@ import { syncProductAndVendorReviewStats } from '../../../services/reviewAggrega
  */
 export const getAllReviews = asyncHandler(async (req, res) => {
     const { page = 1, limit = 10, search = '', status } = req.query;
-    const numericPage = Number(page) || 1;
-    const numericLimit = Number(limit) || 10;
+    const numericPage = Math.max(1, Number.parseInt(page, 10) || 1);
+    const numericLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 10));
 
     const filter = {};
 

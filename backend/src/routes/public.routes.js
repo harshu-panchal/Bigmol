@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import ApiError from '../utils/ApiError.js';
@@ -233,12 +234,25 @@ const listProducts = asyncHandler(async (req, res) => {
 
     if (category) {
         const categoryId = String(category);
+        if (!mongoose.isValidObjectId(categoryId)) {
+            return res.status(200).json(new ApiResponse(200, { products: [], total: 0, page: numericPage, pages: 0 }, 'Products fetched.'));
+        }
         const childCategories = await Category.find({ parentId: categoryId }).select('_id').lean();
         const categoryIds = [categoryId, ...childCategories.map((cat) => String(cat._id))];
         filter.categoryId = { $in: categoryIds };
     }
-    if (brand) filter.brandId = brand;
-    if (vendor) filter.vendorId = vendor;
+    if (brand) {
+        if (!mongoose.isValidObjectId(String(brand))) {
+            return res.status(200).json(new ApiResponse(200, { products: [], total: 0, page: numericPage, pages: 0 }, 'Products fetched.'));
+        }
+        filter.brandId = brand;
+    }
+    if (vendor) {
+        if (!mongoose.isValidObjectId(String(vendor))) {
+            return res.status(200).json(new ApiResponse(200, { products: [], total: 0, page: numericPage, pages: 0 }, 'Products fetched.'));
+        }
+        filter.vendorId = vendor;
+    }
     if (flashSale === 'true') {
         const flashSaleCampaignProductIds = (await getSettings()).features.flashSaleEnabled ? await getActiveSaleProductIds('flash_sale') : [];
         if (flashSaleCampaignProductIds.length) {
@@ -248,8 +262,13 @@ const listProducts = asyncHandler(async (req, res) => {
         }
     }
     if (isNewArrival === 'true') filter.isNewArrival = true;
-    if (minPrice || maxPrice) filter.price = { ...(minPrice && { $gte: Number(minPrice) }), ...(maxPrice && { $lte: Number(maxPrice) }) };
-    if (minRating) filter.rating = { $gte: Number(minRating) };
+    const minP = minPrice !== undefined && minPrice !== '' ? Number(minPrice) : NaN;
+    const maxP = maxPrice !== undefined && maxPrice !== '' ? Number(maxPrice) : NaN;
+    if (Number.isFinite(minP) || Number.isFinite(maxP)) {
+        filter.price = { ...(Number.isFinite(minP) && { $gte: minP }), ...(Number.isFinite(maxP) && { $lte: maxP }) };
+    }
+    const minR = minRating !== undefined && minRating !== '' ? Number(minRating) : NaN;
+    if (Number.isFinite(minR)) filter.rating = { $gte: minR };
     const searchQuery = String(search || q || '').trim();
     if (searchQuery) filter.$text = { $search: searchQuery };
 
@@ -271,7 +290,6 @@ const listProducts = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, { products, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Products fetched.'));
 });
 
-router.get('/', listCache, listProducts);
 router.get('/products', listCache, listProducts);
 
 // Flash Sale products
@@ -289,7 +307,6 @@ const getFlashSaleProducts = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, products, 'Flash sale products.'));
 });
 router.get('/flash-sale', marketingCache, getFlashSaleProducts);
-router.get('/products/flash-sale', marketingCache, getFlashSaleProducts);
 
 // New Arrivals
 const getNewArrivalsProducts = asyncHandler(async (req, res) => {
@@ -311,14 +328,17 @@ const getNewArrivalsProducts = asyncHandler(async (req, res) => {
     const filter = await visibleProducts({ isNewArrival: true });
     const searchQuery = String(search || q || '').trim();
     if (searchQuery) filter.$text = { $search: searchQuery };
-    if (minPrice || maxPrice) {
+    const minP = minPrice !== undefined && minPrice !== '' ? Number(minPrice) : NaN;
+    const maxP = maxPrice !== undefined && maxPrice !== '' ? Number(maxPrice) : NaN;
+    if (Number.isFinite(minP) || Number.isFinite(maxP)) {
         filter.price = {
-            ...(minPrice ? { $gte: Number(minPrice) } : {}),
-            ...(maxPrice ? { $lte: Number(maxPrice) } : {}),
+            ...(Number.isFinite(minP) ? { $gte: minP } : {}),
+            ...(Number.isFinite(maxP) ? { $lte: maxP } : {}),
         };
     }
-    if (minRating) {
-        filter.rating = { $gte: Number(minRating) };
+    const minR = minRating !== undefined && minRating !== '' ? Number(minRating) : NaN;
+    if (Number.isFinite(minR)) {
+        filter.rating = { $gte: minR };
     }
 
     const sortMap = {
@@ -351,7 +371,6 @@ const getNewArrivalsProducts = asyncHandler(async (req, res) => {
     }, 'New arrivals fetched.'));
 });
 router.get('/new-arrivals', listCache, getNewArrivalsProducts);
-router.get('/products/new-arrivals', listCache, getNewArrivalsProducts);
 
 // Popular products
 const getPopularProducts = asyncHandler(async (req, res) => {
@@ -365,10 +384,10 @@ const getPopularProducts = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, products, 'Popular products.'));
 });
 router.get('/popular', marketingCache, getPopularProducts);
-router.get('/products/popular', marketingCache, getPopularProducts);
 
 // Similar products
 const getSimilarProducts = asyncHandler(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'Product not found.');
     const product = await Product.findById(req.params.id).select('_id categoryId').lean();
     if (!product) throw new ApiError(404, 'Product not found.');
     const similarFilter = await visibleProducts({ _id: { $ne: product._id }, categoryId: product.categoryId });
@@ -380,7 +399,6 @@ const getSimilarProducts = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, similar, 'Similar products.'));
 });
 router.get('/similar/:id', detailCache, getSimilarProducts);
-router.get('/products/similar/:id', detailCache, getSimilarProducts);
 
 const getProductDetail = asyncHandler(async (req, res) => {
     if (!/^[a-fA-F0-9]{24}$/.test(String(req.params.id))) throw new ApiError(404, 'Product not found.');
@@ -396,8 +414,8 @@ const getProductDetail = asyncHandler(async (req, res) => {
 // GET /api/products/:id
 router.get('/products/:id', detailCache, getProductDetail);
 
-// GET /api/categories (public)
-router.get(['/categories', '/categories/all'], catalogCache, asyncHandler(async (req, res) => {
+// GET /api/categories/all (public)
+router.get('/categories/all', catalogCache, asyncHandler(async (req, res) => {
     const categories = await Category.find({ isActive: true })
         .select('-__v')
         .sort({ order: 1, name: 1 })
@@ -405,14 +423,14 @@ router.get(['/categories', '/categories/all'], catalogCache, asyncHandler(async 
     res.status(200).json(new ApiResponse(200, categories, 'Categories fetched.'));
 }));
 
-// GET /api/brands (public)
-router.get(['/brands', '/brands/all'], catalogCache, asyncHandler(async (req, res) => {
+// GET /api/brands/all (public)
+router.get('/brands/all', catalogCache, asyncHandler(async (req, res) => {
     const brands = await Brand.find({ isActive: true }).select('-__v').sort({ name: 1 }).lean();
     res.status(200).json(new ApiResponse(200, brands, 'Brands fetched.'));
 }));
 
 // GET /api/vendors/all (public)
-router.get(['/vendors', '/vendors/all'], detailCache, asyncHandler(async (req, res) => {
+router.get('/vendors/all', detailCache, asyncHandler(async (req, res) => {
     const { page = 1, limit = 50, search } = req.query;
     const numericPage = Math.max(parseInt(page, 10) || 1, 1);
     const numericLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
@@ -446,6 +464,7 @@ router.get(['/vendors', '/vendors/all'], detailCache, asyncHandler(async (req, r
 
 // GET /api/vendors/:id (public)
 router.get('/vendors/:id', detailCache, asyncHandler(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'Vendor not found.');
     const vendor = await Vendor.findOne({
         _id: req.params.id,
         status: 'approved',
@@ -456,6 +475,7 @@ router.get('/vendors/:id', detailCache, asyncHandler(async (req, res) => {
 
 // GET /api/vendors/:id/products (public)
 router.get('/vendors/:id/products', listCache, asyncHandler(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'Vendor not found.');
     const { page = 1, limit = 20, sort = 'newest' } = req.query;
     const numericPage = Math.max(parseInt(page, 10) || 1, 1);
     const numericLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
@@ -572,7 +592,7 @@ router.post('/shipping/estimate', asyncHandler(async (req, res) => {
         const product = productMap.get(String(item?.productId || ''));
         if (!product?.vendorId) continue;
         const vendorId = String(product.vendorId._id);
-        const quantity = Math.max(1, Number(item?.quantity || 1));
+        const quantity = Math.max(1, Number(item?.quantity) || 1);
         // Same price checkout will charge: campaign discount included.
         const price = Math.max(0, Number(discountedPrice(resolveVariantPrice(product, item?.variant), liveDiscounts.get(String(product._id))) || 0));
         groups[vendorId] ||= { vendorId, vendor: product.vendorId, subtotal: 0, items: [] };
@@ -783,8 +803,5 @@ router.get('/policies/:type', marketingCache, asyncHandler(async (req, res) => {
     const policy = await Policy.findOne({ type: req.params.type, isActive: { $ne: false } }).select('type content updatedAt').lean();
     res.status(200).json(new ApiResponse(200, policy || { type: req.params.type, content: '' }, 'Policy fetched.'));
 }));
-
-// Legacy support: GET /api/:id (only ObjectId-like values to avoid swallowing unknown routes)
-router.get('/:id([a-fA-F0-9]{24})', detailCache, getProductDetail);
 
 export default router;

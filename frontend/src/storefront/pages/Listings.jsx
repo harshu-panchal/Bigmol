@@ -58,7 +58,21 @@ export const CategoryPage = () => {
 
   const { data = [], isLoading } = useQuery({
     queryKey: ['category-products', id],
-    queryFn: async ({ signal }) => normalizeProducts(unwrap(await api.get('/products', { params: { category: id, page: 1, limit: 200, sort: 'newest' }, signal }))?.products),
+    queryFn: async ({ signal }) => {
+      const all = [];
+      let page = 1;
+      let pages = 1;
+      do {
+        const payload = unwrap(
+          await api.get('/products', { params: { category: id, page, limit: 100, sort: 'newest' }, signal })
+        );
+        const rows = normalizeProducts(payload?.products);
+        all.push(...rows);
+        pages = Math.max(Number(payload?.pages || 1), 1);
+        page += 1;
+      } while (page <= pages);
+      return all;
+    },
   });
 
   return (

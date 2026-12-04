@@ -5,7 +5,12 @@ import { useCategoryStore } from '../../../../shared/store/categoryStore';
 import * as adminService from '../../services/adminService';
 
 const inputCls = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500';
-const toLocal = (iso) => (iso ? new Date(iso).toISOString().slice(0, 16) : '');
+const toLocal = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+};
 const statusOf = (c) => {
   const now = Date.now();
   if (c.isActive === false) return ['Off', 'bg-gray-100 text-gray-600'];

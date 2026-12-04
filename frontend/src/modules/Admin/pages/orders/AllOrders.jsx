@@ -27,7 +27,7 @@ import ConfirmModal from "../../components/ConfirmModal";
 import AnimatedSelect from "../../components/AnimatedSelect";
 import { formatPrice } from "../../../../shared/utils/helpers";
 import { formatCurrency, formatDateTime } from "../../utils/adminHelpers";
-import { getAllOrders, deleteOrder, bulkUpdateOrderStatus, bulkDeleteOrders } from "../../services/adminService";
+import { fetchAllAdminOrdersPaged, deleteOrder, bulkUpdateOrderStatus, bulkDeleteOrders } from "../../services/adminService";
 import toast from "react-hot-toast";
 import { useRealtimeStream } from "../../../../shared/utils/realtime";
 
@@ -400,13 +400,12 @@ const AllOrders = () => {
         search: searchQuery,
         startDate: dateRange.startDate,
         endDate: dateRange.endDate,
-        limit: 100 // Fetch a larger set for the DataTable's internal pagination
       };
 
-      const response = await getAllOrders(params);
+      const rawOrders = await fetchAllAdminOrdersPaged(params);
 
       // Normalize data to match existing UI structure
-      const normalizedOrders = response.data.orders.map(order => ({
+      const normalizedOrders = rawOrders.map(order => ({
         ...order,
         id: order.orderId || order._id,
         customer: {
@@ -651,7 +650,7 @@ const AllOrders = () => {
     },
     {
       key: "total",
-      label: "Total ($)",
+      label: "Total (₹)",
       sortable: true,
       render: (value) => (
         <span className="font-bold text-gray-800">{formatCurrency(value)}</span>
@@ -659,7 +658,7 @@ const AllOrders = () => {
     },
     {
       key: "finalTotal",
-      label: "Final Total ($)",
+      label: "Final Total (₹)",
       sortable: true,
       render: (value, row) => {
         const finalTotal = calculateFinalTotal(row);

@@ -7,6 +7,7 @@ import User from '../models/User.model.js';
 import Order from '../models/Order.model.js';
 import { addRealtimeClient } from '../services/realtime.service.js';
 import { realtimeLimiter } from '../middlewares/rateLimiter.js';
+import asyncHandler from '../utils/asyncHandler.js';
 
 const router = Router();
 
@@ -46,7 +47,7 @@ const resolveAuthorizedChannels = async (token) => {
 };
 
 // GET /api/realtime/stream — authenticated SSE stream scoped strictly to caller's role/account
-router.get('/stream', realtimeLimiter, async (req, res) => {
+router.get('/stream', realtimeLimiter, asyncHandler(async (req, res) => {
     const authHeader = String(req.headers.authorization || '');
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (!token) {
@@ -59,10 +60,10 @@ router.get('/stream', realtimeLimiter, async (req, res) => {
     }
 
     addRealtimeClient({ channels, req, res });
-});
+}));
 
 // GET /api/realtime/track/:orderId — sanitized status-only SSE stream for public tracking page
-router.get('/track/:orderId', realtimeLimiter, async (req, res) => {
+router.get('/track/:orderId', realtimeLimiter, asyncHandler(async (req, res) => {
     const rawOrderId = String(req.params.orderId || '').trim();
     if (!/^[A-Za-z0-9_-]{4,64}$/.test(rawOrderId)) {
         return res.status(400).json({ success: false, message: 'Invalid order ID.' });
@@ -76,6 +77,6 @@ router.get('/track/:orderId', realtimeLimiter, async (req, res) => {
     }
 
     addRealtimeClient({ channels: [`track:${order.orderId}`], req, res });
-});
+}));
 
 export default router;

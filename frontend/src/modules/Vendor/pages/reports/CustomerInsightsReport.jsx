@@ -5,7 +5,7 @@ import DataTable from '../../../Admin/components/DataTable';
 import ExportButton from '../../../Admin/components/ExportButton';
 import { formatPrice } from '../../../../shared/utils/helpers';
 import { useVendorAuthStore } from '../../store/vendorAuthStore';
-import { getVendorOrders } from '../../services/vendorService';
+import { getAllVendorOrders } from '../../services/vendorService';
 
 const CustomerInsightsReport = () => {
   const { vendor } = useVendorAuthStore();
@@ -21,8 +21,7 @@ const CustomerInsightsReport = () => {
 
     const fetchOrders = async () => {
       try {
-        const res = await getVendorOrders({ limit: 500 });
-        const data = res?.data ?? res;
+        const data = await getAllVendorOrders({ limit: 100 });
         setOrders(data?.orders ?? []);
       } catch {
         setOrders([]);

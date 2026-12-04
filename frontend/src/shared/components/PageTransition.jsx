@@ -5,20 +5,20 @@ import { useEffect, useState, useMemo } from 'react';
 const pageVariants = {
   initial: (direction) => ({
     opacity: 0,
-    x: direction === 'forward' ? 100 : direction === 'back' ? -100 : 0,
-    y: direction === 'forward' || direction === 'back' ? 0 : 20,
+    x: direction === 'forward' ? 14 : direction === 'back' ? -14 : 0,
+    y: direction === 'forward' || direction === 'back' ? 0 : 10,
   }),
   animate: {
     opacity: 1,
     x: 0,
-    y: 0
-  }
+    y: 0,
+  },
 };
 
 const pageTransition = {
   type: 'tween',
-  ease: [0.25, 0.1, 0.25, 1],
-  duration: 0.2
+  ease: [0.22, 1, 0.36, 1],
+  duration: 0.28,
 };
 
 /**
@@ -66,7 +66,6 @@ const PageTransition = ({ children }) => {
         animate="animate"
         variants={pageVariants}
         transition={pageTransition}
-        style={{ willChange: 'transform, opacity', transform: 'translateZ(0)' }}
         className="w-full"
       >
         {children}

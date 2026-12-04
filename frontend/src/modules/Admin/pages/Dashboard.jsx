@@ -10,7 +10,7 @@ import RecentOrders from "../components/Analytics/RecentOrders";
 import DashboardPulse from "../components/Analytics/DashboardPulse";
 import TimePeriodFilter from "../components/Analytics/TimePeriodFilter";
 import ExportButton from "../components/ExportButton";
-import { formatCurrency } from "../utils/adminHelpers";
+import { formatCurrency, getDateRange } from "../utils/adminHelpers";
 import {
   getDashboardStats,
   getRevenueData,
@@ -92,8 +92,7 @@ const Dashboard = () => {
   const [recentOrders, setRecentOrders] = useState([]);
 
   const mapUiPeriodToApiPeriod = (uiPeriod) => {
-    if (uiPeriod === "today" || uiPeriod === "week") return "daily";
-    if (uiPeriod === "month") return "weekly";
+    if (uiPeriod === "today" || uiPeriod === "week" || uiPeriod === "month") return "daily";
     return "monthly";
   };
 
@@ -101,6 +100,10 @@ const Dashboard = () => {
     if (!bucket) return new Date();
 
     if (apiPeriod === "daily") {
+      const parts = String(bucket).split("-").map(Number);
+      if (parts.length === 3 && parts.every(Number.isFinite)) {
+        return new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
+      }
       const d = new Date(bucket);
       return Number.isNaN(d.getTime()) ? new Date() : d;
     }
@@ -120,6 +123,12 @@ const Dashboard = () => {
       );
     }
 
+    const [yStr, mStr] = String(bucket).split("-");
+    const y = Number(yStr);
+    const m = Number(mStr);
+    if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
+      return new Date(y, m - 1, 15, 12, 0, 0);
+    }
     const monthlyDate = new Date(`${bucket}-01`);
     return Number.isNaN(monthlyDate.getTime()) ? new Date() : monthlyDate;
   };
@@ -141,6 +150,11 @@ const Dashboard = () => {
 
     try {
       const apiPeriod = mapUiPeriodToApiPeriod(period);
+      const range = getDateRange(period);
+      const rangeParams = {
+        startDate: range.start.toISOString(),
+        endDate: range.end.toISOString(),
+      };
 
       const [
         statsRes,
@@ -151,7 +165,7 @@ const Dashboard = () => {
         recentOrdersRes,
       ] = await Promise.allSettled([
         getDashboardStats(period),
-        getRevenueData(apiPeriod),
+        getRevenueData(apiPeriod, rangeParams),
         getOrderStatusBreakdown(),
         getTopProducts(),
         getCustomerGrowth(apiPeriod),

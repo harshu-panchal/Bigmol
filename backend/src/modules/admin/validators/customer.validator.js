@@ -41,6 +41,9 @@ export const customerTransactionsQuerySchema = Joi.object({
     limit: Joi.number().integer().min(1).max(200).optional(),
     search: Joi.string().trim().allow('').optional(),
     status: Joi.string().valid('all', 'completed', 'pending', 'failed').optional(),
+    paymentMethod: Joi.string().trim().max(40).allow('').optional(),
+    startDate: Joi.string().trim().max(40).allow('').optional(),
+    endDate: Joi.string().trim().max(40).allow('').optional(),
 });
 
 export const customerAddressesQuerySchema = Joi.object({

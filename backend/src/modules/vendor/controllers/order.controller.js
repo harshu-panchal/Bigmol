@@ -39,14 +39,14 @@ const findVendorOrder = async (id, vendorId) => {
 export const shipOrder = asyncHandler(async (req, res) => {
     const order = await findVendorOrder(req.params.id, req.user.id);
     const updated = await bookShipment(order, req.user.id, req.body, { actorId: req.user.id });
-    res.status(200).json(new ApiResponse(200, updated, 'Courier booked. Print the label and keep the parcel ready for pickup.'));
+    res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(updated, req.user.id), 'Courier booked. Print the label and keep the parcel ready for pickup.'));
 });
 
 // POST /api/vendor/orders/:id/tracking/refresh
 export const refreshTracking = asyncHandler(async (req, res) => {
     const order = await findVendorOrder(req.params.id, req.user.id);
     await syncOrderShipments(order, { force: true });
-    res.status(200).json(new ApiResponse(200, order, 'Tracking refreshed.'));
+    res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(order, req.user.id), 'Tracking refreshed.'));
 });
 
 // GET /api/vendor/orders
@@ -349,7 +349,7 @@ export const completeManualDelivery = asyncHandler(async (req, res) => {
     }
     if (group.status === 'delivered') {
         const fresh = await populateOrderRiders(Order.findById(order._id));
-        return res.status(200).json(new ApiResponse(200, fresh, 'Already delivered.'));
+        return res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(fresh, req.user.id), 'Already delivered.'));
     }
     if (group.status !== 'shipped') {
         throw new ApiError(409, 'Dispatch the manual delivery before completing it.');
@@ -412,7 +412,7 @@ export const completeManualDelivery = asyncHandler(async (req, res) => {
     await Promise.allSettled(tasks);
 
     const fresh = await populateOrderRiders(Order.findById(order._id));
-    res.status(200).json(new ApiResponse(200, fresh, 'Manual delivery marked as delivered.'));
+    res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(fresh, req.user.id), 'Manual delivery marked as delivered.'));
 });
 
 // PATCH /api/vendor/orders/:id/status
@@ -439,7 +439,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
 
     if (status === 'cancelled') {
         order = await cancelVendorPart(order._id, req.user.id, { actorId: req.user.id, reason });
-        return res.status(200).json(new ApiResponse(200, order, 'Your part of the order was cancelled.'));
+        return res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(order, req.user.id), 'Your part of the order was cancelled.'));
     }
 
     // Manual handover is only for local/manual riders; courier orders move by tracking updates.
@@ -450,7 +450,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     }
 
     const { changed, deliveryCode } = applyVendorStatus(order, req.user.id, status, { actorId: req.user.id, note: reason });
-    if (!changed) return res.status(200).json(new ApiResponse(200, order, `Already ${status}.`));
+    if (!changed) return res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(order, req.user.id), `Already ${status}.`));
     await order.save();
     emitOrderRealtime(order, { event: 'vendor_status_updated', vendorId: req.user.id });
     if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
@@ -491,7 +491,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
 
     await Promise.allSettled(notificationTasks);
 
-    res.status(200).json(new ApiResponse(200, order, 'Order status updated.'));
+    res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(order, req.user.id), 'Order status updated.'));
 });
 
 // GET /api/vendor/earnings

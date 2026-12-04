@@ -49,7 +49,7 @@ app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
-const devOrigins = ['http://localhost:3000', 'http://localhost:5173', 'http://localhost:3001'];
+const devOrigins = ['http://localhost:3000', 'http://localhost:5173', 'http://localhost:4173', 'http://localhost:3001'];
 const configuredOrigins = (process.env.CLIENT_URL || '')
     .split(',')
     .map((u) => u.trim().replace(/\/$/, ''))

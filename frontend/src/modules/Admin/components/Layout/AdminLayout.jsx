@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { useApplyPanelTheme } from '../../../../shared/theme/panelTheme';
 import AbstractWaveBg from '../../../../shared/components/Auth/AbstractWaveBg';
+import { RouteContentSkeleton, RoutePageFrame } from '../../../../shared/components/SmoothOutlet';
 import AdminSidebar from './AdminSidebar';
 import AdminHeader from './AdminHeader';
 import AdminBottomNav from './AdminBottomNav';
@@ -38,13 +39,17 @@ const AdminLayout = () => {
         {/* Page Content - responsive top/bottom spacing for header and mobile bottom nav */}
         <main
           data-scroll-container
-          className="relative z-10 flex-1 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 lg:pt-[var(--panel-top)] pb-[calc(80px+env(safe-area-inset-bottom,0px))] lg:pb-8 overflow-y-auto overflow-x-hidden scrollbar-admin w-full min-w-0"
+          className="relative flex-1 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 lg:pt-[var(--panel-top)] pb-[calc(80px+env(safe-area-inset-bottom,0px))] lg:pb-8 overflow-y-auto overflow-x-hidden scrollbar-admin w-full min-w-0"
           style={{
             '--panel-top': `${Math.max(topPadding + 16, 80)}px`,
           }}
         >
           <div className="w-full max-w-[1440px] mx-auto overflow-x-hidden min-w-0">
-            <Outlet />
+            <Suspense fallback={<RouteContentSkeleton compact />}>
+              <RoutePageFrame>
+                <Outlet />
+              </RoutePageFrame>
+            </Suspense>
           </div>
         </main>
       </div>

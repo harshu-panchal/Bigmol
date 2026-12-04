@@ -9,7 +9,6 @@ export const useAnalyticsStore = create((set, get) => ({
     profitLossData: [],
     orderTrendsData: [],
     paymentBreakdownData: null,
-    inventoryStats: null,
     isLoading: false,
     error: null,
 
@@ -31,16 +30,6 @@ export const useAnalyticsStore = create((set, get) => ({
         } catch (error) {
             set({ error: error.message, isLoading: false });
             toast.error('Failed to fetch financial data');
-        }
-    },
-
-    fetchInventoryStats: async () => {
-        set({ isLoading: true });
-        try {
-            const response = await adminService.getInventoryStats();
-            set({ inventoryStats: response.data, isLoading: false });
-        } catch (error) {
-            set({ error: error.message, isLoading: false });
         }
     },
 

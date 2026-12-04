@@ -21,8 +21,13 @@ import { ProductCardSkeleton, ProductGrid, RailCard } from '../components/Produc
 import { Chip, Rail, SectionHeader, Skeleton, cx, useIsDesktop } from '../ui';
 import { useStoreSettings } from '../lib/storeSettings';
 import { withMediaWidth } from '../../shared/utils/mediaUrl';
+import { RevealSection } from '../../shared/components/SmoothOutlet';
 
-const Section = ({ children, className = '' }) => <section className={cx('mt-6 sm:mt-14', className)}>{children}</section>;
+const Section = ({ children, className = '', eager = false, defer = true }) => (
+  <RevealSection eager={eager} defer={defer} className={className}>
+    {children}
+  </RevealSection>
+);
 
 /* ---------------- Safe studio image ---------------- */
 
@@ -41,7 +46,7 @@ const StudioImg = ({ src, alt = '', className, fallback: Fallback = FiShoppingBa
       src={withMediaWidth(src, width)}
       alt={alt}
       loading={priority ? 'eager' : 'lazy'}
-      fetchPriority={priority ? 'high' : 'auto'}
+      fetchpriority={priority ? 'high' : 'auto'}
       decoding="async"
       onError={() => setErr(true)}
       className={cx('w-full h-full object-cover', className)}
@@ -82,7 +87,7 @@ const DepartmentShowcase = ({ categories, loading, countsByCat }) => {
                 <Link
                   key={c.id}
                   to={`/category/${c.id}`}
-                  className="group rounded-2xl border border-gray-200/85 bg-white hover:border-primary-300 hover:shadow-[0_6px_18px_rgba(29,28,25,0.05)] p-2.5 sm:p-3 flex flex-col min-w-0 transition-all"
+                  className="group rounded-2xl border border-gray-200/85 bg-white hover:border-primary-300 hover:shadow-[0_12px_26px_-12px_rgba(28,41,98,0.12)] hover:-translate-y-0.5 p-2.5 sm:p-3 flex flex-col min-w-0 transition-[transform,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 >
                   <div className="aspect-[4/3] rounded-xl bg-[#F4F3F0] overflow-hidden flex items-center justify-center">
                     {c.image ? (
@@ -177,7 +182,7 @@ const DealsShowcase = ({ deals, className = '' }) => {
 const StoreWindowCard = ({ vendor, vendorProducts }) => {
   const thumbs = vendorProducts.filter((p) => p.image).slice(0, 3);
   return (
-    <div className="h-full rounded-2xl sm:rounded-3xl bg-white border border-gray-200/90 hover:border-gray-300 p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0 transition-colors">
+    <div className="h-full rounded-2xl sm:rounded-3xl bg-white border border-gray-200/90 hover:border-gray-300 hover:shadow-[0_14px_30px_-12px_rgba(28,41,98,0.12)] hover:-translate-y-0.5 p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0 transition-[transform,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <span className="w-12 h-12 rounded-xl bg-[#F4F3F0] border border-gray-200/70 overflow-hidden flex items-center justify-center flex-shrink-0 text-lg font-bold text-gray-700">
@@ -305,7 +310,7 @@ const StorefrontsShowcase = ({ vendors, products, loading }) => {
                 <Link
                   key={item.id}
                   to={`/product/${item.id}`}
-                  className="group rounded-2xl bg-white border border-gray-200/90 hover:border-primary-300 hover:shadow-sm p-2.5 flex flex-col min-w-0 transition-all"
+                  className="group rounded-2xl bg-white border border-gray-200/90 hover:border-primary-300 hover:shadow-[0_12px_24px_-12px_rgba(28,41,98,0.12)] hover:-translate-y-0.5 p-2.5 flex flex-col min-w-0 transition-[transform,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 >
                   <div className="aspect-[4/3] sm:aspect-square rounded-xl bg-[#FAFAF8] p-2 overflow-hidden">
                     <StudioImg src={item.image} alt="" className="!object-contain transition-transform duration-300 group-hover:scale-105" />
@@ -344,7 +349,7 @@ const BrandTile = ({ brand }) => {
   return (
     <Link
       to={`/brand/${brand.id}`}
-      className="w-[128px] sm:w-[152px] h-16 flex-shrink-0 snap-start rounded-2xl border border-gray-200 bg-white flex items-center justify-center px-4 hover:border-primary-300 hover:shadow-sm transition-all"
+      className="w-[128px] sm:w-[152px] h-16 flex-shrink-0 snap-start rounded-2xl border border-gray-200 bg-white flex items-center justify-center px-4 hover:border-primary-300 hover:shadow-sm hover:-translate-y-0.5 transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
     >
       {brand.logo && !imgErr ? (
         <img
@@ -551,7 +556,7 @@ const Home = () => {
 
       {/* 4. Interactive Curated Marketplace Catalog (horizontal swipe rail first on mobile app view) */}
       {show('popular') && (productsLoading || products.length > 0) && (
-        <Section className="order-1 md:order-none mt-0 md:mt-14">
+        <Section eager defer={false} className="order-1 md:order-none mt-0 md:mt-14">
           <div className="md:hidden mb-2.5 flex items-center justify-between gap-2">
             <div className="flex items-baseline gap-2 min-w-0">
               <h1 className="text-[17px] font-semibold text-gray-900 truncate">
@@ -661,7 +666,7 @@ const Home = () => {
           <div className={cx('grid gap-4', banners.promo.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1')}>
             {banners.promo.slice(0, 4).map((b) => {
               const card = (
-                <div className="h-full rounded-2xl sm:rounded-3xl bg-[#F4F3F0] border border-gray-200/90 hover:border-gray-300 overflow-hidden grid grid-cols-1 sm:grid-cols-[1.1fr_1fr] items-stretch transition-colors">
+                <div className="h-full rounded-2xl sm:rounded-3xl bg-[#F4F3F0] border border-gray-200/90 hover:border-gray-300 hover:shadow-[0_14px_30px_-12px_rgba(28,41,98,0.12)] hover:-translate-y-0.5 overflow-hidden grid grid-cols-1 sm:grid-cols-[1.1fr_1fr] items-stretch transition-[transform,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
                   <div className="p-5 sm:p-6 flex flex-col justify-center min-w-0">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-primary-700">
                       Seasonal Event

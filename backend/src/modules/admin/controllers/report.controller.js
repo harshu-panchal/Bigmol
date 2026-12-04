@@ -2,6 +2,7 @@ import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import Order from '../../../models/Order.model.js';
 import Product from '../../../models/Product.model.js';
+import { PAYMENT_CLEARED_FILTER } from '../../../services/orderLifecycle.service.js';
 
 const escapeRegex = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -91,8 +92,8 @@ export const getSalesReport = asyncHandler(async (req, res) => {
 // GET /api/admin/reports/inventory
 export const getInventoryReport = asyncHandler(async (req, res) => {
     const { page = 1, limit = 50, search, status } = req.query;
-    const numericPage = Number.parseInt(page, 10) || 1;
-    const numericLimit = Number.parseInt(limit, 10) || 50;
+    const numericPage = Math.max(1, Number.parseInt(page, 10) || 1);
+    const numericLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 50));
     const skip = (numericPage - 1) * numericLimit;
 
     const filter = {};
@@ -169,7 +170,7 @@ export const getInventoryReport = asyncHandler(async (req, res) => {
 // GET /api/admin/reports/shipping?startDate=&endDate=
 // Per seller: delivery charged to customers vs. what the courier billed, for orders that went out.
 export const getShippingReport = asyncHandler(async (req, res) => {
-    const match = { status: { $ne: 'cancelled' } };
+    const match = { isDeleted: { $ne: true }, status: { $ne: 'cancelled' }, ...PAYMENT_CLEARED_FILTER };
     const { startDate, endDate } = req.query;
     if (startDate || endDate) {
         match.createdAt = {};

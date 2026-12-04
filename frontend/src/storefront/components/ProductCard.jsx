@@ -7,6 +7,7 @@ import { useAuthStore } from '../../shared/store/authStore';
 import { useWishlistStore } from '../../shared/store/wishlistStore';
 import { withMediaWidth } from '../../shared/utils/mediaUrl';
 import { hasVariants } from '../lib/catalog';
+import { prefetchStorefrontRoute } from '../lib/prefetch';
 import { Price, Rating, Skeleton, cx } from '../ui';
 import { useFeature } from '../lib/storeSettings';
 import { VariantOptionSheet } from './VariantPicker';
@@ -74,8 +75,9 @@ const ProductCard = memo(function ProductCard({ product, sale = false, eager = f
 
   return (
     <article
+      onMouseEnter={() => prefetchStorefrontRoute(link)}
       className={cx(
-        'group flex flex-col h-full min-w-0 rounded-2xl bg-white border border-gray-200/80 hover:border-gray-300 hover:shadow-[0_8px_24px_rgba(29,28,25,0.06)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden',
+        'group flex flex-col h-full min-w-0 rounded-2xl bg-white border border-gray-200/80 hover:border-gray-300 hover:shadow-[0_14px_30px_-12px_rgba(28,41,98,0.12)] hover:-translate-y-1 transition-[transform,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden',
         className,
       )}
     >
@@ -89,7 +91,7 @@ const ProductCard = memo(function ProductCard({ product, sale = false, eager = f
               decoding="async"
               onError={() => setImgFailed(true)}
               className={cx(
-                'w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]',
+                'w-full h-full object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]',
                 outOfStock && 'opacity-50 grayscale',
               )}
             />
@@ -119,9 +121,16 @@ const ProductCard = memo(function ProductCard({ product, sale = false, eager = f
             onClick={handleSave}
             aria-label={saved ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
             aria-pressed={saved}
-            className="absolute top-2 right-2 w-9 h-9 rounded-full bg-white/95 border border-gray-200/80 flex items-center justify-center text-gray-700 hover:text-gray-900 shadow-sm transition-colors touch-manipulation"
+            className="absolute top-2 right-2 w-9 h-9 rounded-full bg-white/95 border border-gray-200/80 flex items-center justify-center text-gray-700 hover:text-gray-900 hover:scale-105 active:scale-90 shadow-sm transition-[transform,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] touch-manipulation"
           >
-            <FiHeart className={cx('text-[16px]', saved && 'fill-discount-500 text-discount-500')} strokeWidth={1.75} aria-hidden />
+            <FiHeart
+              className={cx(
+                'text-[16px] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                saved && 'fill-discount-500 text-discount-500 scale-110',
+              )}
+              strokeWidth={1.75}
+              aria-hidden
+            />
           </button>
         )}
 
@@ -164,7 +173,7 @@ const ProductCard = memo(function ProductCard({ product, sale = false, eager = f
               type="button"
               onClick={handleAdd}
               className={cx(
-                'w-full h-9 px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation',
+                'w-full h-9 px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] whitespace-nowrap touch-manipulation',
                 cartQty > 0
                   ? 'bg-primary-600 text-white hover:bg-primary-700'
                   : 'bg-primary-50 text-primary-800 hover:bg-primary-600 hover:text-white',

@@ -37,6 +37,8 @@
   --md-sys-motion-easing-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
   --md-sys-motion-duration-short: 150ms;
   --md-sys-motion-duration-medium: 250ms;
+  --bm-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --bm-ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   color-scheme: light;
 }
@@ -51,6 +53,7 @@ html {
   width: 100%;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
 }
 
 body {
@@ -61,6 +64,7 @@ body {
   background: var(--md-sys-color-surface-dim);
   color: var(--md-sys-color-on-surface);
   overflow-x: clip;
+  overscroll-behavior-y: contain;
   width: 100%;
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -311,7 +315,71 @@ input[type='radio'] {
   }
 
   .hover-lift {
-    transition: box-shadow var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
+    transition:
+      transform 240ms var(--bm-ease-enter),
+      box-shadow 240ms var(--bm-ease-enter);
+  }
+
+  /* Route & section smooth entrances aligned with hero easing (opacity-only so fixed bars/modals never get trapped) */
+  .bm-page-enter {
+    animation: bm-route-enter 260ms var(--bm-ease-enter) backwards;
+  }
+
+  @keyframes bm-route-enter {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .bm-reveal-stage {
+    opacity: 0;
+    transform: translateY(14px);
+    transition:
+      opacity 500ms var(--bm-ease-enter),
+      transform 500ms var(--bm-ease-enter);
+  }
+
+  .bm-reveal-stage[data-revealed='true'] {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .bm-section-defer {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 380px;
+  }
+
+  /* Hero-inspired light sweep for primary buttons without continuous paint overhead */
+  .bm-btn-shine {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .bm-btn-shine::after {
+    content: '';
+    position: absolute;
+    top: -25%;
+    bottom: -25%;
+    left: -50%;
+    width: 42%;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.34) 50%,
+      transparent 100%
+    );
+    transform: translateX(-140%) skewX(-22deg);
+    transition: transform 600ms var(--bm-ease-enter);
+    pointer-events: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .bm-btn-shine:hover:not(:disabled)::after {
+      transform: translateX(360%) skewX(-22deg);
+    }
   }
 
   .gpu-accelerate,
@@ -340,6 +408,11 @@ input[type='radio'] {
 
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Keep full-viewport fixed overlays flush even inside Tailwind space-y-* containers */
+  .fixed.inset-0 {
+    margin: 0 !important;
   }
 }
 

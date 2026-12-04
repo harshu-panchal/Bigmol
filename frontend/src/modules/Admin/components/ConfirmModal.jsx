@@ -6,8 +6,6 @@ import Button from './Button';
 const ConfirmModal = ({ isOpen, onClose, onConfirm, title, message, confirmText = 'Confirm', cancelText = 'Cancel', type = 'danger', customContent = null }) => {
   const location = useLocation();
   const isAppRoute = location.pathname.startsWith('/app');
-  
-  if (!isOpen) return null;
 
   const typeStyles = {
     danger: {
