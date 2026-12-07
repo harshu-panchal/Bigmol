@@ -515,7 +515,7 @@ const Home = () => {
         />
       )}
 
-      <Container className="pt-3 md:pt-6 pb-6 flex flex-col">
+      <Container className="pt-2 md:pt-6 pb-6 flex flex-col">
 
       {/* Resilient API error notice */}
       {productsError && !productsLoading && products.length === 0 && (
@@ -547,11 +547,11 @@ const Home = () => {
       {dealsOn && (
         <DealsShowcase
           deals={deals}
-          className={cx('order-2 md:order-none', mobileFiltered && 'hidden md:block')}
+          className={cx('order-2 md:order-none', !show('popular') && 'mt-0 md:mt-14', mobileFiltered && 'hidden md:block')}
         />
       )}
       {dealsOn && mobileFiltered && catDeals.length > 0 && (
-        <DealsShowcase deals={catDeals} className="order-2 md:hidden" />
+        <DealsShowcase deals={catDeals} className={cx('order-2 md:hidden', !show('popular') && 'mt-0')} />
       )}
 
       {/* 4. Interactive Curated Marketplace Catalog (horizontal swipe rail first on mobile app view) */}

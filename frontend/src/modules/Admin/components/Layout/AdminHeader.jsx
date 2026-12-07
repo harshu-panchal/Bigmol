@@ -73,13 +73,8 @@ const AdminHeader = ({ onMenuClick }) => {
   const pageName = getPageName(location.pathname);
 
   return (
-    <header
-      className="bg-white border-b border-gray-200 relative lg:fixed lg:top-0 lg:left-64 lg:right-0 lg:bg-white/95 lg:backdrop-blur-sm z-30"
-      style={{
-        paddingTop: 'env(safe-area-inset-top, 0px)',
-      }}
-    >
-      <div className="h-16 flex items-center justify-between gap-3 px-4 lg:px-8">
+    <header className="bg-white border-b border-gray-200 relative lg:fixed lg:top-0 lg:left-64 lg:right-0 lg:bg-white/95 lg:backdrop-blur-sm z-30">
+      <div className="h-14 lg:h-16 flex items-center justify-between gap-3 px-4 lg:px-8">
         {/* Left: Menu Button */}
         <div className="flex items-center gap-2 min-w-0">
           <Button

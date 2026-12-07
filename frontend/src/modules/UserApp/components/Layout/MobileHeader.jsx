@@ -37,7 +37,6 @@ const MobileHeader = () => {
     <header
       className="fixed top-0 inset-x-0 z-[9999] md:hidden bg-white border-b border-gray-200 transition-transform duration-200"
       style={{
-        paddingTop: 'env(safe-area-inset-top, 0px)',
         transform: hidden ? 'translateY(-100%)' : 'translateY(0)',
       }}
     >

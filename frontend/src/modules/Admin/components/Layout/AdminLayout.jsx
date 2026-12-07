@@ -39,7 +39,7 @@ const AdminLayout = () => {
         {/* Page Content - responsive top/bottom spacing for header and mobile bottom nav */}
         <main
           data-scroll-container
-          className="relative flex-1 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 lg:pt-[var(--panel-top)] pb-[calc(80px+env(safe-area-inset-bottom,0px))] lg:pb-8 overflow-y-auto overflow-x-hidden scrollbar-admin w-full min-w-0"
+          className="relative flex-1 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-5 lg:pt-[var(--panel-top)] pb-[calc(80px+env(safe-area-inset-bottom,0px))] lg:pb-8 overflow-y-auto overflow-x-hidden scrollbar-admin w-full min-w-0"
           style={{
             '--panel-top': `${Math.max(topPadding + 16, 80)}px`,
           }}

@@ -402,8 +402,8 @@ const MobileHomeBar = () => {
 
   return (
     <>
-      <div className="relative z-20 md:hidden bg-white" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
-        <div className="h-11 px-4 flex items-center justify-between gap-2">
+      <div className="relative z-20 md:hidden bg-white">
+        <div className="h-10 px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Link to="/home" aria-label="BigMol home" className="flex-shrink-0">
               <Logo className="h-6" />
@@ -429,7 +429,7 @@ const MobileHomeBar = () => {
       </div>
 
       <div className="relative z-20 md:hidden bg-white border-b border-gray-200">
-        <div className="px-4 pt-1.5 pb-2">
+        <div className="px-4 pt-1 pb-2">
           <Link
             to="/search"
             className="w-full h-11 flex items-center gap-2.5 rounded-xl bg-gray-100 px-3.5 text-[13px] text-gray-600 active:bg-gray-200/70 transition-colors"

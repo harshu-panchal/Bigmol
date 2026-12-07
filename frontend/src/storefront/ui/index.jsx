@@ -408,10 +408,7 @@ export const PageHeader = ({ title, subtitle, back = true, actions, backTo, show
 
   if (!desktop) {
     return (
-      <div
-        className="md:hidden bg-white border-b border-gray-200"
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
+      <div className="md:hidden bg-white border-b border-gray-200">
         <div className="h-14 flex items-center gap-1 px-2">
           {back ? (
             <IconButton icon={FiArrowLeft} label="Back" onClick={() => (backTo ? navigate(backTo) : navigate(-1))} />

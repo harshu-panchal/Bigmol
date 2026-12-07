@@ -48,7 +48,7 @@ export const CategoriesPage = () => {
       ) : !roots.length ? (
         <EmptyState icon={FiSearch} title="No categories yet" body="Categories appear here once the catalogue is set up." />
       ) : (
-        <Container className="pt-3 lg:pt-0 pb-10">
+        <Container className="pt-0 md:pt-3 lg:pt-0 pb-10">
           {/* Mobile / Tablet horizontal department strip */}
           <div className="md:hidden -mx-4 px-4 py-2.5 bg-white border-b border-gray-200 overflow-x-auto scrollbar-hide mb-4">
             <div className="flex gap-2 w-max">
@@ -331,10 +331,7 @@ export const SearchPage = () => {
   return (
     <>
       {/* Single unified mobile/tablet search header */}
-      <div
-        className="md:hidden bg-white border-b border-gray-200 flex items-center gap-1.5 px-2 h-16"
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
+      <div className="md:hidden bg-white border-b border-gray-200 flex items-center gap-1.5 px-2 h-14">
         <IconButton icon={FiArrowLeft} label="Back" onClick={() => navigate(-1)} />
         <SearchField autoFocus={!q} className="flex-1 min-w-0" />
         <IconButton icon={FiShoppingBag} label="Cart" badge={cartCount} onClick={toggleCart} data-cart-icon />

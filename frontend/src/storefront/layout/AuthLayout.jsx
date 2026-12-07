@@ -12,7 +12,7 @@ const AuthLayout = () => {
       <AbstractWaveBg />
 
       <div className="relative z-10 flex flex-col min-h-screen">
-        <header className="h-16 px-3 md:px-8 flex items-center justify-between" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+        <header className="h-14 md:h-16 px-3 md:px-8 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <IconButton icon={FiArrowLeft} label="Back" className="md:hidden bg-white/90 border border-primary-100/80" onClick={() => navigate(-1)} />
             <Link to="/home" aria-label="BigMol home" className="inline-flex items-center">
@@ -26,7 +26,7 @@ const AuthLayout = () => {
             Continue browsing
           </Link>
         </header>
-        <main id="main-content" className="flex-1 flex items-start md:items-center justify-center px-4 sm:px-6 pt-4 pb-12 min-w-0">
+        <main id="main-content" className="flex-1 flex items-start md:items-center justify-center px-4 sm:px-6 pt-2 md:pt-4 pb-12 min-w-0">
           <div className="w-full max-w-[420px] min-w-0 bg-white/95 backdrop-blur-md border border-primary-100/90 rounded-3xl p-6 sm:p-8 shadow-[0_14px_40px_-16px_rgba(28,41,98,0.14)]">
             <Outlet />
           </div>

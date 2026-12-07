@@ -139,7 +139,7 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
       {/* Mobile header (< md) */}
       {!desktop && <PageHeader title={pageTitle || currentItem.label} backTo={currentItem?.key === 'profile' ? '/home' : '/profile'} />}
 
-      <Container className="py-5 sm:py-7 lg:py-8">
+      <Container className="pt-3.5 pb-6 sm:py-7 lg:py-8">
         {/* Desktop Breadcrumb */}
         <nav className="hidden lg:flex mb-6 items-center gap-2 text-[13px] text-gray-500 font-medium min-w-0" aria-label="Breadcrumb">
           <Link to="/home" className="hover:text-gray-900 transition-colors">Home</Link>

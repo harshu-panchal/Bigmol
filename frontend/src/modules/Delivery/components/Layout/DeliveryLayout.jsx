@@ -109,7 +109,6 @@ const DeliveryLayout = () => {
               transition={{ type: 'spring', damping: 28, stiffness: 260 }}
               className="fixed left-0 top-0 bottom-0 w-[290px] max-w-[85vw] bg-white border-r border-gray-200 z-[10001] flex flex-col"
               style={{
-                paddingTop: 'env(safe-area-inset-top, 0px)',
                 paddingBottom: 'env(safe-area-inset-bottom, 0px)',
               }}
             >
@@ -219,10 +218,7 @@ const DeliveryLayout = () => {
   return (
     <div className="min-h-[100dvh] bg-[#F4F3F0]">
       {/* App Header: crisp ink-accented light bar on mobile & desktop */}
-      <header
-        className="sticky top-0 md:fixed md:top-0 md:left-0 md:right-0 z-[9990] bg-white/95 backdrop-blur-md border-t-2 border-t-primary-600 border-b border-primary-100/90 shadow-[0_2px_16px_-6px_rgba(48,73,194,0.12)]"
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
+      <header className="sticky top-0 md:fixed md:top-0 md:left-0 md:right-0 z-[9990] bg-white/95 backdrop-blur-md border-t-2 border-t-primary-600 border-b border-primary-100/90 shadow-[0_2px_16px_-6px_rgba(48,73,194,0.12)]">
         <div className="max-w-5xl mx-auto flex items-center justify-between px-3 sm:px-4 h-14 md:h-16 gap-2.5">
           {/* Left: Hamburger (mobile) + Logo + Rider Hub Pill */}
           <div className="flex items-center gap-2 min-w-0">

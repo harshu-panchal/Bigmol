@@ -17,15 +17,14 @@ const DeliveryAuthShell = ({
   children,
 }) => (
   <div
-    className="relative overflow-hidden min-h-[100dvh] bg-[#FAFAF8] flex flex-col justify-between px-4 py-5 sm:py-9"
+    className="relative overflow-hidden min-h-[100dvh] bg-[#FAFAF8] flex flex-col justify-between px-4 py-4 sm:py-9"
     style={{
-      paddingTop: 'calc(1.25rem + env(safe-area-inset-top, 0px))',
       paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
     }}
   >
     <AbstractWaveBg />
 
-    <div className={`relative z-10 ${maxWidthClass} w-full mx-auto flex items-center justify-between gap-3`}>
+    <div className={`relative z-10 ${maxWidthClass} w-full mx-auto ${backTo === '/home' ? 'hidden sm:flex' : 'flex'} items-center justify-between gap-3`}>
       <Link
         to={backTo}
         className={`${backTo === '/home' ? 'hidden sm:inline-flex' : 'inline-flex'} h-9 px-3 rounded-full items-center gap-1.5 text-xs font-semibold bg-white/90 backdrop-blur-sm border border-primary-100/80 text-gray-700 hover:bg-white hover:text-primary-700 shadow-sm transition-colors`}

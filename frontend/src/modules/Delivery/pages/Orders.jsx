@@ -184,7 +184,7 @@ const DeliveryOrders = () => {
         </div>
 
         {/* Sticky Filter Pill Bar below header on mobile */}
-        <div className="sticky top-[calc(56px+env(safe-area-inset-top,0px))] z-30 md:static bg-[#F4F3F0]/95 backdrop-blur-md -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 py-2 border-y border-gray-200/70 md:border-y-0 md:bg-transparent md:backdrop-blur-none md:py-0">
+        <div className="sticky top-[59px] z-30 md:static bg-[#F4F3F0]/95 backdrop-blur-md -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 py-2 border-y border-gray-200/70 md:border-y-0 md:bg-transparent md:backdrop-blur-none md:py-0">
           <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide">
             {FILTER_TABS.map(([tab, label]) => {
               const active = filter === tab;
