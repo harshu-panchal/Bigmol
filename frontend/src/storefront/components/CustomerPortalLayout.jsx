@@ -137,7 +137,7 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
   return (
     <div className="min-h-screen bg-transparent">
       {/* Mobile header (< md) */}
-      {!desktop && <PageHeader title={pageTitle || currentItem.label} backTo={currentItem?.key === 'profile' ? '/home' : '/profile'} />}
+      {!desktop && <PageHeader title={pageTitle || currentItem.label} fallbackBackTo={currentItem?.key === 'profile' ? '/home' : '/profile'} />}
 
       <Container className="pt-3.5 pb-6 sm:py-7 lg:py-8">
         {/* Desktop Breadcrumb */}

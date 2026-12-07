@@ -331,7 +331,7 @@ export const SearchPage = () => {
   return (
     <>
       {/* Single unified mobile/tablet search header */}
-      <div className="md:hidden bg-white border-b border-gray-200 flex items-center gap-1.5 px-2 h-14">
+      <div className="md:hidden bg-white border-b border-gray-200 flex items-center gap-1.5 px-2 py-2 min-h-[60px]">
         <IconButton icon={FiArrowLeft} label="Back" onClick={() => navigate(-1)} />
         <SearchField autoFocus={!q} className="flex-1 min-w-0" />
         <IconButton icon={FiShoppingBag} label="Cart" badge={cartCount} onClick={toggleCart} data-cart-icon />

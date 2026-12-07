@@ -515,7 +515,7 @@ const Home = () => {
         />
       )}
 
-      <Container className="pt-2 md:pt-6 pb-6 flex flex-col">
+      <Container className="pt-3 md:pt-6 pb-6 flex flex-col">
 
       {/* Resilient API error notice */}
       {productsError && !productsLoading && products.length === 0 && (

@@ -1,12 +1,12 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, matchPath, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { FiBell, FiGrid, FiHeart, FiHelpCircle, FiHome, FiLogOut, FiMapPin, FiPackage, FiSearch, FiShoppingBag, FiUser, FiX } from 'react-icons/fi';
+import { FiBell, FiChevronDown, FiGrid, FiHeart, FiHelpCircle, FiHome, FiLogOut, FiMapPin, FiPackage, FiSearch, FiShoppingBag, FiUser, FiX } from 'react-icons/fi';
 import { useCartStore, useUIStore } from '../../shared/store/useStore';
 import { useAuthStore } from '../../shared/store/authStore';
+import { useAddressStore } from '../../shared/store/addressStore';
 import { useWishlistStore } from '../../shared/store/wishlistStore';
 import { useCategoryStore } from '../../shared/store/categoryStore';
 import { useUserNotificationStore } from '../../modules/UserApp/store/userNotificationStore';
-import { formatPrice } from '../../shared/utils/helpers';
 import { appLogo } from '../../data/logos';
 import BottomNavBar from '../../shared/components/Layout/BottomNavBar';
 import { RouteContentSkeleton, RoutePageFrame } from '../../shared/components/SmoothOutlet';
@@ -373,7 +373,7 @@ const WebsiteNavbar = ({ storeName }) => {
   );
 };
 
-/** Mobile quick-commerce app header (< 768px): slim app bar, search, and instant header category tabs. */
+/** Mobile quick-commerce app header (< 768px): logo, single-line location selector, alerts/cart, and elevated search. */
 const MobileHomeBar = () => {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const cartCount = useCartStore((s) => s.getItemCount());
@@ -382,15 +382,31 @@ const MobileHomeBar = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { categories, initialize } = useCategoryStore();
-  const shipping = useStoreSettings((st) => st.settings.shipping);
+  const addresses = useAddressStore((s) => s.addresses);
+  const addressesHasFetched = useAddressStore((s) => s.hasFetched);
+  const fetchAddresses = useAddressStore((s) => s.fetchAddresses);
 
   useEffect(() => {
     initialize?.();
   }, [initialize]);
 
+  useEffect(() => {
+    if (isAuthenticated && !addressesHasFetched) {
+      fetchAddresses?.().catch(() => null);
+    }
+  }, [isAuthenticated, addressesHasFetched, fetchAddresses]);
+
   const rootCategories = useMemo(() => getRootCategories(categories), [categories]);
   const activeCat = searchParams.get('cat') || 'all';
-  const freeThreshold = Number(shipping?.freeShippingThreshold) > 0 ? Number(shipping.freeShippingThreshold) : 499;
+  const defaultAddr = useMemo(
+    () => (isAuthenticated && Array.isArray(addresses) ? addresses.find((a) => a.isDefault) || addresses[0] : null),
+    [isAuthenticated, addresses],
+  );
+  const locationLabel = defaultAddr
+    ? [defaultAddr.city || defaultAddr.name, defaultAddr.zipCode].filter(Boolean).join(' ') || 'Saved address'
+    : isAuthenticated
+      ? 'Add delivery city'
+      : 'Select city';
 
   const selectCategory = (catId) => {
     const next = new URLSearchParams(searchParams);
@@ -401,48 +417,72 @@ const MobileHomeBar = () => {
   };
 
   return (
-    <>
-      <div className="relative z-20 md:hidden bg-white">
-        <div className="h-10 px-4 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Link to="/home" aria-label="BigMol home" className="flex-shrink-0">
-              <Logo className="h-6" />
-            </Link>
-            <span className="h-5 px-2 inline-flex items-center rounded-full bg-[#F4F3F0] text-[11px] font-medium text-[#1D1C19] tabular-nums whitespace-nowrap">
-              Free over {formatPrice(freeThreshold)}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 -mr-1.5 flex-shrink-0">
-            {isAuthenticated ? (
-              <IconButton icon={FiBell} label="Notifications" badge={unread} size={40} onClick={() => navigate('/notifications')} />
-            ) : (
-              <Link
-                to="/login"
-                className="h-8 px-3 inline-flex items-center rounded-full bg-primary-50 text-primary-700 text-xs font-semibold hover:bg-primary-100 whitespace-nowrap"
-              >
-                Log in
-              </Link>
-            )}
-            <IconButton icon={FiShoppingBag} label="Cart" badge={cartCount} size={40} onClick={toggleCart} data-cart-icon />
-          </div>
-        </div>
-      </div>
-
-      <div className="relative z-20 md:hidden bg-white border-b border-gray-200">
-        <div className="px-4 pt-1 pb-2">
+    <div className="relative z-20 md:hidden bg-gradient-to-b from-[#EEF2FC] via-[#F7F9FF] to-white border-b border-gray-200">
+      <div className="px-4 pt-3 pb-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 xs:gap-2.5 min-w-0 flex-1">
+          <Link to="/home" aria-label="BigMol home" className="flex-shrink-0 inline-flex items-center py-0.5">
+            <Logo className="h-6 xs:h-7" />
+          </Link>
           <Link
-            to="/search"
-            className="w-full h-11 flex items-center gap-2.5 rounded-xl bg-gray-100 px-3.5 text-[13px] text-gray-600 active:bg-gray-200/70 transition-colors"
+            to="/addresses"
+            aria-label={`Delivery location: ${locationLabel}`}
+            className="min-w-0 inline-flex items-center gap-1 h-8 max-w-full px-2.5 rounded-full bg-white/95 border border-primary-100/90 shadow-sm text-xs font-medium text-gray-800 hover:bg-white active:scale-[0.98] transition-[background-color,transform] touch-manipulation"
           >
-            <FiSearch className="text-[16px] flex-shrink-0 text-gray-600" aria-hidden />
-            <span className="truncate">Search products, brands and sellers</span>
+            <FiMapPin className="w-3.5 h-3.5 text-primary-600 flex-shrink-0" aria-hidden="true" />
+            <span className="truncate">{locationLabel}</span>
+            <FiChevronDown className="w-3.5 h-3.5 text-gray-500 flex-shrink-0" aria-hidden="true" />
           </Link>
         </div>
 
-        <nav
-          aria-label="Quick categories"
-          className="px-4 flex items-stretch gap-4 overflow-x-auto scrollbar-hide"
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {isAuthenticated && (
+            <button
+              type="button"
+              onClick={() => navigate('/notifications')}
+              aria-label={unread > 0 ? `Notifications (${unread > 99 ? '99+' : unread})` : 'Notifications'}
+              className="relative w-9 h-9 rounded-full bg-white border border-gray-200/90 shadow-sm text-gray-800 hover:bg-gray-50 active:scale-95 transition-[background-color,transform] inline-flex items-center justify-center touch-manipulation"
+            >
+              <FiBell className="text-[17px]" aria-hidden="true" />
+              {unread > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-discount-600 text-white text-[10px] font-semibold leading-4 text-center tabular-nums">
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleCart}
+            data-cart-icon
+            aria-label={cartCount > 0 ? `Cart (${cartCount > 99 ? '99+' : cartCount})` : 'Cart'}
+            className={cx(
+              'relative h-9 rounded-full inline-flex items-center justify-center gap-1.5 active:scale-95 transition-[background-color,color,transform] touch-manipulation tabular-nums shadow-sm',
+              cartCount > 0
+                ? 'px-3 bg-primary-600 text-white font-semibold text-xs hover:bg-primary-700'
+                : 'w-9 bg-white border border-gray-200/90 text-gray-800 hover:bg-gray-50',
+            )}
+          >
+            <FiShoppingBag className="text-[16px] flex-shrink-0" aria-hidden="true" />
+            {cartCount > 0 && <span>{cartCount > 99 ? '99+' : cartCount}</span>}
+          </button>
+        </div>
+      </div>
+
+      <div className="px-4 pb-3">
+        <Link
+          to="/search"
+          className="w-full h-11 flex items-center gap-2.5 rounded-xl bg-white border border-primary-100/90 shadow-[0_2px_8px_-3px_rgba(28,41,98,0.12)] px-3.5 text-[13px] text-gray-600 active:bg-gray-50 transition-colors"
         >
+          <FiSearch className="text-[16px] flex-shrink-0 text-primary-700" aria-hidden />
+          <span className="truncate">Search products, brands &amp; stores</span>
+        </Link>
+      </div>
+
+      <nav
+        aria-label="Quick categories"
+        className="px-4 flex items-stretch gap-3.5 xs:gap-4 overflow-x-auto scrollbar-hide"
+      >
           <button
             type="button"
             onClick={() => selectCategory('all')}
@@ -496,8 +536,7 @@ const MobileHomeBar = () => {
             );
           })}
         </nav>
-      </div>
-    </>
+    </div>
   );
 };
 

@@ -396,7 +396,7 @@ export const SectionHeader = ({ title, subtitle, action, to, right, className })
  * Page title row.
  * Renders a single semantic `<h1>` matching the active breakpoint (`< 768px` mobile bar, `>= 768px` desktop/tablet header).
  */
-export const PageHeader = ({ title, subtitle, back = true, actions, backTo, showShopActions = true }) => {
+export const PageHeader = ({ title, subtitle, back = true, actions, backTo, fallbackBackTo, showShopActions = true }) => {
   const navigate = useNavigate();
   const cartCount = useCartStore((s) => s.getItemCount());
   const toggleCart = useUIStore((s) => s.toggleCart);
@@ -406,15 +406,24 @@ export const PageHeader = ({ title, subtitle, back = true, actions, backTo, show
     if (title) document.title = `${title} · BigMol`;
   }, [title]);
 
+  const handleBack = () => {
+    if (backTo) {
+      navigate(backTo);
+      return;
+    }
+    const hasHistory = typeof window !== 'undefined' && Number(window.history.state?.idx) > 0;
+    if (!hasHistory && fallbackBackTo) {
+      navigate(fallbackBackTo);
+      return;
+    }
+    navigate(-1);
+  };
+
   if (!desktop) {
     return (
       <div className="md:hidden bg-white border-b border-gray-200">
-        <div className="h-14 flex items-center gap-1 px-2">
-          {back ? (
-            <IconButton icon={FiArrowLeft} label="Back" onClick={() => (backTo ? navigate(backTo) : navigate(-1))} />
-          ) : (
-            <span className="w-2 flex-shrink-0" />
-          )}
+        <div className={cx('h-14 flex items-center gap-1.5 pr-2', back ? 'pl-2' : 'pl-4')}>
+          {back && <IconButton icon={FiArrowLeft} label="Back" onClick={handleBack} />}
           <div className="flex-1 min-w-0">
             <h1 className="text-base font-semibold text-gray-900 truncate">{title}</h1>
           </div>

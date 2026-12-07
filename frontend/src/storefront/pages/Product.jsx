@@ -477,7 +477,7 @@ const Product = () => {
   return (
     <div className="relative">
       {/* Mobile floating controls over gallery */}
-      <div className="md:hidden absolute top-0 inset-x-0 z-40 flex justify-between p-2.5 pointer-events-none">
+      <div className="md:hidden absolute top-0 inset-x-0 z-40 flex justify-between pt-3 px-4 pointer-events-none">
         <IconButton icon={FiArrowLeft} label="Back" onClick={() => navigate(-1)} className="pointer-events-auto bg-white/95 backdrop-blur border border-gray-200/80 shadow-sm" />
         <div className="flex gap-2 pointer-events-auto">
           <IconButton icon={FiShare2} label="Share" onClick={share} className="bg-white/95 backdrop-blur border border-gray-200/80 shadow-sm" />

@@ -19,7 +19,6 @@ import {
   FiShoppingBag,
   FiTag,
   FiTrash2,
-  FiX,
   FiEdit3,
   FiShield,
   FiCheckCircle,
@@ -1306,10 +1305,41 @@ export const SecurityPage = () => {
 /* ---------------- Notifications Page ---------------- */
 
 const NOTIFICATION_TYPE_META = {
-  order: { label: 'Order', icon: FiPackage, tone: 'bg-blue-50 text-blue-600' },
-  payment: { label: 'Payment', icon: FiCreditCard, tone: 'bg-emerald-50 text-emerald-600' },
-  promotion: { label: 'Offer', icon: FiTag, tone: 'bg-amber-50 text-amber-600' },
-  system: { label: 'Account', icon: FiBell, tone: 'bg-gray-100 text-gray-600' },
+  order: { label: 'Order', icon: FiPackage, tone: 'bg-primary-50 text-primary-700' },
+  payment: { label: 'Payment', icon: FiCreditCard, tone: 'bg-emerald-50 text-emerald-700' },
+  promotion: { label: 'Offer', icon: FiTag, tone: 'bg-amber-50 text-amber-700' },
+  system: { label: 'Account', icon: FiBell, tone: 'bg-gray-100 text-gray-700' },
+};
+
+const getDayBucket = (value) => {
+  const date = new Date(value || 0);
+  if (Number.isNaN(date.getTime()) || date.getTime() === 0) return 'Earlier';
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return date.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+  });
+};
+
+const formatNotifTime = (value) => {
+  const date = new Date(value || 0);
+  if (Number.isNaN(date.getTime()) || date.getTime() === 0) return '';
+  return date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+};
+
+const getNotificationTarget = (n) => {
+  if (n?.actionUrl && String(n.actionUrl).startsWith('/')) return n.actionUrl;
+  const targetOrderId = n?.data?.orderId || n?.orderId;
+  if (targetOrderId) return `/orders/${targetOrderId}`;
+  const targetTicketId = n?.data?.ticketId || n?.ticketId;
+  if (targetTicketId) return `/help/${targetTicketId}`;
+  return '';
 };
 
 export const NotificationsPage = () => {
@@ -1362,238 +1392,319 @@ export const NotificationsPage = () => {
     return copy;
   }, [notifications, activeTab, typeFilter, sortBy]);
 
+  const groupedNotifications = useMemo(() => {
+    if (sortBy === 'type') {
+      const groups = [];
+      const byType = new Map();
+      filteredAndSorted.forEach((n) => {
+        const key = (NOTIFICATION_TYPE_META[n.type || 'system'] || NOTIFICATION_TYPE_META.system).label;
+        if (!byType.has(key)) {
+          const entry = { label: key, items: [] };
+          byType.set(key, entry);
+          groups.push(entry);
+        }
+        byType.get(key).items.push(n);
+      });
+      return groups;
+    }
+
+    const groups = [];
+    const byDay = new Map();
+    filteredAndSorted.forEach((n) => {
+      const label = getDayBucket(n.createdAt);
+      if (!byDay.has(label)) {
+        const entry = { label, items: [] };
+        byDay.set(label, entry);
+        groups.push(entry);
+      }
+      byDay.get(label).items.push(n);
+    });
+    return groups;
+  }, [filteredAndSorted, sortBy]);
+
   const openNotification = (n) => {
     const id = n._id || n.id;
     if (!n.isRead) markAsRead(id);
-    const targetOrderId = n.data?.orderId || n.orderId;
-    const targetTicketId = n.data?.ticketId || n.ticketId;
-    if (n.actionUrl && String(n.actionUrl).startsWith('/')) navigate(n.actionUrl);
-    else if (targetOrderId) navigate(`/orders/${targetOrderId}`);
-    else if (targetTicketId) navigate(`/help/${targetTicketId}`);
+    const target = getNotificationTarget(n);
+    if (target) navigate(target);
   };
+
+  const unreadBadgeText = unreadCount > 0 ? `${unreadCount} unread` : 'All caught up';
 
   return (
     <CustomerPortalLayout activeKey="notifications" pageTitle="Notifications">
-      <div className="space-y-5">
-        {/* Clean Header */}
-        <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="space-y-4">
+        {/* Desktop Header (mobile uses sticky/top PageHeader "Notifications" to avoid duplicate titles) */}
+        <div className="hidden md:flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <PortalHeading className="text-xl sm:text-2xl font-semibold text-gray-900 tracking-tight">
+            <PortalHeading className="text-2xl font-semibold text-gray-900 tracking-tight">
               Notifications
             </PortalHeading>
-            <p className="text-xs sm:text-sm text-gray-500 mt-0.5 tabular-nums">
-              {notifications.length} total · {unreadCount} unread updates on orders, payments &amp; account activity
-            </p>
+            <p className="text-sm text-gray-500 mt-0.5 tabular-nums">{unreadBadgeText}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
+            {unreadCount > 0 && (
+              <Button size="sm" variant="tonal" icon={FiCheck} onClick={() => markAllAsRead()}>
+                Mark all read
+              </Button>
+            )}
             <IconButton
               icon={FiRefreshCw}
               label="Refresh notifications"
               size={36}
-              className="bg-white border border-gray-200"
+              className="bg-white border border-gray-200 hover:bg-gray-50"
               onClick={() => fetchNotifications(1)}
             />
-            {unreadCount > 0 && (
-              <Button size="sm" variant="dark" onClick={() => markAllAsRead()}>
-                Mark all as read
-              </Button>
-            )}
           </div>
         </div>
 
-        {/* Underline Tabs + Sort Toolbar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-200/90 pb-0">
-          <div className="flex items-center gap-6" role="group" aria-label="Filter notifications by read state">
-            <button
-              type="button"
-              onClick={() => setActiveTab('all')}
-              className={cx(
-                'inline-flex items-center gap-1.5 pb-3 border-b-2 text-[13.5px] whitespace-nowrap transition-colors -mb-px',
-                activeTab === 'all'
-                  ? 'border-gray-900 text-gray-900 font-semibold'
-                  : 'border-transparent text-gray-500 hover:text-gray-900 font-medium',
-              )}
-            >
-              <span>All</span>
-              <span className={cx('text-xs tabular-nums', activeTab === 'all' ? 'text-gray-900' : 'text-gray-400')}>
-                ({notifications.length})
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('unread')}
-              className={cx(
-                'inline-flex items-center gap-1.5 pb-3 border-b-2 text-[13.5px] whitespace-nowrap transition-colors -mb-px',
-                activeTab === 'unread'
-                  ? 'border-gray-900 text-gray-900 font-semibold'
-                  : 'border-transparent text-gray-500 hover:text-gray-900 font-medium',
-              )}
-            >
-              <span>Unread</span>
-              <span className={cx('text-xs tabular-nums', activeTab === 'unread' ? 'text-gray-900' : 'text-gray-400')}>
-                ({unreadCount || 0})
-              </span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 pb-2.5">
-            <label htmlFor="notif-sort" className="text-xs font-medium text-gray-500 whitespace-nowrap">
-              Sort by
-            </label>
-            <select
-              id="notif-sort"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="h-9 rounded-xl border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-800 focus:border-gray-900 focus:outline-none"
-            >
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="unread">Unread first</option>
-              <option value="type">Category</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Category Filter Pills */}
-        {availableTypes.length > 1 && (
-          <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide" role="group" aria-label="Filter by category">
-            <button
-              type="button"
-              onClick={() => setTypeFilter('all')}
-              className={cx(
-                'h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors',
-                typeFilter === 'all' ? 'bg-gray-900 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50',
-              )}
-            >
-              All categories
-            </button>
-            {availableTypes.map((type) => {
-              const meta = NOTIFICATION_TYPE_META[type] || NOTIFICATION_TYPE_META.system;
-              const selected = typeFilter === type;
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setTypeFilter(type)}
-                  className={cx(
-                    'h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors',
-                    selected ? 'bg-gray-900 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50',
-                  )}
-                >
-                  {meta.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {isLoading && !notifications.length ? (
-          <div className="space-y-3">
-            {[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-2xl" />)}
-          </div>
-        ) : !filteredAndSorted.length ? (
-          <div className="bg-white rounded-2xl border border-gray-200/90 p-6">
-            <EmptyState
-              icon={FiBell}
-              title={activeTab === 'unread' ? 'No unread notifications' : 'You’re all caught up'}
-              body={
-                typeFilter !== 'all'
-                  ? 'No notifications match this category filter.'
-                  : 'Order status updates, dispatch notices, and support replies will appear here.'
-              }
-              action={
-                (activeTab !== 'all' || typeFilter !== 'all') && (
-                  <Button
-                    variant="outlined"
-                    onClick={() => {
-                      setActiveTab('all');
-                      setTypeFilter('all');
-                    }}
-                  >
-                    Show all notifications
-                  </Button>
-                )
-              }
-            />
-          </div>
-        ) : (
-          <div className="bg-white rounded-2xl border border-gray-200/90 divide-y divide-gray-100 overflow-hidden">
-            {filteredAndSorted.map((n) => {
-              const id = n._id || n.id;
-              const typeKey = n.type || 'system';
-              const meta = NOTIFICATION_TYPE_META[typeKey] || NOTIFICATION_TYPE_META.system;
-              const TypeIcon = meta.icon;
-              return (
-                <div
-                  key={id}
-                  className={cx(
-                    'flex items-start gap-3.5 p-4 sm:p-5 transition-colors min-w-0',
-                    !n.isRead ? 'bg-primary-50/25' : 'bg-white hover:bg-gray-50/70',
-                  )}
-                >
-                  <div
+        {/* Unified Notification Inbox Container */}
+        <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200/90 overflow-hidden">
+          {/* Single Compact Toolbar */}
+          <div className="px-4 sm:px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-1.5" role="group" aria-label="Filter notifications by read state">
+              <button
+                type="button"
+                onClick={() => setActiveTab('all')}
+                className={cx(
+                  'h-8 px-3 rounded-full text-xs font-semibold transition-colors tabular-nums',
+                  activeTab === 'all'
+                    ? 'bg-gray-900 text-white'
+                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                )}
+              >
+                All ({notifications.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('unread')}
+                className={cx(
+                  'h-8 px-3 rounded-full text-xs font-semibold transition-colors tabular-nums inline-flex items-center gap-1.5',
+                  activeTab === 'unread'
+                    ? 'bg-gray-900 text-white'
+                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                )}
+              >
+                <span>Unread</span>
+                {unreadCount > 0 && (
+                  <span
                     className={cx(
-                      'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5',
-                      !n.isRead ? 'bg-gray-900 text-white' : meta.tone,
+                      'px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none',
+                      activeTab === 'unread' ? 'bg-white/20 text-white' : 'bg-primary-100 text-primary-800',
                     )}
                   >
-                    <TypeIcon className="w-4 h-4" aria-hidden />
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 w-full sm:w-auto sm:ml-auto">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => markAllAsRead()}
+                  className="md:hidden mr-auto sm:mr-0 h-8 px-2.5 rounded-lg text-xs font-semibold text-primary-700 bg-primary-50/70 hover:bg-primary-50 transition-colors whitespace-nowrap"
+                >
+                  Mark all read
+                </button>
+              )}
+              <select
+                id="notif-sort"
+                aria-label="Sort notifications"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="h-8 rounded-lg border border-gray-200 bg-[#FAFAF8] px-2.5 text-xs font-medium text-gray-700 focus:border-primary-600 focus:outline-none"
+              >
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="unread">Unread first</option>
+                <option value="type">By category</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => fetchNotifications(1)}
+                aria-label="Refresh notifications"
+                className="md:hidden w-8 h-8 rounded-lg border border-gray-200 bg-[#FAFAF8] text-gray-600 hover:text-gray-900 inline-flex items-center justify-center"
+              >
+                <FiRefreshCw className={cx('w-3.5 h-3.5', isLoading && 'animate-spin')} />
+              </button>
+            </div>
+          </div>
+
+          {/* Category Filter Strip (only shown when multiple notification types exist) */}
+          {availableTypes.length > 1 && (
+            <div className="px-4 sm:px-5 py-2 border-b border-gray-100 bg-[#FAFAF8]/60 flex items-center gap-1.5 overflow-x-auto scrollbar-hide" role="group" aria-label="Filter by category">
+              <button
+                type="button"
+                onClick={() => setTypeFilter('all')}
+                className={cx(
+                  'h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors',
+                  typeFilter === 'all' ? 'bg-primary-600 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:text-gray-900',
+                )}
+              >
+                All updates
+              </button>
+              {availableTypes.map((type) => {
+                const meta = NOTIFICATION_TYPE_META[type] || NOTIFICATION_TYPE_META.system;
+                const selected = typeFilter === type;
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => setTypeFilter(type)}
+                    className={cx(
+                      'h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors',
+                      selected ? 'bg-primary-600 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:text-gray-900',
+                    )}
+                  >
+                    {meta.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* List Body */}
+          {isLoading && !notifications.length ? (
+            <div className="p-4 sm:p-5 space-y-3">
+              {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 rounded-xl" />)}
+            </div>
+          ) : !filteredAndSorted.length ? (
+            <div className="p-6">
+              <EmptyState
+                icon={FiBell}
+                title={activeTab === 'unread' ? 'No unread updates' : 'No notifications yet'}
+                body={
+                  typeFilter !== 'all'
+                    ? 'Nothing matches the selected category.'
+                    : 'Order confirmations, dispatch updates, and support messages will show up here.'
+                }
+                action={
+                  (activeTab !== 'all' || typeFilter !== 'all') && (
+                    <Button
+                      variant="outlined"
+                      size="sm"
+                      onClick={() => {
+                        setActiveTab('all');
+                        setTypeFilter('all');
+                      }}
+                    >
+                      Clear filters
+                    </Button>
+                  )
+                }
+              />
+            </div>
+          ) : (
+            <div>
+              {groupedNotifications.map((group) => (
+                <div key={group.label}>
+                  <div className="px-4 sm:px-5 py-2 bg-[#FAFAF8] border-y border-gray-100 first:border-t-0 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                      {group.label}
+                    </span>
                   </div>
 
-                  <button
-                    type="button"
-                    className="flex-1 min-w-0 text-left"
-                    onClick={() => openNotification(n)}
-                  >
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[10px] font-semibold uppercase tracking-wide">
-                        {meta.label}
-                      </span>
-                      {!n.isRead && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary-700">
-                          <span className="w-1.5 h-1.5 rounded-full bg-primary-600" aria-hidden />
-                          New
-                        </span>
-                      )}
-                      <span className="text-[11px] text-gray-500 ml-auto tabular-nums">
-                        {formatDate(n.createdAt, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
-                      </span>
-                    </div>
+                  <div className="divide-y divide-gray-100">
+                    {group.items.map((n) => {
+                      const id = n._id || n.id;
+                      const typeKey = n.type || 'system';
+                      const meta = NOTIFICATION_TYPE_META[typeKey] || NOTIFICATION_TYPE_META.system;
+                      const TypeIcon = meta.icon;
+                      const target = getNotificationTarget(n);
+                      const timeLabel = formatNotifTime(n.createdAt);
 
-                    <p className={cx('mt-1.5 text-sm break-words leading-snug', n.isRead ? 'text-gray-800 font-medium' : 'text-gray-900 font-semibold')}>
-                      {n.title}
-                    </p>
-                    {n.message && <p className="mt-1 text-xs sm:text-[13px] text-gray-600 leading-relaxed break-words">{n.message}</p>}
-                  </button>
+                      return (
+                        <div
+                          key={id}
+                          className={cx(
+                            'group relative flex items-start gap-3 sm:gap-3.5 px-4 sm:px-5 py-3.5 sm:py-4 transition-colors min-w-0',
+                            !n.isRead ? 'bg-primary-50/35 hover:bg-primary-50/55' : 'bg-white hover:bg-gray-50/80',
+                          )}
+                        >
+                          <div className="relative flex-shrink-0 mt-0.5">
+                            <span className={cx('w-9 h-9 rounded-full flex items-center justify-center', meta.tone)}>
+                              <TypeIcon className="w-4 h-4" aria-hidden />
+                            </span>
+                            {!n.isRead && (
+                              <span
+                                className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary-600 ring-2 ring-white"
+                                aria-label="Unread"
+                              />
+                            )}
+                          </div>
 
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    {!n.isRead && (
-                      <button
-                        type="button"
-                        onClick={() => markAsRead(id)}
-                        className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-primary-700 hover:bg-primary-50 transition-colors whitespace-nowrap"
-                      >
-                        Mark read
-                      </button>
-                    )}
-                    <IconButton
-                      icon={FiX}
-                      label="Dismiss"
-                      size={30}
-                      className="text-gray-400 hover:text-gray-700"
-                      onClick={() => removeNotification(id)}
-                    />
+                          <div className="flex-1 min-w-0">
+                            <button
+                              type="button"
+                              className="w-full text-left block min-w-0"
+                              onClick={() => openNotification(n)}
+                            >
+                              <div className="flex items-baseline justify-between gap-3">
+                                <p className={cx('text-sm leading-5 break-words min-w-0', !n.isRead ? 'font-semibold text-gray-900' : 'font-medium text-gray-900')}>
+                                  {n.title}
+                                </p>
+                                {timeLabel && (
+                                  <span className="text-[11px] text-gray-400 tabular-nums whitespace-nowrap flex-shrink-0">
+                                    {timeLabel}
+                                  </span>
+                                )}
+                              </div>
+                              {n.message && (
+                                <p className="mt-1 text-[13px] text-gray-600 leading-relaxed break-words">
+                                  {n.message}
+                                </p>
+                              )}
+                            </button>
+
+                            <div className="mt-2 flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                {target && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openNotification(n)}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-primary-700 hover:text-primary-800"
+                                  >
+                                    <span>View details</span>
+                                    <FiChevronRight className="w-3.5 h-3.5" aria-hidden />
+                                  </button>
+                                )}
+                                {!n.isRead && (
+                                  <button
+                                    type="button"
+                                    onClick={() => markAsRead(id)}
+                                    className="text-xs font-medium text-gray-500 hover:text-gray-900 transition-colors"
+                                  >
+                                    Mark as read
+                                  </button>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                aria-label="Delete notification"
+                                onClick={() => removeNotification(id)}
+                                className="w-7 h-7 -mr-1 rounded-lg text-gray-400 hover:text-discount-600 hover:bg-discount-50 inline-flex items-center justify-center transition-colors sm:opacity-75 sm:group-hover:opacity-100"
+                              >
+                                <FiTrash2 className="w-3.5 h-3.5" aria-hidden />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
 
         {hasMore && notifications.length > 0 && (
-          <div className="pt-2 flex justify-center">
+          <div className="pt-1 flex justify-center">
             <Button variant="outlined" size="sm" loading={isLoading} onClick={() => fetchNotifications(page + 1)}>
-              Load older notifications
+              Load earlier updates
             </Button>
           </div>
         )}
