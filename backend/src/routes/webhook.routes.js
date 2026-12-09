@@ -15,7 +15,9 @@ const sameSecret = (a, b) => {
 // (Shiprocket rejects URLs containing "shiprocket", "sr" or "kr", hence the neutral path.)
 router.post('/courier', async (req, res) => {
     const expected = process.env.SHIPROCKET_WEBHOOK_TOKEN;
-    if (!expected || !sameSecret(req.get('x-api-key'), expected)) {
+    // Shiprocket sends the token as x-api-key or Authorization, depending on the panel setting.
+    const sent = req.get('x-api-key') || String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (!expected || !sameSecret(sent, expected)) {
         return res.status(401).json({ success: false, message: 'Invalid token.' });
     }
     try {
