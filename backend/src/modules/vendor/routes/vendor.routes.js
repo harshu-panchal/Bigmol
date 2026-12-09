@@ -45,7 +45,7 @@ import {
     manualDeliverySchema,
     completeManualDeliverySchema,
 } from '../validators/delivery.validator.js';
-import { uploadSingle, uploadMultiple } from '../../../middlewares/upload.js';
+import { uploadSingle, uploadMultiple, uploadDeliveryDocuments } from '../../../middlewares/upload.js';
 
 const router = Router();
 const vendorAuth = [authenticate, authorize('vendor'), enforceAccountStatus];
@@ -90,9 +90,10 @@ router.post('/orders/:id/manual-delivery/resend-pickup-otp', ...vendorAuth, orde
 
 // Seller Delivery Boys (for Manual Delivery)
 router.get('/delivery-boys', ...vendorAuth, validate(vendorDeliveryListQuerySchema, 'query'), deliveryController.getVendorDeliveryBoys);
-router.post('/delivery-boys', ...vendorAuth, validate(createVendorDeliveryBoySchema), deliveryController.createVendorDeliveryBoy);
+const riderDocs = uploadDeliveryDocuments([{ name: 'drivingLicense', maxCount: 1 }, { name: 'aadharCard', maxCount: 1 }]);
+router.post('/delivery-boys', ...vendorAuth, ...riderDocs, validate(createVendorDeliveryBoySchema), deliveryController.createVendorDeliveryBoy);
 router.get('/delivery-boys/:id', ...vendorAuth, validate(vendorDeliveryBoyIdParamSchema, 'params'), deliveryController.getVendorDeliveryBoyById);
-router.put('/delivery-boys/:id', ...vendorAuth, validate(vendorDeliveryBoyIdParamSchema, 'params'), validate(updateVendorDeliveryBoySchema), deliveryController.updateVendorDeliveryBoy);
+router.put('/delivery-boys/:id', ...vendorAuth, ...riderDocs, validate(vendorDeliveryBoyIdParamSchema, 'params'), validate(updateVendorDeliveryBoySchema), deliveryController.updateVendorDeliveryBoy);
 router.patch('/delivery-boys/:id/status', ...vendorAuth, validate(vendorDeliveryBoyIdParamSchema, 'params'), validate(updateVendorDeliveryStatusSchema), deliveryController.updateVendorDeliveryBoyStatus);
 router.delete('/delivery-boys/:id', ...vendorAuth, validate(vendorDeliveryBoyIdParamSchema, 'params'), deliveryController.deleteVendorDeliveryBoy);
 

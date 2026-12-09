@@ -131,11 +131,21 @@ async function runCustomerPanelTestSuite() {
     testProductId = String(product._id);
     initialStock = product.stockQuantity;
 
-    // Ensure active coupon exists
-    let coupon = await Coupon.findOne({ isActive: true });
+    // Ensure a currently active, unexpired coupon exists for cartTotal = 2499
+    const now = new Date();
+    let createdTestCoupon = false;
+    let coupon = await Coupon.findOne({
+      isActive: true,
+      minOrderValue: { $lte: 2499 },
+      $and: [
+        { $or: [{ startsAt: null }, { startsAt: { $lte: now } }] },
+        { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+        { $or: [{ usageLimit: null }, { $expr: { $lt: ['$usedCount', '$usageLimit'] } }] },
+      ],
+    });
     if (!coupon) {
       coupon = await Coupon.create({
-        code: 'SAVE10CUST',
+        code: `SAVE10E2E_${Date.now().toString().slice(-4)}`,
         name: 'Customer 10% Off',
         type: 'percentage',
         value: 10,
@@ -143,6 +153,7 @@ async function runCustomerPanelTestSuite() {
         maxDiscount: 500,
         isActive: true,
       });
+      createdTestCoupon = true;
     }
 
     // Ensure ticket type exists
@@ -762,12 +773,15 @@ async function runCustomerPanelTestSuite() {
       'Fetch customer returns history'
     );
 
-    // Clean up address and product created during test
+    // Clean up address, product, and temporary coupon created during test
     if (testAddressId) {
       await request(`/api/user/addresses/${testAddressId}`, { method: 'DELETE', headers: authHeaders });
     }
     if (testProductId) {
       await Product.findByIdAndDelete(testProductId);
+    }
+    if (createdTestCoupon && coupon?._id) {
+      await Coupon.findByIdAndDelete(coupon._id);
     }
 
   } catch (err) {

@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   FiBell,
-  FiCamera,
   FiChevronRight,
   FiCreditCard,
   FiEye,
@@ -21,13 +20,11 @@ import {
   FiTrash2,
   FiEdit3,
   FiShield,
-  FiCheckCircle,
   FiArrowRight,
   FiPhone,
   FiMail,
   FiCopy,
   FiCheck,
-  FiStar,
   FiPlus,
   FiUser,
 } from 'react-icons/fi';
@@ -38,7 +35,7 @@ import { useOrderStore } from '../../shared/store/orderStore';
 import { useCartStore } from '../../shared/store/useStore';
 import { useUserNotificationStore } from '../../modules/UserApp/store/userNotificationStore';
 import { formatPrice } from '../../shared/utils/helpers';
-import { customerOrderStatus, formatDate } from '../lib/catalog';
+import { customerOrderStatus, formatDate, hasVariants } from '../lib/catalog';
 import { useRealtimeStream } from '../../shared/utils/realtime';
 import { AddressForm, AddressSummary, EMPTY_ADDRESS, OrderStamp, validateAddress } from '../components/Blocks';
 import { Button, EmptyState, IconButton, Input, PortalHeading, Sheet, Skeleton, cx } from '../ui';
@@ -59,26 +56,22 @@ const copyText = (text, label) => {
 
 export const AccountPage = () => {
   const navigate = useNavigate();
-  const { user, logout, updateProfile, changePassword, uploadProfileAvatar } = useAuthStore();
+  const { user, logout, updateProfile } = useAuthStore();
   const wishCount = useWishlistStore((s) => s.getItemCount());
   const wishlistOn = useFeature('wishlistEnabled');
   const { addresses, fetchAddresses, hasFetched: addressesHasFetched } = useAddressStore();
-  const { fetchUserOrders, getAllOrders, hasFetched: ordersHasFetched } = useOrderStore();
+  const { fetchUserOrders, getAllOrders, orderPagination, hasFetched: ordersHasFetched } = useOrderStore();
   const ensureHydrated = useUserNotificationStore((s) => s.ensureHydrated);
   const unreadCount = useUserNotificationStore((s) => s.unreadCount);
-  const fileRef = useRef(null);
 
   const [profile, setProfile] = useState({ name: user?.name || '', phone: user?.phone || '' });
-  const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
   const [savingProfile, setSavingProfile] = useState(false);
-  const [savingPw, setSavingPw] = useState(false);
-  const [sheet, setSheet] = useState(null);
-  const [copiedId, setCopiedId] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
 
   useEffect(() => {
     ensureHydrated?.();
     if (user?.id) {
-      if (!ordersHasFetched) fetchUserOrders(1, 10).catch(() => null);
+      if (!ordersHasFetched) fetchUserOrders(1, 20).catch(() => null);
       if (!addressesHasFetched) fetchAddresses().catch(() => null);
     }
   }, [ensureHydrated, user?.id, ordersHasFetched, addressesHasFetched, fetchUserOrders, fetchAddresses]);
@@ -86,7 +79,7 @@ export const AccountPage = () => {
   useRealtimeStream(
     'user',
     () => {
-      if (user?.id) fetchUserOrders(1, 10).catch(() => null);
+      if (user?.id) fetchUserOrders(1, 20).catch(() => null);
     },
     { enabled: Boolean(user?.id) },
   );
@@ -96,16 +89,37 @@ export const AccountPage = () => {
   }, [user?.name, user?.phone]);
 
   const allOrders = getAllOrders(user?.id || null);
+  const ordersTotal = Math.max(Number(orderPagination?.total || 0), allOrders.length);
   const recentOrder = allOrders?.[0] || null;
+  const recentOrderStatus = recentOrder ? customerOrderStatus(recentOrder) : null;
+  const recentOrderOtp = recentOrder
+    ? recentOrder.deliveryCode || (recentOrder.vendorItems || []).find((g) => g.deliveryCode)?.deliveryCode
+    : null;
+  const recentOrderCta =
+    recentOrderStatus === 'awaiting_payment'
+      ? 'Complete payment'
+      : ['pending', 'confirmed', 'processing', 'shipped', 'out_for_delivery'].includes(recentOrderStatus)
+        ? 'Track shipment'
+        : 'View order details';
+
   const defaultAddress = addresses?.find((a) => a.isDefault) || addresses?.[0] || null;
+  const returnedCount = allOrders.filter((o) => customerOrderStatus(o) === 'returned').length;
+  const inProgressCount = allOrders.filter((o) =>
+    ['awaiting_payment', 'pending', 'confirmed', 'processing', 'shipped', 'out_for_delivery'].includes(
+      customerOrderStatus(o),
+    ),
+  ).length;
+
+  const firstName = user?.name ? user.name.split(' ')[0] : 'Shopper';
+  const initial = (user?.name || 'U').trim().charAt(0).toUpperCase();
 
   const saveProfile = async () => {
     if (!profile.name.trim()) return toast.error('Enter your name');
     setSavingProfile(true);
     try {
-      await updateProfile({ name: profile.name.trim(), phone: profile.phone.trim() });
+      await updateProfile({ name: profile.name.trim(), ...(user?.phone ? {} : { phone: profile.phone.trim() }) });
       toast.success('Profile details updated');
-      setSheet(null);
+      setEditProfileOpen(false);
     } catch (err) {
       toast.error(err.message || 'Could not save your details');
     } finally {
@@ -113,620 +127,666 @@ export const AccountPage = () => {
     }
   };
 
-  const savePassword = async () => {
-    if (!pw.current) return toast.error('Enter your current password');
-    if (pw.next.length < 6) return toast.error('Use at least 6 characters');
-    if (pw.next !== pw.confirm) return toast.error('New passwords don’t match');
-    setSavingPw(true);
-    try {
-      await changePassword(pw.current, pw.next);
-      toast.success('Password changed successfully');
-      setPw({ current: '', next: '', confirm: '' });
-      setSheet(null);
-    } catch (err) {
-      toast.error(err.message || 'Could not change the password');
-    } finally {
-      setSavingPw(false);
-    }
-  };
-
-  const onAvatar = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
-      return toast.error('Use a JPEG, PNG, WEBP or GIF image');
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      return toast.error('Images must be 5 MB or smaller');
-    }
-    try {
-      await uploadProfileAvatar(file);
-      toast.success('Photo updated successfully');
-    } catch (err) {
-      toast.error(err?.message || 'Could not upload the photo');
-    }
-  };
-
-  const copyUserId = () => {
-    if (user?.id) {
-      copyText(user.id, 'Customer ID copied');
-      setCopiedId(true);
-      setTimeout(() => setCopiedId(false), 2000);
-    }
-  };
-
-  const firstName = user?.name ? user.name.split(' ')[0] : 'Shopper';
-  const returnedCount = allOrders.filter((o) => customerOrderStatus(o) === 'returned').length;
-
   const handleMobileLogout = () => {
     logout();
     toast.success('Signed out of your account');
     navigate('/home');
   };
 
-  const mobileAccountRows = [
-    {
-      key: 'edit-profile',
-      label: 'Profile Details',
-      subtitle: 'Name & phone number',
-      icon: FiUser,
-      onClick: () => setSheet('profile'),
-    },
+  const quickShortcuts = [
     {
       key: 'orders',
-      label: 'My Orders',
-      subtitle: 'Track, view details & invoices',
-      icon: FiPackage,
+      label: 'Orders',
+      hint: `${ordersTotal} ${ordersTotal === 1 ? 'order' : 'orders'}`,
       to: '/orders',
-      badge: allOrders.length || null,
+      icon: FiPackage,
+      tone: 'bg-primary-50 text-primary-700',
     },
-    {
-      key: 'returns',
-      label: 'Returns & Refunds',
-      subtitle: 'View returned orders & status',
-      icon: FiRotateCcw,
-      to: '/orders?tab=returned',
-      badge: returnedCount || null,
-    },
-    wishlistOn && {
-      key: 'wishlist',
-      label: 'Saved Wishlist',
-      subtitle: 'Products saved for later',
-      icon: FiHeart,
-      to: '/wishlist',
-      badge: wishCount || null,
-    },
+    wishlistOn
+      ? {
+          key: 'wishlist',
+          label: 'Wishlist',
+          hint: `${wishCount || 0} saved`,
+          to: '/wishlist',
+          icon: FiHeart,
+          tone: 'bg-rose-50 text-rose-600',
+        }
+      : {
+          key: 'returns',
+          label: 'Returns',
+          hint: returnedCount > 0 ? `${returnedCount} returned` : 'View returns',
+          to: '/orders?tab=returned',
+          icon: FiRotateCcw,
+          tone: 'bg-amber-50 text-amber-700',
+        },
     {
       key: 'addresses',
-      label: 'Delivery Addresses',
-      subtitle: 'Manage shipping locations',
-      icon: FiMapPin,
+      label: 'Addresses',
+      hint: `${addresses?.length || 0} saved`,
       to: '/addresses',
-      badge: addresses?.length || null,
+      icon: FiMapPin,
+      tone: 'bg-amber-50 text-amber-700',
     },
+    {
+      key: 'help',
+      label: 'Help',
+      hint: 'FAQs & support',
+      to: '/help',
+      icon: FiHelpCircle,
+      tone: 'bg-gray-100 text-gray-700',
+    },
+  ];
+
+  const accountMenuRows = [
     {
       key: 'notifications',
       label: 'Notifications',
       subtitle: 'Order & account alerts',
       icon: FiBell,
       to: '/notifications',
-      badge: unreadCount ? `${unreadCount} new` : null,
-      badgeTone: 'amber',
+      badge: unreadCount > 0 ? `${unreadCount} new` : null,
+      badgeTone: 'primary',
+    },
+    wishlistOn && {
+      key: 'returns',
+      label: 'Returns & Refunds',
+      subtitle: 'Returns & refund status',
+      icon: FiRotateCcw,
+      to: '/orders?tab=returned',
+      badge: returnedCount > 0 ? returnedCount : null,
+    },
+    {
+      key: 'edit-profile',
+      label: 'Profile Details',
+      subtitle: user?.phone ? 'Name & phone number' : 'Add phone number & update name',
+      icon: FiUser,
+      onClick: () => setEditProfileOpen(true),
     },
     {
       key: 'password',
       label: 'Password & Security',
-      subtitle: 'Change password & account safety',
+      subtitle: 'Change password & active session',
       icon: FiShield,
       to: '/security',
     },
+  ].filter(Boolean);
+
+  const summaryMetrics = [
     {
-      key: 'help',
-      label: 'Help & Support',
-      subtitle: 'Tickets, FAQs & support desk',
-      icon: FiHelpCircle,
-      to: '/help',
+      key: 'orders',
+      label: 'Orders & Shipments',
+      value: ordersTotal,
+      hint: inProgressCount > 0 ? `${inProgressCount} in progress` : 'View order history',
+      to: '/orders',
+      icon: FiPackage,
+      tone: 'bg-primary-50 text-primary-700',
+    },
+    wishlistOn && {
+      key: 'wishlist',
+      label: 'Saved Wishlist',
+      value: wishCount || 0,
+      hint: wishCount > 0 ? 'Ready for later' : 'Browse saved goods',
+      to: '/wishlist',
+      icon: FiHeart,
+      tone: 'bg-rose-50 text-rose-600',
+    },
+    {
+      key: 'addresses',
+      label: 'Delivery Addresses',
+      value: addresses?.length || 0,
+      hint: defaultAddress ? 'Default destination set' : 'Add shipping address',
+      to: '/addresses',
+      icon: FiMapPin,
+      tone: 'bg-amber-50 text-amber-700',
+    },
+    {
+      key: 'notifications',
+      label: 'Unread Alerts',
+      value: unreadCount || 0,
+      hint: unreadCount > 0 ? 'Order & account updates' : 'All caught up',
+      to: '/notifications',
+      icon: FiBell,
+      tone: 'bg-emerald-50 text-emerald-700',
     },
   ].filter(Boolean);
 
   return (
     <CustomerPortalLayout activeKey="profile" pageTitle="My Account">
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        className="hidden"
-        onChange={onAvatar}
-      />
-
-      {/* Mobile & Tablet (< lg): Clean vertical list menu when clicking Account */}
+      {/* Mobile & Tablet (< lg) */}
       <div className="lg:hidden space-y-4">
-        <div className="bg-white rounded-2xl p-4 border border-gray-200/90 flex items-center gap-3.5">
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="relative w-14 h-14 rounded-full bg-gray-100 text-gray-800 text-lg font-bold flex items-center justify-center overflow-hidden group border border-gray-200 flex-shrink-0"
-            title="Change avatar"
-          >
-            {user?.avatar ? (
-              <img src={user.avatar} alt="" className="w-full h-full object-cover" />
-            ) : (
-              (user?.name || 'U').charAt(0).toUpperCase()
-            )}
-            <span className="absolute inset-0 bg-gray-950/45 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-              <FiCamera className="w-4 h-4" />
-            </span>
-          </button>
-          <div className="min-w-0 flex-1">
-            <p className="text-base font-semibold text-gray-900 truncate">{user?.name || firstName}</p>
-            <p className="text-xs text-gray-500 truncate mt-0.5">{user?.email}</p>
-            {user?.phone && <p className="text-xs text-gray-500 truncate mt-0.5">{user.phone}</p>}
-          </div>
-        </div>
-
-        <nav className="bg-white rounded-2xl border border-gray-200/90 divide-y divide-gray-100 overflow-hidden" aria-label="Account sections">
-          {mobileAccountRows.map((row) => {
-            const Icon = row.icon;
-            const inner = (
-              <>
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <span className="w-9 h-9 rounded-xl bg-gray-100 text-gray-700 flex items-center justify-center flex-shrink-0">
-                    <Icon className="w-4 h-4" aria-hidden />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-gray-900 truncate">{row.label}</p>
-                    <p className="text-xs text-gray-500 truncate mt-0.5">{row.subtitle}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  {row.badge && (
-                    <span
-                      className={cx(
-                        'px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums',
-                        row.badgeTone === 'amber'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-gray-100 text-gray-700',
-                      )}
-                    >
-                      {row.badge}
-                    </span>
-                  )}
-                  <FiChevronRight className="w-4 h-4 text-gray-400" aria-hidden />
-                </div>
-              </>
-            );
-
-            return row.to ? (
-              <Link
-                key={row.key}
-                to={row.to}
-                className="flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-gray-50 active:bg-gray-100/70 transition-colors"
-              >
-                {inner}
-              </Link>
-            ) : (
-              <button
-                key={row.key}
-                type="button"
-                onClick={row.onClick}
-                className="w-full text-left flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-gray-50 active:bg-gray-100/70 transition-colors"
-              >
-                {inner}
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={handleMobileLogout}
-            className="w-full text-left flex items-center justify-between gap-3 px-4 py-3.5 text-discount-600 hover:bg-discount-50/70 active:bg-discount-50 transition-colors"
-          >
-            <div className="flex items-center gap-3.5 min-w-0">
-              <span className="w-9 h-9 rounded-xl bg-discount-50 text-discount-600 flex items-center justify-center flex-shrink-0">
-                <FiLogOut className="w-4 h-4" aria-hidden />
-              </span>
-              <span className="text-sm font-medium">Sign Out</span>
+        {/* Identity Header */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200/90 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-primary-50 text-primary-700 text-lg sm:text-xl font-bold flex items-center justify-center border border-primary-100 flex-shrink-0" aria-hidden>
+              {initial}
             </div>
-            <FiChevronRight className="w-4 h-4 text-discount-400" aria-hidden />
-          </button>
-        </nav>
-      </div>
 
-      {/* Desktop (lg+): Full Account Overview Dashboard */}
-      <div className="hidden lg:block space-y-6">
-        {/* 1. Hero Identity Banner — strictly overflow-hidden, wraps cleanly at every width */}
-        <div className="bg-gray-900 rounded-2xl sm:rounded-3xl p-5 sm:p-7 text-white relative overflow-hidden">
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
-              <div className="relative flex-shrink-0">
+            <div className="min-w-0 flex-1">
+              <p className="text-base sm:text-lg font-semibold text-gray-900 truncate">{user?.name || firstName}</p>
+              <p className="text-xs sm:text-sm text-gray-500 truncate mt-0.5">{user?.email}</p>
+              {user?.phone ? (
+                <p className="text-xs text-gray-600 truncate mt-0.5 tabular-nums">{user.phone}</p>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="relative w-16 h-16 sm:w-[4.5rem] sm:h-[4.5rem] rounded-full bg-primary-600 text-white text-xl sm:text-2xl font-bold flex items-center justify-center overflow-hidden group border-2 border-white/25 hover:border-white transition-colors"
-                  title="Change avatar"
+                  onClick={() => setEditProfileOpen(true)}
+                  className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary-700 hover:underline"
                 >
-                  {user?.avatar ? (
-                    <img src={user.avatar} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    (user?.name || 'U').charAt(0).toUpperCase()
-                  )}
-                  <span className="absolute inset-0 bg-gray-950/50 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                    <FiCamera className="w-5 h-5" />
-                  </span>
+                  <FiPlus className="w-3 h-3" aria-hidden />
+                  <span>Add phone number</span>
                 </button>
-                <span className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-gray-900" title="Online" />
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <PortalHeading className="text-lg sm:text-2xl font-bold tracking-tight break-words">
-                    Welcome back, {firstName}
-                  </PortalHeading>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 text-primary-200 border border-white/15 text-[11px] font-semibold">
-                    <FiStar className="w-3 h-3 text-amber-400 fill-amber-400" aria-hidden />
-                    <span>Club Member</span>
-                  </span>
-                </div>
-                <p className="text-xs sm:text-sm text-gray-200 truncate mt-1">
-                  {user?.email}{user?.phone ? ` · ${user.phone}` : ''}
-                </p>
-                <div className="mt-1.5 flex items-center gap-2 text-xs text-gray-300 font-mono">
-                  <span>ID: {user?.id?.slice(-8) || 'MEMBER'}</span>
-                  <button
-                    type="button"
-                    onClick={copyUserId}
-                    className="text-gray-300 hover:text-white transition-colors"
-                    aria-label="Copy customer ID"
-                  >
-                    {copiedId ? <FiCheck className="w-3.5 h-3.5 text-emerald-400" /> : <FiCopy className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
+          </div>
 
-            <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => setSheet('profile')}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold border border-white/15 transition-colors whitespace-nowrap"
-              >
-                <FiEdit3 className="w-3.5 h-3.5 text-primary-300" aria-hidden />
-                <span>Edit Profile</span>
-              </button>
+          <button
+            type="button"
+            onClick={() => setEditProfileOpen(true)}
+            className="h-8 px-3 rounded-full border border-gray-200 bg-[#FAFAF8] hover:bg-gray-100 text-xs font-semibold text-gray-700 flex-shrink-0 transition-colors"
+          >
+            Edit
+          </button>
+        </div>
+
+        {/* 2x2 Quick Shortcuts Grid (4-col on tablet sm+) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+          {quickShortcuts.map((item) => {
+            const Icon = item.icon;
+            return (
               <Link
-                to="/security"
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold border border-white/15 transition-colors whitespace-nowrap"
+                key={item.key}
+                to={item.to}
+                className="bg-white rounded-2xl p-2.5 xs:p-3.5 border border-gray-200/90 hover:border-primary-300 transition-colors flex items-center gap-2 xs:gap-3 min-w-0"
               >
-                <FiLock className="w-3.5 h-3.5 text-emerald-300" aria-hidden />
-                <span>Security</span>
+                <span className={cx('w-8 h-8 xs:w-9 xs:h-9 rounded-xl flex items-center justify-center flex-shrink-0', item.tone)}>
+                  <Icon className="w-4 h-4" aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13px] xs:text-sm font-semibold text-gray-900 truncate">{item.label}</p>
+                  <p className="text-[11px] text-gray-500 truncate tabular-nums">{item.hint}</p>
+                </div>
               </Link>
-            </div>
-          </div>
+            );
+          })}
         </div>
 
-        {/* 2. Four KPI Metric Cards */}
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-          <Link
-            to="/orders"
-            className="bg-white rounded-2xl p-3.5 sm:p-4 border border-gray-200/90 hover:border-primary-300 transition-colors flex flex-col justify-between h-full group min-w-0"
-          >
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="w-9 h-9 rounded-xl bg-primary-50 text-primary-600 flex items-center justify-center flex-shrink-0">
-                <FiPackage className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden />
-              </span>
-              <span className="text-[11px] font-semibold text-gray-500 group-hover:text-primary-600 flex items-center gap-0.5 flex-shrink-0">
-                View <FiChevronRight className="w-3 h-3" aria-hidden />
-              </span>
-            </div>
-            <div className="min-w-0">
-              <p className="text-xl sm:text-2xl font-bold text-gray-900 group-hover:text-primary-600 transition-colors tabular-nums">
-                {allOrders.length}
-              </p>
-              <p className="text-xs font-medium text-gray-500 mt-1 leading-tight line-clamp-2 break-words">Orders &amp; Shipments</p>
-            </div>
-          </Link>
-
-          <Link
-            to="/wishlist"
-            className="bg-white rounded-2xl p-3.5 sm:p-4 border border-gray-200/90 hover:border-rose-300 transition-colors flex flex-col justify-between h-full group min-w-0"
-          >
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center flex-shrink-0">
-                <FiHeart className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden />
-              </span>
-              <span className="text-[11px] font-semibold text-gray-500 group-hover:text-rose-600 flex items-center gap-0.5 flex-shrink-0">
-                Saved <FiChevronRight className="w-3 h-3" aria-hidden />
-              </span>
-            </div>
-            <div className="min-w-0">
-              <p className="text-xl sm:text-2xl font-bold text-gray-900 group-hover:text-rose-600 transition-colors tabular-nums">
-                {wishCount || 0}
-              </p>
-              <p className="text-xs font-medium text-gray-500 mt-1 leading-tight line-clamp-2 break-words">Saved In Wishlist</p>
-            </div>
-          </Link>
-
-          <Link
-            to="/addresses"
-            className="bg-white rounded-2xl p-3.5 sm:p-4 border border-gray-200/90 hover:border-amber-300 transition-colors flex flex-col justify-between h-full group min-w-0"
-          >
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
-                <FiMapPin className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden />
-              </span>
-              <span className="text-[11px] font-semibold text-gray-500 group-hover:text-amber-600 flex items-center gap-0.5 flex-shrink-0">
-                Manage <FiChevronRight className="w-3 h-3" aria-hidden />
-              </span>
-            </div>
-            <div className="min-w-0">
-              <p className="text-xl sm:text-2xl font-bold text-gray-900 group-hover:text-amber-600 transition-colors tabular-nums">
-                {addresses?.length || 0}
-              </p>
-              <p className="text-xs font-medium text-gray-500 mt-1 leading-tight line-clamp-2 break-words">Saved Addresses</p>
-            </div>
-          </Link>
-
-          <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-gray-200/90 flex flex-col justify-between h-full min-w-0">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
-                <FiShield className="w-4 h-4 sm:w-5 sm:h-5" />
-              </span>
-              <span className="inline-flex items-center text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full flex-shrink-0">
-                Active
-              </span>
-            </div>
-            <div className="min-w-0">
-              <p className="text-xl sm:text-2xl font-bold text-gray-900 truncate">Protected</p>
-              <p className="text-xs font-medium text-gray-500 mt-1 leading-tight line-clamp-2 break-words">Account &amp; Security</p>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Recent Order Spotlight & Default Destination */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
-          <div className="lg:col-span-7 bg-white rounded-2xl p-4 sm:p-6 border border-gray-200/90 flex flex-col justify-between min-w-0">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-gray-100">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary-600 flex items-center justify-center flex-shrink-0">
-                    <FiPackage className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-sm sm:text-base font-bold text-gray-900">Recent Order</h2>
-                    <p className="text-[11px] text-gray-500 truncate">Track current shipment or buy again</p>
+        {/* Latest Order Glance (+ Default Address side-by-side on tablet md+) */}
+        {(recentOrder || defaultAddress) && (
+          <div className={cx('grid grid-cols-1 gap-3', recentOrder && defaultAddress && 'md:grid-cols-2')}>
+            {recentOrder && (
+              <Link
+                to={`/orders/${recentOrder.orderId || recentOrder.id}`}
+                className="bg-white rounded-2xl p-4 border border-gray-200/90 hover:border-primary-300 transition-colors block min-w-0"
+              >
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                    Latest Order
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <OrderStamp status={recentOrderStatus} />
+                    <FiChevronRight className="w-4 h-4 text-gray-400" aria-hidden />
                   </div>
                 </div>
-                <Link to="/orders" className="text-xs font-bold text-primary-600 hover:underline inline-flex items-center gap-1 flex-shrink-0">
-                  View All <FiArrowRight className="w-3 h-3" />
+
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-[#FAF9F6] border border-gray-200/80 overflow-hidden flex items-center justify-center flex-shrink-0">
+                    {recentOrder.items?.[0]?.image ? (
+                      <img src={recentOrder.items[0].image} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      <FiShoppingBag className="w-4 h-4 text-gray-400" aria-hidden />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-gray-900 truncate">
+                      {recentOrder.items?.[0]?.name || `#${recentOrder.orderId || recentOrder.id}`}
+                    </p>
+                    <p className="text-xs text-gray-500 truncate mt-0.5 tabular-nums">
+                      {formatPrice(recentOrder.total || 0)} · {formatDate(recentOrder.createdAt || recentOrder.date)}
+                    </p>
+                  </div>
+                </div>
+
+                {recentOrderStatus === 'shipped' && recentOrderOtp && (
+                  <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-primary-800">Delivery OTP</span>
+                    <span className="font-mono font-bold tracking-widest text-primary-700">{recentOrderOtp}</span>
+                  </div>
+                )}
+              </Link>
+            )}
+
+            {defaultAddress && (
+              <Link
+                to="/addresses"
+                className={cx(
+                  'bg-white rounded-2xl p-4 border border-gray-200/90 hover:border-primary-300 transition-colors min-w-0',
+                  recentOrder ? 'hidden md:block' : 'block',
+                )}
+              >
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                    Default Address
+                  </span>
+                  <FiChevronRight className="w-4 h-4 text-gray-400" aria-hidden />
+                </div>
+                <p className="text-sm font-semibold text-gray-900 truncate">
+                  {defaultAddress.name || defaultAddress.label || 'Primary address'}
+                </p>
+                <p className="text-xs text-gray-500 mt-1 line-clamp-2">
+                  {[defaultAddress.address, defaultAddress.city, defaultAddress.state, defaultAddress.zipCode]
+                    .filter(Boolean)
+                    .join(', ')}
+                </p>
+              </Link>
+            )}
+          </div>
+        )}
+
+        {/* Grouped Account & Alerts List */}
+        <div className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden">
+          <div className="px-4 py-2.5 bg-[#FAFAF8] border-b border-gray-100">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+              Account &amp; Preferences
+            </span>
+          </div>
+          <nav className="divide-y divide-gray-100" aria-label="Account sections">
+            {accountMenuRows.map((row) => {
+              const Icon = row.icon;
+              const inner = (
+                <>
+                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <span className="w-9 h-9 rounded-xl bg-gray-100 text-gray-700 flex items-center justify-center flex-shrink-0">
+                      <Icon className="w-4 h-4" aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-gray-900 truncate">{row.label}</p>
+                      <p className="text-xs text-gray-500 truncate mt-0.5">{row.subtitle}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {row.badge && (
+                      <span
+                        className={cx(
+                          'px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums',
+                          row.badgeTone === 'primary'
+                            ? 'bg-primary-100 text-primary-800'
+                            : 'bg-gray-100 text-gray-700',
+                        )}
+                      >
+                        {row.badge}
+                      </span>
+                    )}
+                    <FiChevronRight className="w-4 h-4 text-gray-400" aria-hidden />
+                  </div>
+                </>
+              );
+
+              return row.to ? (
+                <Link
+                  key={row.key}
+                  to={row.to}
+                  className="flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-gray-50 active:bg-gray-100/70 transition-colors"
+                >
+                  {inner}
+                </Link>
+              ) : (
+                <button
+                  key={row.key}
+                  type="button"
+                  onClick={row.onClick}
+                  className="w-full text-left flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-gray-50 active:bg-gray-100/70 transition-colors"
+                >
+                  {inner}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Standalone Sign Out */}
+        <button
+          type="button"
+          onClick={handleMobileLogout}
+          className="w-full h-12 rounded-2xl bg-white border border-gray-200/90 text-sm font-semibold text-discount-600 hover:bg-discount-50/70 active:bg-discount-50 transition-colors inline-flex items-center justify-center gap-2"
+        >
+          <FiLogOut className="w-4 h-4" aria-hidden />
+          <span>Sign Out</span>
+        </button>
+      </div>
+
+      {/* Desktop (lg+): Clean Editorial Account Overview */}
+      <div className="hidden lg:block space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0">
+            <PortalHeading className="text-2xl font-semibold tracking-tight text-gray-900">
+              Account Overview
+            </PortalHeading>
+            <p className="mt-1 text-sm text-gray-500 flex flex-wrap items-center gap-x-2">
+              <span>{user?.name || firstName}</span>
+              <span aria-hidden>·</span>
+              {user?.phone ? (
+                <span className="tabular-nums">{user.phone}</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditProfileOpen(true)}
+                  className="font-medium text-primary-700 hover:underline"
+                >
+                  Add phone number
+                </button>
+              )}
+            </p>
+          </div>
+          <Button variant="outlined" size="sm" icon={FiEdit3} onClick={() => setEditProfileOpen(true)}>
+            Edit Profile
+          </Button>
+        </div>
+
+        {/* Live Summary Strip */}
+        <div className={cx('grid gap-3.5', wishlistOn ? 'grid-cols-4' : 'grid-cols-3')}>
+          {summaryMetrics.map((metric) => {
+            const Icon = metric.icon;
+            return (
+              <Link
+                key={metric.key}
+                to={metric.to}
+                className="bg-white rounded-2xl p-4 border border-gray-200/90 hover:border-primary-300 transition-colors flex flex-col justify-between group min-w-0"
+              >
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <span className={cx('w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0', metric.tone)}>
+                    <Icon className="w-4 h-4" aria-hidden />
+                  </span>
+                  <FiChevronRight
+                    className="w-4 h-4 text-gray-300 group-hover:text-primary-600 transition-colors"
+                    aria-hidden
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-2xl font-bold text-gray-900 group-hover:text-primary-700 transition-colors tabular-nums">
+                    {metric.value}
+                  </p>
+                  <p className="text-xs font-semibold text-gray-800 mt-1 truncate">{metric.label}</p>
+                  <p className="text-[11px] text-gray-500 mt-0.5 truncate">{metric.hint}</p>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+
+        {/* Latest Order & Primary Address */}
+        <div className="grid grid-cols-12 gap-5 items-stretch">
+          <div className="col-span-7 bg-white rounded-2xl border border-gray-200/90 flex flex-col justify-between min-w-0 overflow-hidden">
+            <div>
+              <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-primary-50 text-primary-700 flex items-center justify-center flex-shrink-0">
+                    <FiPackage className="w-4 h-4" aria-hidden />
+                  </span>
+                  <h2 className="text-sm font-semibold text-gray-900">Latest Order</h2>
+                </div>
+                <Link
+                  to="/orders"
+                  className="text-xs font-semibold text-primary-700 hover:underline inline-flex items-center gap-1 flex-shrink-0"
+                >
+                  <span>All orders</span>
+                  <FiArrowRight className="w-3 h-3" aria-hidden />
                 </Link>
               </div>
 
-              {recentOrder ? (
-                <div className="p-3.5 sm:p-4 rounded-xl bg-[#FAF9F6] border border-gray-200/80 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="font-mono text-xs sm:text-sm font-bold text-gray-900 break-all">
-                        #{recentOrder.orderId || recentOrder.id}
+              <div className="p-5">
+                {recentOrder ? (
+                  <div className="p-4 rounded-xl bg-[#FAF9F6] border border-gray-200/80 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="font-mono text-xs font-bold text-gray-900 break-all">
+                          #{recentOrder.orderId || recentOrder.id}
+                        </span>
+                        <OrderStamp status={recentOrderStatus} />
+                      </div>
+                      <span className="text-xs text-gray-500">
+                        {formatDate(recentOrder.createdAt || recentOrder.date)}
                       </span>
-                      <OrderStamp status={customerOrderStatus(recentOrder)} />
                     </div>
-                    <span className="text-xs text-gray-500">
-                      {formatDate(recentOrder.createdAt || recentOrder.date)}
-                    </span>
-                  </div>
 
-                  <div className="flex items-center gap-3">
-                    <div className="flex -space-x-2 flex-shrink-0">
-                      {(recentOrder.items || []).slice(0, 3).map((item, idx) => (
-                        <div
-                          key={idx}
-                          className="w-10 h-10 rounded-lg bg-white border border-gray-200 overflow-hidden flex items-center justify-center"
-                          title={item.name}
-                        >
-                          {item.image ? (
-                            <img src={item.image} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <FiShoppingBag className="w-4 h-4 text-gray-400" />
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs sm:text-sm font-semibold text-gray-900 truncate">
-                        {recentOrder.items?.[0]?.name || 'Order items'}
-                      </p>
-                      {(recentOrder.items?.length || 0) > 1 && (
-                        <p className="text-[11px] text-gray-500">
-                          + {recentOrder.items.length - 1} more {recentOrder.items.length - 1 === 1 ? 'item' : 'items'}
+                    <div className="flex items-center gap-3">
+                      <div className="flex -space-x-2 flex-shrink-0">
+                        {(recentOrder.items || []).slice(0, 3).map((item, idx) => (
+                          <div
+                            key={idx}
+                            className="w-10 h-10 rounded-lg bg-white border border-gray-200 overflow-hidden flex items-center justify-center"
+                            title={item.name}
+                          >
+                            {item.image ? (
+                              <img src={item.image} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <FiShoppingBag className="w-4 h-4 text-gray-400" aria-hidden />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-gray-900 truncate">
+                          {recentOrder.items?.[0]?.name || 'Order items'}
                         </p>
-                      )}
+                        {(recentOrder.items?.length || 0) > 1 && (
+                          <p className="text-xs text-gray-500">
+                            + {recentOrder.items.length - 1} more {recentOrder.items.length - 1 === 1 ? 'item' : 'items'}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  {customerOrderStatus(recentOrder) === 'shipped' &&
-                    (recentOrder.deliveryCode || (recentOrder.vendorItems || []).some((g) => g.deliveryCode)) && (
+                    {recentOrderStatus === 'shipped' && recentOrderOtp && (
                       <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-primary-50 border border-primary-200 text-xs">
                         <span className="font-semibold text-primary-900">Delivery OTP Ready</span>
-                        <span className="font-mono font-bold tracking-widest text-primary-700">
-                          {recentOrder.deliveryCode ||
-                            (recentOrder.vendorItems || []).find((g) => g.deliveryCode)?.deliveryCode}
-                        </span>
+                        <span className="font-mono font-bold tracking-widest text-primary-700">{recentOrderOtp}</span>
                       </div>
                     )}
 
-                  <div className="flex items-center justify-between pt-2 border-t border-gray-200/70 text-xs sm:text-sm">
-                    <span className="text-gray-500">Total Amount</span>
-                    <span className="font-bold text-gray-900 text-base tabular-nums">
-                      {formatPrice(recentOrder.total || 0)}
-                    </span>
+                    <div className="flex items-center justify-between pt-2.5 border-t border-gray-200/70 text-sm">
+                      <span className="text-xs text-gray-500">Total Amount</span>
+                      <span className="font-bold text-gray-900 tabular-nums">
+                        {formatPrice(recentOrder.total || 0)}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="text-center py-8 px-4 bg-gray-50/50 rounded-xl border border-dashed border-gray-200">
-                  <FiPackage className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                  <p className="text-sm font-semibold text-gray-700">No orders placed yet</p>
-                  <p className="text-xs text-gray-500 mt-1">Explore our wide catalog of products and brands!</p>
-                  <Link to="/home" className="inline-block mt-3 px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800">
-                    Start Shopping
-                  </Link>
-                </div>
-              )}
+                ) : (
+                  <div className="text-center py-8 px-4 bg-[#FAFAF8] rounded-xl border border-dashed border-gray-200">
+                    <FiPackage className="w-9 h-9 text-gray-300 mx-auto mb-2" aria-hidden />
+                    <p className="text-sm font-semibold text-gray-700">No orders placed yet</p>
+                    <p className="text-xs text-gray-500 mt-1">Explore products and local stores across BigMol.</p>
+                    <Link
+                      to="/home"
+                      className="inline-block mt-3 px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800"
+                    >
+                      Start Shopping
+                    </Link>
+                  </div>
+                )}
+              </div>
             </div>
 
             {recentOrder && (
-              <div className="mt-4 pt-2 flex flex-wrap items-center gap-2.5">
+              <div className="px-5 pb-5">
                 <Link
                   to={`/orders/${recentOrder.orderId || recentOrder.id}`}
-                  className="flex-1 min-w-[140px] text-center py-2.5 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold transition-colors"
+                  className="block w-full text-center py-2.5 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold transition-colors"
                 >
-                  Track Package Details
-                </Link>
-                <Link
-                  to="/orders"
-                  className="py-2.5 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold transition-colors"
-                >
-                  All Orders
+                  {recentOrderCta}
                 </Link>
               </div>
             )}
           </div>
 
-          <div className="lg:col-span-5 bg-white rounded-2xl p-4 sm:p-6 border border-gray-200/90 flex flex-col justify-between min-w-0">
+          <div className="col-span-5 bg-white rounded-2xl border border-gray-200/90 flex flex-col justify-between min-w-0 overflow-hidden">
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-gray-100">
+              <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
-                    <FiMapPin className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-sm sm:text-base font-bold text-gray-900">Delivery Destination</h2>
-                    <p className="text-[11px] text-gray-500 truncate">Primary shipping location</p>
-                  </div>
+                  <span className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center flex-shrink-0">
+                    <FiMapPin className="w-4 h-4" aria-hidden />
+                  </span>
+                  <h2 className="text-sm font-semibold text-gray-900">Delivery Address</h2>
                 </div>
-                <Link to="/addresses" className="text-xs font-bold text-primary-600 hover:underline inline-flex items-center gap-1 flex-shrink-0">
-                  Manage <FiChevronRight className="w-3 h-3" />
+                <Link
+                  to="/addresses"
+                  className="text-xs font-semibold text-primary-700 hover:underline inline-flex items-center gap-1 flex-shrink-0"
+                >
+                  <span>Manage</span>
+                  <FiChevronRight className="w-3 h-3" aria-hidden />
                 </Link>
               </div>
 
-              {defaultAddress ? (
-                <div className="p-3.5 sm:p-4 rounded-xl bg-gray-50/80 border border-gray-100 space-y-2 text-xs sm:text-sm min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-gray-900 truncate">{defaultAddress.name || 'Recipient'}</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 flex-shrink-0">
-                      Primary
-                    </span>
+              <div className="p-5">
+                {defaultAddress ? (
+                  <div className="p-4 rounded-xl bg-[#FAF9F6] border border-gray-200/80 space-y-2 text-sm min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-gray-900 truncate">{defaultAddress.name || 'Recipient'}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 flex-shrink-0">
+                        Default
+                      </span>
+                    </div>
+                    <AddressSummary address={defaultAddress} />
                   </div>
-                  <AddressSummary address={defaultAddress} />
-                </div>
-              ) : (
-                <div className="text-center py-8 px-4 bg-gray-50/50 rounded-xl border border-dashed border-gray-200">
-                  <FiMapPin className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                  <p className="text-sm font-semibold text-gray-700">No default address</p>
-                  <p className="text-xs text-gray-500 mt-1">Save your delivery address for faster checkout.</p>
-                </div>
-              )}
+                ) : (
+                  <div className="text-center py-8 px-4 bg-[#FAFAF8] rounded-xl border border-dashed border-gray-200">
+                    <FiMapPin className="w-9 h-9 text-gray-300 mx-auto mb-2" aria-hidden />
+                    <p className="text-sm font-semibold text-gray-700">No default address</p>
+                    <p className="text-xs text-gray-500 mt-1">Save a delivery address for faster checkout.</p>
+                    <Link
+                      to="/addresses"
+                      className="inline-block mt-3 px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800"
+                    >
+                      Add Address
+                    </Link>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <Link
-              to="/addresses"
-              className="mt-4 block text-center py-2.5 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold transition-colors"
-            >
-              {defaultAddress ? 'Manage Delivery Addresses' : 'Add New Address'}
-            </Link>
+            {defaultAddress && (
+              <div className="px-5 pb-4 pt-1 flex items-center justify-between text-xs text-gray-500">
+                <span>
+                  {addresses.length > 1
+                    ? `${addresses.length} saved delivery locations`
+                    : 'Used as your default checkout address'}
+                </span>
+                <Link to="/addresses" className="font-medium text-primary-700 hover:underline">
+                  Switch default
+                </Link>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* 4. Personal Info & Security */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-          <div className="bg-white rounded-2xl p-4 sm:p-6 border border-gray-200/90 min-w-0">
-            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-gray-100">
-              <h2 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2 min-w-0">
-                <FiUser className="text-primary-600 flex-shrink-0" />
-                <span className="truncate">Personal Information</span>
+        {/* Personal Details & Security / Support */}
+        <div className="grid grid-cols-2 gap-5">
+          <div className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden min-w-0">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-2 min-w-0">
+                <FiUser className="text-primary-700 flex-shrink-0" aria-hidden />
+                <span className="truncate">Personal Details</span>
               </h2>
-              <button type="button" onClick={() => setSheet('profile')} className="text-xs font-bold text-primary-600 hover:underline flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setEditProfileOpen(true)}
+                className="text-xs font-semibold text-primary-700 hover:underline flex-shrink-0"
+              >
                 Edit
               </button>
             </div>
 
-            <div className="space-y-3 text-xs sm:text-sm">
-              <div className="flex items-center justify-between gap-3 py-2 border-b border-gray-50 min-w-0">
-                <span className="text-gray-500 flex items-center gap-2 flex-shrink-0">
-                  <FiUser className="w-3.5 h-3.5 text-gray-400" /> Full Name
+            <div className="px-5 py-2 divide-y divide-gray-100 text-sm">
+              <div className="flex items-center justify-between gap-3 py-3 min-w-0">
+                <span className="text-gray-500 flex items-center gap-2 flex-shrink-0 text-xs">
+                  <FiUser className="w-3.5 h-3.5 text-gray-400" aria-hidden /> Full Name
                 </span>
-                <span className="font-semibold text-gray-900 truncate min-w-0">{user?.name || '—'}</span>
+                <span className="font-medium text-gray-900 truncate min-w-0">{user?.name || '—'}</span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2 border-b border-gray-50 min-w-0">
-                <span className="text-gray-500 flex items-center gap-2 flex-shrink-0">
-                  <FiMail className="w-3.5 h-3.5 text-gray-400" /> Email
+              <div className="flex items-center justify-between gap-3 py-3 min-w-0">
+                <span className="text-gray-500 flex items-center gap-2 flex-shrink-0 text-xs">
+                  <FiMail className="w-3.5 h-3.5 text-gray-400" aria-hidden /> Email
                 </span>
-                <span className="font-semibold text-gray-900 truncate min-w-0">{user?.email || '—'}</span>
+                <span className="font-medium text-gray-900 truncate min-w-0">{user?.email || '—'}</span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2 min-w-0">
-                <span className="text-gray-500 flex items-center gap-2 flex-shrink-0">
-                  <FiPhone className="w-3.5 h-3.5 text-gray-400" /> Phone
+              <div className="flex items-center justify-between gap-3 py-3 min-w-0">
+                <span className="text-gray-500 flex items-center gap-2 flex-shrink-0 text-xs">
+                  <FiPhone className="w-3.5 h-3.5 text-gray-400" aria-hidden /> Phone
                 </span>
-                <span className="font-semibold text-gray-900 truncate min-w-0">{user?.phone || 'Not provided'}</span>
+                {user?.phone ? (
+                  <span className="font-medium text-gray-900 truncate min-w-0 tabular-nums">{user.phone}</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setEditProfileOpen(true)}
+                    className="text-xs font-semibold text-primary-700 hover:underline"
+                  >
+                    Add number
+                  </button>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 sm:p-6 border border-gray-200/90 min-w-0">
-            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-gray-100">
-              <h2 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2 min-w-0">
-                <FiShield className="text-emerald-600 flex-shrink-0" />
-                <span className="truncate">Security &amp; Sign-in</span>
+          <div className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden min-w-0">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-2 min-w-0">
+                <FiShield className="text-emerald-600 flex-shrink-0" aria-hidden />
+                <span className="truncate">Security &amp; Support</span>
               </h2>
-              <Link to="/security" className="text-xs font-bold text-primary-600 hover:underline flex-shrink-0">
-                Manage
+              <Link to="/security" className="text-xs font-semibold text-primary-700 hover:underline flex-shrink-0">
+                Security settings
               </Link>
             </div>
 
-            <div className="space-y-3 text-xs sm:text-sm">
-              <div className="flex items-center justify-between gap-3 py-2 border-b border-gray-50">
-                <span className="text-gray-500">Password</span>
-                <span className="font-mono text-gray-700">••••••••••••</span>
+            <div className="px-5 py-2 divide-y divide-gray-100 text-sm">
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-xs text-gray-500">Password</span>
+                <Link to="/security" className="text-xs font-semibold text-primary-700 hover:underline">
+                  Change password
+                </Link>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2 border-b border-gray-50">
-                <span className="text-gray-500">Status</span>
-                <span className="inline-flex items-center gap-1 text-emerald-700 font-bold text-xs bg-emerald-50 px-2 py-0.5 rounded-full">
-                  <FiCheckCircle className="w-3 h-3" /> Active &amp; Secure
-                </span>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-xs text-gray-500">Returns &amp; Refunds</span>
+                <Link to="/orders?tab=returned" className="text-xs font-semibold text-gray-800 hover:text-primary-700">
+                  {returnedCount > 0 ? `${returnedCount} returned` : 'View returns'}
+                </Link>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2">
-                <span className="text-gray-500">Currency</span>
-                <span className="font-semibold text-gray-900">INR (₹)</span>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-xs text-gray-500">Help Desk</span>
+                <Link to="/help" className="text-xs font-semibold text-gray-800 hover:text-primary-700">
+                  Tickets &amp; FAQs
+                </Link>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Sheets */}
+      {/* Edit Profile Sheet */}
       <Sheet
-        open={sheet === 'profile'}
-        onClose={() => setSheet(null)}
-        title="Edit Profile Information"
+        open={editProfileOpen}
+        onClose={() => setEditProfileOpen(false)}
+        title="Edit Profile Details"
         footer={<Button size="lg" block loading={savingProfile} onClick={saveProfile}>Save Changes</Button>}
       >
         <div className="space-y-4">
-          <Input label="Full Name" value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} autoComplete="name" />
+          <Input
+            label="Full Name"
+            value={profile.name}
+            onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+            autoComplete="name"
+          />
           <Input label="Email" value={user?.email || ''} disabled hint="Contact support to change your email" />
-          <Input label="Phone Number" type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} autoComplete="tel" />
-        </div>
-      </Sheet>
-
-      <Sheet
-        open={sheet === 'password'}
-        onClose={() => setSheet(null)}
-        title="Change Account Password"
-        footer={<Button size="lg" block loading={savingPw} onClick={savePassword}>Update Password</Button>}
-      >
-        <div className="space-y-4">
-          <Input label="Current Password" type="password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
-          <Input label="New Password" type="password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" hint="At least 6 characters" />
-          <Input label="Confirm New Password" type="password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} autoComplete="new-password" />
+          <Input
+            label="Phone Number"
+            type="tel"
+            value={profile.phone}
+            onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+            autoComplete="tel"
+            placeholder="Enter mobile number"
+            disabled={Boolean(user?.phone)}
+            hint={user?.phone ? 'Your registered mobile number cannot be changed.' : undefined}
+          />
         </div>
       </Sheet>
     </CustomerPortalLayout>
@@ -902,8 +962,9 @@ export const AddressesPage = () => {
 /* ---------------- Wishlist Page ---------------- */
 
 export const WishlistPage = () => {
+  const navigate = useNavigate();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const { items, removeItem, moveToCart, fetchWishlist, isLoading } = useWishlistStore();
+  const { items, removeItem, fetchWishlist, isLoading } = useWishlistStore();
   const addItem = useCartStore((s) => s.addItem);
 
   useEffect(() => {
@@ -911,8 +972,15 @@ export const WishlistPage = () => {
   }, [isAuthenticated, fetchWishlist]);
 
   const move = (item) => {
-    const w = moveToCart(item.id);
-    if (w && addItem({ ...w, quantity: 1 })) toast.success('Moved to cart');
+    if (hasVariants(item)) {
+      toast('Choose a size or option to add to cart');
+      navigate(`/product/${item.id}`);
+      return;
+    }
+    if (addItem({ ...item, quantity: 1 })) {
+      removeItem(item.id);
+      toast.success('Moved to cart');
+    }
   };
 
   return (
@@ -1023,34 +1091,14 @@ const passwordStrength = (pw) => {
 
 export const SecurityPage = () => {
   const navigate = useNavigate();
-  const { user, updateProfile, changePassword, logout } = useAuthStore();
-  const [profile, setProfile] = useState({ name: user?.name || '', phone: user?.phone || '' });
+  const { user, changePassword, logout } = useAuthStore();
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
   const [showPw, setShowPw] = useState({ current: false, next: false, confirm: false });
-  const [savingProfile, setSavingProfile] = useState(false);
   const [savingPw, setSavingPw] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
 
-  useEffect(() => {
-    setProfile({ name: user?.name || '', phone: user?.phone || '' });
-  }, [user?.name, user?.phone]);
-
   const strength = passwordStrength(pw.next);
   const pwMatches = Boolean(pw.next && pw.confirm && pw.next === pw.confirm);
-
-  const saveProfile = async (e) => {
-    e.preventDefault();
-    if (!profile.name.trim()) return toast.error('Enter your name');
-    setSavingProfile(true);
-    try {
-      await updateProfile({ name: profile.name.trim(), phone: profile.phone.trim() });
-      toast.success('Profile details updated');
-    } catch (err) {
-      toast.error(err?.message || 'Could not save your details');
-    } finally {
-      setSavingProfile(false);
-    }
-  };
 
   const savePassword = async (e) => {
     e.preventDefault();
@@ -1085,7 +1133,7 @@ export const SecurityPage = () => {
               Password &amp; Security
             </PortalHeading>
             <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-              Manage your password, sign-in protection, and personal account details
+              Manage your password and sign-in session
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-xs font-semibold">
@@ -1141,7 +1189,7 @@ export const SecurityPage = () => {
           </div>
         </div>
 
-        {/* Change Password + Profile Grid */}
+        {/* Change Password + Session */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
           {/* Change Password Card */}
           <form onSubmit={savePassword} className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 space-y-4">
@@ -1249,43 +1297,6 @@ export const SecurityPage = () => {
 
           {/* Contact Details & Session Card */}
           <div className="space-y-5">
-            <form onSubmit={saveProfile} className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 space-y-4">
-              <div className="pb-3 border-b border-gray-100">
-                <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
-                  <FiUser className="text-gray-700" aria-hidden />
-                  <span>Personal Details</span>
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">Keep your name and contact phone up to date.</p>
-              </div>
-
-              <Input
-                label="Full Name"
-                value={profile.name}
-                onChange={(e) => setProfile({ ...profile, name: e.target.value })}
-                autoComplete="name"
-              />
-              <Input
-                label="Email Address"
-                value={user?.email || ''}
-                disabled
-                hint="Contact support if you need to change your login email."
-              />
-              <Input
-                label="Phone Number"
-                type="tel"
-                value={profile.phone}
-                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-                autoComplete="tel"
-                placeholder="Enter mobile number"
-              />
-
-              <div className="pt-1">
-                <Button type="submit" size="lg" variant="outlined" block loading={savingProfile}>
-                  Save Profile Details
-                </Button>
-              </div>
-            </form>
-
             <div className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-gray-900">Active Session</h2>

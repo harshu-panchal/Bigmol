@@ -721,14 +721,22 @@ const StoreLayout = () => {
       </a>
       <WebsiteNavbar storeName={storeName} />
       {isHome && <MobileHomeBar />}
-      <main id="main-content" tabIndex={-1} className="relative z-10 flex-1 min-w-0 outline-none">
+      <main id="main-content" tabIndex={-1} className="relative z-20 flex-1 min-w-0 outline-none">
         <Suspense fallback={<RouteContentSkeleton />}>
           <RoutePageFrame>
             <Outlet />
           </RoutePageFrame>
         </Suspense>
       </main>
-      <Footer className={cx('relative z-10', !focused && 'pb-16 md:pb-0')} />
+      <Footer
+        className={cx(
+          'relative z-10',
+          !focused && 'pb-16 md:pb-0',
+          // leave room for the fixed bottom action bar so it never covers the footer's last row
+          matchPath('/checkout', pathname) && 'pb-24 lg:pb-0',
+          matchPath('/product/:id', pathname) && 'pb-20 md:pb-0',
+        )}
+      />
       {!focused && <BottomNavBar items={navItems} onPrefetchItem={prefetchStorefrontRoute} className="md:hidden" />}
       <CartSheet />
     </div>

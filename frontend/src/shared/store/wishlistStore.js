@@ -28,12 +28,32 @@ const redirectToLogin = () => {
 const normalizeWishlistItem = (item) => {
   const product = item?.productId || item;
   const id = normalizeId(product?.id || product?._id || item?.id);
+  const rawVendor = product?.vendorId;
+  const vendorId =
+    normalizeId(
+      typeof rawVendor === 'object' ? rawVendor?._id || rawVendor?.id : rawVendor || item?.vendorId,
+    ) || undefined;
+  const vendorName =
+    (typeof rawVendor === 'object' ? rawVendor?.storeName || rawVendor?.name : undefined) ||
+    product?.vendorName ||
+    item?.vendorName ||
+    undefined;
+
   return {
     id,
     name: product?.name || item?.name || 'Product',
     price: Number(product?.price ?? item?.price ?? 0),
     image: product?.image || item?.image || '',
     stock: product?.stock || item?.stock,
+    stockQuantity:
+      product?.stockQuantity !== undefined
+        ? Number(product.stockQuantity)
+        : item?.stockQuantity !== undefined
+          ? Number(item.stockQuantity)
+          : undefined,
+    vendorId,
+    vendorName,
+    variants: product?.variants || item?.variants,
     unit: product?.unit || item?.unit,
     rating: Number(product?.rating ?? item?.rating ?? 0),
     originalPrice:

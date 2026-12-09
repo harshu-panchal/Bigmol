@@ -155,13 +155,15 @@ const statsFor = async (ids) => {
  * @route   GET /api/admin/delivery-boys?search&status&applicationStatus&cash=pending|none&scope=all|platform|vendor&page&limit
  */
 export const getAllDeliveryBoys = asyncHandler(async (req, res) => {
-    const { page = 1, limit = 10, search = '', status, applicationStatus, cash, scope = 'all' } = req.query;
+    const { page = 1, limit = 10, search = '', status, applicationStatus, cash, scope = 'all', vendorId } = req.query;
     const numericPage = Number(page) || 1;
     const numericLimit = Number(limit) || 10;
 
     const filter = {};
     if (scope === 'platform') {
         filter.$or = [{ vendorId: null }, { vendorId: { $exists: false } }];
+    } else if (vendorId) {
+        filter.vendorId = vendorId;
     } else if (scope === 'vendor') {
         filter.vendorId = { $ne: null };
     }

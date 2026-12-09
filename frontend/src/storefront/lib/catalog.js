@@ -138,6 +138,22 @@ export const getDefaultSelection = (variants, axes) => {
   return out;
 };
 
+/** The seller's default selection, or the first in-stock combination when that one is sold out. */
+export const getInStockDefaultSelection = (product, axes) => {
+  const base = getDefaultSelection(product?.variants, axes);
+  const stockOf = (sel) => {
+    const v = getVariantStock(product, sel);
+    return v === null ? 1 : v;
+  };
+  if (!axes.length || stockOf(base) > 0) return base;
+  let combos = [{}];
+  for (const axis of axes) {
+    combos = combos.flatMap((c) => (axis.values || []).map((v) => ({ ...c, [axis.key]: String(v) })));
+    if (combos.length > 500) return base; // too many combinations to scan; keep the seller's default
+  }
+  return combos.find((c) => stockOf(c) > 0) || base;
+};
+
 /** Map entry for a selection: `axis=value|…` keys, then legacy `size|color` style keys. */
 const findVariantEntry = (entries, selection) => {
   if (!entries.length || !selection) return null;

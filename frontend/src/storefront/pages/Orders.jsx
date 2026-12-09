@@ -759,6 +759,7 @@ export const OrderDetailPage = () => {
   const addItem = useCartStore((s) => s.addItem);
   const { order, resolving } = useResolvedOrder(orderId);
   const cancelWindow = useStoreSettings((st) => st.settings.orders.cancellationTimeLimit);
+  const returnWindowDays = Number(useStoreSettings((st) => st.settings.orders.returnWindowDays) ?? 7);
 
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0]);
@@ -886,15 +887,20 @@ export const OrderDetailPage = () => {
       .filter((it) => it.maxQty > 0);
   };
 
+  // Returns stay open for returnWindowDays after delivery; after that the button disappears.
+  const withinReturnWindow = (deliveredAtRaw) => {
+    const at = new Date(deliveredAtRaw || order.deliveredAt || order.updatedAt || 0).getTime();
+    return Boolean(at) && Date.now() <= at + returnWindowDays * 86_400_000;
+  };
   const deliveredVendors = groups
     ? groups
-        .filter((g) => String(g?.status || '').toLowerCase() === 'delivered')
+        .filter((g) => String(g?.status || '').toLowerCase() === 'delivered' && withinReturnWindow(g?.deliveredAt))
         .map((g) => ({
           id: String(g?.vendorId?._id || g?.vendorId || ''),
           name: g?.vendorName || vendors.find((v) => String(v.id) === String(g?.vendorId))?.name || 'Seller',
         }))
         .filter((v) => v.id)
-    : rawStatus === 'delivered'
+    : rawStatus === 'delivered' && withinReturnWindow(order.deliveredAt)
       ? vendors.length > 0
         ? vendors
         : [{ id: '', name: 'Seller' }]

@@ -37,15 +37,6 @@ import ShipmentTracking from '../../../../shared/components/ShipmentTracking';
 import toast from 'react-hot-toast';
 
 const DEFAULT_PACKAGE = { weight: '0.5', length: '20', breadth: '15', height: '10' };
-const EMPTY_NEW_RIDER = {
-    name: '',
-    phone: '',
-    email: '',
-    password: '',
-    vehicleType: 'Bike',
-    vehicleNumber: '',
-    address: '',
-};
 const ACTIVE_SHIPMENT = ['booked', 'in_transit', 'out_for_delivery'];
 
 const ACCEPT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -116,16 +107,24 @@ const OrderDetail = () => {
 
     const vendorId = vendor?.id;
     const shippingAddress = order?.shippingAddress ?? order?.address ?? null;
+    // The order's delivery address carries the customer's contact details.
     const customerName =
-        order?.customer?.name ??
-        order?.userId?.name ??
-        order?.guestInfo?.name ??
-        'Guest';
+        shippingAddress?.name ||
+        order?.customer?.name ||
+        order?.userId?.name ||
+        order?.guestInfo?.name ||
+        'Customer';
     const customerEmail =
-        order?.customer?.email ??
-        order?.userId?.email ??
-        order?.guestInfo?.email ??
-        'N/A';
+        shippingAddress?.email ||
+        order?.customer?.email ||
+        order?.userId?.email ||
+        order?.guestInfo?.email ||
+        '—';
+    const customerPhone =
+        shippingAddress?.phone ||
+        order?.customer?.phone ||
+        order?.guestInfo?.phone ||
+        '';
 
     useEffect(() => {
         if (!id || !vendorId) return;
@@ -161,8 +160,6 @@ const OrderDetail = () => {
     const [deliveryBoys, setDeliveryBoys] = useState([]);
     const [loadingRiders, setLoadingRiders] = useState(false);
     const [selectedRiderId, setSelectedRiderId] = useState('');
-    const [createNewRider, setCreateNewRider] = useState(false);
-    const [newRider, setNewRider] = useState(EMPTY_NEW_RIDER);
     const [dispatchNow, setDispatchNow] = useState(false);
     const [manualNote, setManualNote] = useState('');
     const [dispatchingManual, setDispatchingManual] = useState(false);
@@ -179,9 +176,7 @@ const OrderDetail = () => {
             const res = await getVendorDeliveryBoys({ status: 'active', limit: 100 });
             const list = res?.data?.deliveryBoys ?? res?.deliveryBoys ?? [];
             setDeliveryBoys(list);
-            if (list.length === 0) {
-                setCreateNewRider(true);
-            } else if (!selectedRiderId) {
+            if (list.length && !selectedRiderId) {
                 setSelectedRiderId(String(list[0].id || list[0]._id));
             }
         } catch {
@@ -233,53 +228,24 @@ const OrderDetail = () => {
     const submitManualDelivery = async (e) => {
         e.preventDefault();
         if (!order) return;
-        if (createNewRider) {
-            if (!newRider.name.trim() || !newRider.phone.trim() || !newRider.email.trim() || !newRider.password.trim()) {
-                toast.error('Fill in delivery boy name, phone, email, and password.');
-                return;
-            }
-            if (newRider.password.trim().length < 6) {
-                toast.error('Delivery boy password must be at least 6 characters.');
-                return;
-            }
-        } else if (!selectedRiderId) {
-            toast.error('Please select a delivery boy or create a new one.');
+        if (!selectedRiderId) {
+            toast.error('Please select a delivery boy.');
             return;
         }
 
         setDispatchingManual(true);
         try {
-            const payload = createNewRider
-                ? {
-                    createNew: true,
-                    newDeliveryBoy: {
-                        name: newRider.name.trim(),
-                        phone: newRider.phone.trim(),
-                        email: newRider.email.trim(),
-                        password: newRider.password,
-                        vehicleType: newRider.vehicleType || 'Bike',
-                        vehicleNumber: newRider.vehicleNumber.trim(),
-                        address: newRider.address.trim(),
-                    },
-                    dispatchNow,
-                    note: manualNote.trim(),
-                }
-                : {
-                    deliveryBoyId: selectedRiderId,
-                    dispatchNow,
-                    note: manualNote.trim(),
-                };
+            const payload = {
+                deliveryBoyId: selectedRiderId,
+                dispatchNow,
+                note: manualNote.trim(),
+            };
 
             const res = await sendVendorManualDelivery(order.orderId ?? order._id, payload);
             const data = res?.data ?? res;
             if (data?.order) setOrder(data.order);
             else await refresh();
 
-            if (createNewRider) {
-                setNewRider(EMPTY_NEW_RIDER);
-                setCreateNewRider(false);
-                loadDeliveryRiders();
-            }
             setManualNote('');
             setShipOpen(false);
             toast.success(
@@ -716,26 +682,24 @@ const OrderDetail = () => {
                         <form onSubmit={submitManualDelivery} className="space-y-4 pt-2 border-t border-gray-100">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <p className="text-sm text-gray-600">
-                                    Assign one of your delivery boys or create a new delivery boy account for this order.
+                                    Assign one of your delivery boys to this order.
                                 </p>
-                                <button
-                                    type="button"
-                                    onClick={() => setCreateNewRider((v) => !v)}
+                                <Link
+                                    to="/vendor/delivery-boys"
                                     className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:underline"
                                 >
                                     <FiPlus />
-                                    {createNewRider ? 'Choose existing delivery boy' : 'Create new delivery boy'}
-                                </button>
+                                    Add new delivery boy (with documents)
+                                </Link>
                             </div>
 
-                            {!createNewRider ? (
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-700 mb-1">Select Delivery Boy</label>
                                     {loadingRiders ? (
                                         <p className="text-sm text-gray-500">Loading your delivery boys...</p>
                                     ) : deliveryBoys.length === 0 ? (
                                         <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                                            No active delivery boys found. Create one below.
+                                            No active delivery boys yet. Add one from Delivery Boys with their driving licence and Aadhaar, then come back to assign.
                                         </p>
                                     ) : (
                                         <select
@@ -752,79 +716,6 @@ const OrderDetail = () => {
                                         </select>
                                     )}
                                 </div>
-                            ) : (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50 p-3 rounded-lg border border-gray-200">
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Rider Name *</label>
-                                        <input
-                                            type="text"
-                                            required
-                                            value={newRider.name}
-                                            onChange={(e) => setNewRider((r) => ({ ...r, name: e.target.value }))}
-                                            placeholder="Full name"
-                                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Phone *</label>
-                                        <input
-                                            type="tel"
-                                            required
-                                            value={newRider.phone}
-                                            onChange={(e) => setNewRider((r) => ({ ...r, phone: e.target.value }))}
-                                            placeholder="Mobile number"
-                                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Email (for delivery app login) *</label>
-                                        <input
-                                            type="email"
-                                            required
-                                            value={newRider.email}
-                                            onChange={(e) => setNewRider((r) => ({ ...r, email: e.target.value }))}
-                                            placeholder="rider@example.com"
-                                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Password *</label>
-                                        <input
-                                            type="password"
-                                            required
-                                            minLength={6}
-                                            value={newRider.password}
-                                            onChange={(e) => setNewRider((r) => ({ ...r, password: e.target.value }))}
-                                            placeholder="Min 6 characters"
-                                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Vehicle Type</label>
-                                        <select
-                                            value={newRider.vehicleType}
-                                            onChange={(e) => setNewRider((r) => ({ ...r, vehicleType: e.target.value }))}
-                                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                                        >
-                                            <option value="Bike">Bike</option>
-                                            <option value="Scooter">Scooter</option>
-                                            <option value="Car">Car</option>
-                                            <option value="Van">Van</option>
-                                            <option value="Cycle">Cycle</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-gray-700 mb-1">Vehicle Number</label>
-                                        <input
-                                            type="text"
-                                            value={newRider.vehicleNumber}
-                                            onChange={(e) => setNewRider((r) => ({ ...r, vehicleNumber: e.target.value }))}
-                                            placeholder="e.g. MH01AB1234"
-                                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                                        />
-                                    </div>
-                                </div>
-                            )}
 
                             <div>
                                 <label className="block text-xs font-semibold text-gray-700 mb-1">Delivery Note (optional)</label>
@@ -861,8 +752,8 @@ const OrderDetail = () => {
                                         : currentStatus === 'shipped'
                                             ? 'Reassign delivery boy'
                                             : dispatchNow
-                                                ? (createNewRider ? 'Create rider & dispatch' : 'Send manual delivery')
-                                                : (createNewRider ? 'Create & assign rider' : 'Assign delivery boy')}
+                                                ? 'Send manual delivery'
+                                                : 'Assign delivery boy'}
                                 </button>
                             </div>
                         </form>
@@ -1191,8 +1082,14 @@ const OrderDetail = () => {
                             </div>
                             <div>
                                 <p className="text-sm text-gray-500">Email</p>
-                                <p className="font-medium">{customerEmail}</p>
+                                <p className="font-medium break-all">{customerEmail}</p>
                             </div>
+                            {customerPhone && (
+                                <div>
+                                    <p className="text-sm text-gray-500">Phone</p>
+                                    <a href={`tel:${customerPhone}`} className="font-medium text-primary-700 hover:underline">{customerPhone}</a>
+                                </div>
+                            )}
                         </div>
                     </div>
 
@@ -1204,6 +1101,12 @@ const OrderDetail = () => {
                         </h2>
                         {shippingAddress ? (
                             <p className="text-gray-600 text-sm leading-relaxed">
+                                {shippingAddress.name && (
+                                    <>
+                                        <span className="font-medium text-gray-800">{shippingAddress.name}</span>
+                                        <br />
+                                    </>
+                                )}
                                 {shippingAddress.address ?? shippingAddress.street ?? 'N/A'}
                                 <br />
                                 {shippingAddress.city}, {shippingAddress.state}{' '}

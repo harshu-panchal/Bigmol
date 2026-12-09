@@ -13,16 +13,31 @@ import {
 } from '../../../services/orderLifecycle.service.js';
 import { emitOrderRealtime } from '../../../services/realtime.service.js';
 import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { cleanupLocalFiles } from '../../../services/upload.service.js';
+
+const DELIVERY_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../uploads/delivery-docs');
+const docPath = (file) => (file?.filename ? `/uploads/delivery-docs/${file.filename}` : '');
+const docFile = (stored) => (stored && stored.startsWith('/uploads/delivery-docs/') ? path.join(DELIVERY_DOCS_DIR, path.basename(stored)) : '');
+const uploadedDocs = (req) => ({
+    drivingLicense: req.files?.drivingLicense?.[0],
+    aadharCard: req.files?.aadharCard?.[0],
+});
 
 const ACTIVE_STATUSES = ['pending', 'processing', 'shipped'];
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const escapeRegex = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const toVendorRider = (boy, stats = {}) => {
-    const { password, fcmTokens, resetOtp, resetOtpExpiry, resetOtpVerified, refreshTokenHash, refreshTokenExpiresAt, ...rest } = boy;
+    const { password, fcmTokens, resetOtp, resetOtpExpiry, resetOtpVerified, refreshTokenHash, refreshTokenExpiresAt, documents, ...rest } = boy;
     return {
         ...rest,
         id: boy._id,
+        documents: {
+            drivingLicense: Boolean(documents?.drivingLicense),
+            aadharCard: Boolean(documents?.aadharCard),
+        },
         status: boy.isActive ? 'active' : 'inactive',
         onlineStatus: boy.status || (boy.isAvailable === false ? 'offline' : 'available'),
         stats: {
@@ -90,6 +105,7 @@ export const createRiderForVendor = async (vendorId, payload) => {
         vehicleNumber: String(payload.vehicleNumber || '').trim(),
         vendorId,
         createdByRole: 'vendor',
+        documents: payload.documents || {},
         applicationStatus: 'approved',
         isActive: typeof payload.isActive === 'boolean' ? payload.isActive : true,
         isAvailable: typeof payload.isActive === 'boolean' ? payload.isActive : true,
@@ -164,7 +180,21 @@ export const getVendorDeliveryBoyById = asyncHandler(async (req, res) => {
 
 // POST /api/vendor/delivery-boys
 export const createVendorDeliveryBoy = asyncHandler(async (req, res) => {
-    const boy = await createRiderForVendor(req.user.id, req.body);
+    const files = uploadedDocs(req);
+    if (!files.drivingLicense || !files.aadharCard) {
+        await cleanupLocalFiles([files.drivingLicense?.path, files.aadharCard?.path]);
+        throw new ApiError(400, "Upload the delivery boy's driving licence and Aadhaar card.");
+    }
+    let boy;
+    try {
+        boy = await createRiderForVendor(req.user.id, {
+            ...req.body,
+            documents: { drivingLicense: docPath(files.drivingLicense), aadharCard: docPath(files.aadharCard) },
+        });
+    } catch (err) {
+        await cleanupLocalFiles([files.drivingLicense.path, files.aadharCard.path]);
+        throw err;
+    }
     const created = await DeliveryBoy.findById(boy._id).lean();
     res.status(201).json(new ApiResponse(201, toVendorRider(created), 'Delivery boy created successfully.'));
 });
@@ -199,8 +229,17 @@ export const updateVendorDeliveryBoy = asyncHandler(async (req, res) => {
     if (password && String(password).trim()) {
         boy.password = String(password).trim();
     }
+    // Optional: upload or replace documents (lets sellers fill them in for older riders).
+    const files = uploadedDocs(req);
+    const replaced = [];
+    for (const key of ['drivingLicense', 'aadharCard']) {
+        if (!files[key]) continue;
+        replaced.push(docFile(boy.documents?.[key]));
+        boy.set(`documents.${key}`, docPath(files[key]));
+    }
 
     await boy.save();
+    if (replaced.length) cleanupLocalFiles(replaced).catch(() => {});
     invalidateAccountStatusCache('delivery', boy._id);
     const fresh = await DeliveryBoy.findById(boy._id).lean();
     res.status(200).json(new ApiResponse(200, toVendorRider(fresh), 'Delivery boy updated successfully.'));

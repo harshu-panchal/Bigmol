@@ -6,13 +6,17 @@ import Wishlist from '../../../models/Wishlist.model.js';
 import Product from '../../../models/Product.model.js';
 import mongoose from 'mongoose';
 
-const wishlistPopulate = 'items.productId';
-const wishlistSelect = 'name price image stock unit rating originalPrice isActive';
+const wishlistSelect = 'name price image stock stockQuantity vendorId unit rating originalPrice isActive variants';
+const wishlistPopulate = {
+    path: 'items.productId',
+    select: wishlistSelect,
+    populate: { path: 'vendorId', select: 'storeName name' },
+};
 
 // GET /api/user/wishlist
 export const getWishlist = asyncHandler(async (req, res) => {
     const wishlist = await Wishlist.findOne({ userId: req.user.id })
-        .populate(wishlistPopulate, wishlistSelect)
+        .populate(wishlistPopulate)
         .lean();
     const items = (wishlist?.items || []).filter((item) => item?.productId && item?.productId?.isActive !== false);
     res.status(200).json(new ApiResponse(200, items, 'Wishlist fetched.'));
@@ -45,7 +49,7 @@ export const addToWishlist = asyncHandler(async (req, res) => {
         await wishlist.save();
     }
 
-    await wishlist.populate(wishlistPopulate, wishlistSelect);
+    await wishlist.populate(wishlistPopulate);
     const items = (wishlist.items || []).filter((item) => item?.productId);
     res.status(201).json(new ApiResponse(201, items, 'Added to wishlist.'));
 });
@@ -66,7 +70,7 @@ export const removeFromWishlist = asyncHandler(async (req, res) => {
     wishlist.items = wishlist.items.filter((i) => i.productId.toString() !== normalizedProductId);
     await wishlist.save();
 
-    await wishlist.populate(wishlistPopulate, wishlistSelect);
+    await wishlist.populate(wishlistPopulate);
     const items = (wishlist.items || []).filter((item) => item?.productId);
     res.status(200).json(new ApiResponse(200, items, 'Removed from wishlist.'));
 });

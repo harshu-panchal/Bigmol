@@ -26,7 +26,12 @@ const EMPTY_FORM = {
   vehicleType: 'Bike',
   vehicleNumber: '',
   isActive: true,
+  drivingLicense: null,
+  aadharCard: null,
+  hasDocs: { drivingLicense: false, aadharCard: false },
 };
+
+const DOC_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf';
 
 const VendorDeliveryBoys = () => {
   const [deliveryBoys, setDeliveryBoys] = useState([]);
@@ -77,23 +82,28 @@ const VendorDeliveryBoys = () => {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!editingBoy) return;
+    if (!editingBoy.id && (!editingBoy.drivingLicense || !editingBoy.aadharCard)) {
+      toast.error('Upload the driving licence and Aadhaar card.');
+      return;
+    }
     setSaving(true);
     try {
-      const payload = {
-        name: editingBoy.name.trim(),
-        phone: editingBoy.phone.trim(),
-        email: editingBoy.email.trim(),
-        address: editingBoy.address.trim(),
-        vehicleType: editingBoy.vehicleType || 'Bike',
-        vehicleNumber: editingBoy.vehicleNumber.trim(),
-        isActive: editingBoy.isActive !== false,
-      };
+      const payload = new FormData();
+      payload.append('name', editingBoy.name.trim());
+      payload.append('phone', editingBoy.phone.trim());
+      payload.append('email', editingBoy.email.trim());
+      payload.append('address', editingBoy.address.trim());
+      payload.append('vehicleType', editingBoy.vehicleType || 'Bike');
+      payload.append('vehicleNumber', editingBoy.vehicleNumber.trim());
+      payload.append('isActive', String(editingBoy.isActive !== false));
+      if (editingBoy.drivingLicense) payload.append('drivingLicense', editingBoy.drivingLicense);
+      if (editingBoy.aadharCard) payload.append('aadharCard', editingBoy.aadharCard);
       if (editingBoy.id) {
-        if (editingBoy.password.trim()) payload.password = editingBoy.password.trim();
+        if (editingBoy.password.trim()) payload.append('password', editingBoy.password.trim());
         await updateVendorDeliveryBoy(editingBoy.id, payload);
         toast.success('Delivery boy updated');
       } else {
-        payload.password = editingBoy.password;
+        payload.append('password', editingBoy.password);
         await createVendorDeliveryBoy(payload);
         toast.success('Delivery boy created');
       }
@@ -167,6 +177,17 @@ const VendorDeliveryBoys = () => {
       ),
     },
     {
+      key: 'documents',
+      label: 'Documents',
+      sortable: false,
+      render: (docs) =>
+        docs?.drivingLicense && docs?.aadharCard ? (
+          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">Uploaded</span>
+        ) : (
+          <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-xs font-semibold">Missing — edit to add</span>
+        ),
+    },
+    {
       key: 'stats',
       label: 'Deliveries',
       sortable: false,
@@ -235,6 +256,12 @@ const VendorDeliveryBoys = () => {
                 vehicleType: row.vehicleType || 'Bike',
                 vehicleNumber: row.vehicleNumber || '',
                 isActive: row.isActive !== false,
+                drivingLicense: null,
+                aadharCard: null,
+                hasDocs: {
+                  drivingLicense: Boolean(row.documents?.drivingLicense),
+                  aadharCard: Boolean(row.documents?.aadharCard),
+                },
               })
             }
             className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
@@ -426,6 +453,32 @@ const VendorDeliveryBoys = () => {
                     placeholder="Area / city"
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
                   />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    ['drivingLicense', 'Driving Licence'],
+                    ['aadharCard', 'Aadhaar Card'],
+                  ].map(([key, label]) => (
+                    <div key={key}>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1">
+                        {label} {editingBoy.id ? '' : '*'}
+                      </label>
+                      <input
+                        type="file"
+                        accept={DOC_ACCEPT}
+                        required={!editingBoy.id}
+                        onChange={(e) => setEditingBoy({ ...editingBoy, [key]: e.target.files?.[0] || null })}
+                        className="w-full text-xs text-gray-700 file:mr-2 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-gray-100 file:text-gray-700 file:text-xs file:font-semibold"
+                      />
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        {editingBoy.id
+                          ? editingBoy.hasDocs?.[key]
+                            ? 'Uploaded · choose a file to replace'
+                            : 'Not uploaded yet'
+                          : 'JPG, PNG, WEBP or PDF, up to 10 MB'}
+                      </p>
+                    </div>
+                  ))}
                 </div>
                 <div className="flex justify-end gap-2 pt-3">
                   <button

@@ -68,7 +68,19 @@ const ProductCard = memo(function ProductCard({ product, sale = false, eager = f
     if (saved) {
       removeFromWishlist(product.id);
       toast('Removed from wishlist');
-    } else if (addToWishlist({ id: product.id, name: product.name, price, image: product.image })) {
+    } else if (
+      addToWishlist({
+        id: product.id,
+        name: product.name,
+        price,
+        image: product.image,
+        stock: product.stock,
+        stockQuantity: product.stockQuantity,
+        vendorId: product.vendorId,
+        vendorName: product.vendorName,
+        variants: product.variants,
+      })
+    ) {
       toast.success('Saved to wishlist');
     }
   };

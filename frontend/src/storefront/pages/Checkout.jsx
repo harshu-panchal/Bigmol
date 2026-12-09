@@ -62,11 +62,6 @@ const RadioCard = ({ checked, onChange, title, note, icon: Icon, name, value }) 
   </label>
 );
 
-const SPEEDS = {
-  standard: { title: 'Standard delivery', note: 'Regular speed' },
-  express: { title: 'Express delivery', note: 'Faster, from sellers who offer it' },
-  same_day: { title: 'Same-day delivery', note: 'Local orders, from sellers who offer it' },
-};
 const fmtDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
 const arrives = (eta) => {
   if (!eta?.from) return '';
@@ -75,8 +70,8 @@ const arrives = (eta) => {
   return a === b ? `Arrives ${a}` : `Arrives ${a} – ${b}`;
 };
 
-/** Delivery speed + what each seller charges and when it arrives. */
-const DeliveryOptions = ({ quote, loading, hasPin, option, onOption }) => {
+/** What each seller charges for delivery and when it arrives. */
+const DeliveryOptions = ({ quote, loading, hasPin }) => {
   if (!quote) {
     return loading ? (
       <div className="h-[72px] rounded-xl bg-gray-100 animate-pulse" aria-label="Loading delivery options" />
@@ -85,17 +80,9 @@ const DeliveryOptions = ({ quote, loading, hasPin, option, onOption }) => {
     );
   }
   const sellers = Object.values(quote.details || {});
-  const speeds = (quote.methods || ['standard']).filter((m) => SPEEDS[m]);
   return (
     <div className="space-y-4">
       {!hasPin && <p className="text-[13px] text-gray-500">Add a PIN code to your address for exact charges and dates.</p>}
-      {speeds.length > 1 && (
-        <div className="grid sm:grid-cols-3 gap-2" role="radiogroup" aria-label="Delivery speed">
-          {speeds.map((m) => (
-            <RadioCard key={m} name="speed" value={m} checked={option === m} onChange={() => onOption(m)} title={SPEEDS[m].title} note={SPEEDS[m].note} />
-          ))}
-        </div>
-      )}
       <ul className="divide-y divide-gray-200 rounded-xl border border-gray-200">
         {sellers.map((v) => (
           <li key={v.vendorId} className="px-3.5 sm:px-4 py-3 text-sm min-w-0">
@@ -108,7 +95,6 @@ const DeliveryOptions = ({ quote, loading, hasPin, option, onOption }) => {
             {v.deliverable ? (
               <p className="mt-0.5 text-xs sm:text-[13px] text-gray-500 break-words">
                 {arrives(v.eta)}
-                {v.method !== option && SPEEDS[v.method] ? ` · ${SPEEDS[v.method].title.toLowerCase()} (${(SPEEDS[option]?.title || option).toLowerCase()} not offered)` : ''}
                 {v.freeReason && v.amount === 0 ? ` · ${v.freeReason}` : ''}
                 {v.amount > 0 && v.amountToFree > 0 ? ` · add ${formatPrice(v.amountToFree)} from this seller for free delivery` : ''}
               </p>
@@ -158,7 +144,7 @@ const Checkout = () => {
   const [quote, setQuote] = useState(null);
   const [shippingLoading, setShippingLoading] = useState(false);
   const [shippingError, setShippingError] = useState(false);
-  const [shippingOption, setShippingOption] = useState('standard');
+  const shippingOption = 'standard'; // only standard delivery is offered
   const [emiProvider, setEmiProvider] = useState('snapmint');
   const [emiTenure, setEmiTenure] = useState(3);
   const [placing, setPlacing] = useState(false);
@@ -229,7 +215,6 @@ const Checkout = () => {
           const data = res?.data || {};
           setShippingError(false);
           setQuote(data);
-          if (Array.isArray(data.methods) && !data.methods.includes(shippingOption)) setShippingOption('standard');
         })
         .catch(() => {
           if (controller.signal.aborted) return;
@@ -402,9 +387,9 @@ const Checkout = () => {
 
   const summaryBreakdown = (
     <>
-      <ul className="divide-y divide-gray-200 max-h-[300px] overflow-y-auto -mx-1 px-1">
+      <ul className="divide-y divide-gray-200 max-h-[420px] overflow-y-auto -mx-1 px-1">
         {items.map((item, i) => (
-          <CartLine key={item.cartLineKey || `${item.id}-${i}`} item={item} compact />
+          <CartLine key={item.cartLineKey || `${item.id}-${i}`} item={item} />
         ))}
       </ul>
       <dl className="mt-4 pt-4 border-t border-gray-200 space-y-2 text-sm tabular-nums">
@@ -539,8 +524,6 @@ const Checkout = () => {
                 quote={quote}
                 loading={shippingLoading}
                 hasPin={Boolean(shippingAddress?.zipCode)}
-                option={shippingOption}
-                onOption={setShippingOption}
               />
               {shippingError && (
                 <p className="mt-2 text-xs text-amber-700 break-words">

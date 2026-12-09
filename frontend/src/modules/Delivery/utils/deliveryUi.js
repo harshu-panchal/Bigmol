@@ -112,15 +112,6 @@ export const getOrderStatusMeta = (status) => {
 };
 
 /**
- * Build a Google Maps deep link URL for one-tap turn-by-turn navigation.
- */
-export const buildMapsSearchUrl = (address) => {
-  const clean = String(address || '').trim();
-  if (!clean) return '';
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
-};
-
-/**
  * Copy text to clipboard with user feedback toast.
  */
 export const copyDeliveryText = async (value, label = 'Copied') => {

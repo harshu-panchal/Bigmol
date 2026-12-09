@@ -6,7 +6,7 @@ const DEFAULTS = {
   general: { storeName: 'BigMol', storeDescription: '', contactEmail: '', contactPhone: '', address: '', businessHours: '', socialMedia: {} },
   payment: { onlineEnabled: true, codEnabled: true, emiEnabled: true },
   shipping: { defaultShippingRate: 50, freeShippingThreshold: 499 },
-  orders: { minimumOrderValue: 0, cancellationTimeLimit: 0 },
+  orders: { minimumOrderValue: 0, cancellationTimeLimit: 0, returnWindowDays: 7 },
   products: { itemsPerPage: 24, defaultSort: 'newest' },
   tax: { defaultTaxRate: 18, taxCalculationMethod: 'exclusive' },
   features: {

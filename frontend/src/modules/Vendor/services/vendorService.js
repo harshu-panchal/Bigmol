@@ -212,11 +212,13 @@ export const getVendorDeliveryBoys = (params = {}) =>
 export const getVendorDeliveryBoyById = (id) =>
     api.get(`/vendor/delivery-boys/${id}`);
 
+const riderFormHeaders = (data) => (data instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined);
+
 export const createVendorDeliveryBoy = (data) =>
-    api.post('/vendor/delivery-boys', data);
+    api.post('/vendor/delivery-boys', data, riderFormHeaders(data));
 
 export const updateVendorDeliveryBoy = (id, data) =>
-    api.put(`/vendor/delivery-boys/${id}`, data);
+    api.put(`/vendor/delivery-boys/${id}`, data, riderFormHeaders(data));
 
 export const updateVendorDeliveryBoyStatus = (id, isActive) =>
     api.patch(`/vendor/delivery-boys/${id}/status`, { isActive });

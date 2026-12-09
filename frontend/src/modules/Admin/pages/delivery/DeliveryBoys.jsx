@@ -9,6 +9,7 @@ import AnimatedSelect from '../../components/AnimatedSelect';
 import Pagination from '../../components/Pagination';
 import { useDeliveryStore } from '../../../../shared/store/deliveryStore';
 import { formatPrice } from '../../../../shared/utils/helpers';
+import { getAllVendors } from '../../services/adminService';
 
 const DeliveryBoys = () => {
   const location = useLocation();
@@ -36,31 +37,47 @@ const DeliveryBoys = () => {
   const [rejectReason, setRejectReason] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [applicationFilter, setApplicationFilter] = useState('all');
+  const [riderScope, setRiderScope] = useState('all'); // all | platform | vendor
+  const [sellerFilter, setSellerFilter] = useState('all');
+  const [sellers, setSellers] = useState([]);
   const [editingBoy, setEditingBoy] = useState(null);
   const [selectedImage, setSelectedImage] = useState(null);
   const [deleteModal, setDeleteModal] = useState({ isOpen: false, id: null });
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
+  const scopeParams = () =>
+    riderScope === 'vendor'
+      ? { scope: 'vendor', vendorId: sellerFilter === 'all' ? undefined : sellerFilter }
+      : { scope: riderScope };
 
   useEffect(() => {
     const params = {
       search: debouncedSearch || undefined,
       status: statusFilter === 'all' ? undefined : statusFilter,
       applicationStatus: applicationFilter === 'all' ? undefined : applicationFilter,
+      ...scopeParams(),
       page: currentPage,
       limit: itemsPerPage
     };
     fetchDeliveryBoys(params);
-  }, [debouncedSearch, statusFilter, applicationFilter, currentPage, fetchDeliveryBoys]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, statusFilter, applicationFilter, riderScope, sellerFilter, currentPage, fetchDeliveryBoys]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, statusFilter, applicationFilter]);
+  }, [debouncedSearch, statusFilter, applicationFilter, riderScope, sellerFilter]);
+
+  useEffect(() => {
+    getAllVendors({ page: 1, limit: 500 })
+      .then((res) => setSellers(res?.data?.vendors || []))
+      .catch(() => {});
+  }, []);
 
   const reload = () => fetchDeliveryBoys({
     search: debouncedSearch || undefined,
     status: statusFilter === 'all' ? undefined : statusFilter,
     applicationStatus: applicationFilter === 'all' ? undefined : applicationFilter,
+    ...scopeParams(),
     page: currentPage,
     limit: itemsPerPage,
   });
@@ -323,7 +340,33 @@ const DeliveryBoys = () => {
       </div>
 
       <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-200">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <AnimatedSelect
+            value={riderScope}
+            onChange={(e) => {
+              setRiderScope(e.target.value);
+              setSellerFilter('all');
+            }}
+            options={[
+              { value: 'all', label: 'All Riders' },
+              { value: 'platform', label: 'Platform Riders' },
+              { value: 'vendor', label: 'Seller Riders' },
+            ]}
+            className="min-w-[160px]"
+          />
+
+          {riderScope === 'vendor' && (
+            <AnimatedSelect
+              value={sellerFilter}
+              onChange={(e) => setSellerFilter(e.target.value)}
+              options={[
+                { value: 'all', label: 'All Sellers' },
+                ...sellers.map((v) => ({ value: String(v.id || v._id), label: v.storeName || v.name || 'Seller' })),
+              ]}
+              className="min-w-[180px]"
+            />
+          )}
+
           <div className="relative">
             <FiSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
             <input

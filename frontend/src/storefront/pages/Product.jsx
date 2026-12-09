@@ -11,7 +11,7 @@ import { useAuthStore } from '../../shared/store/authStore';
 import { getVariantSignature } from '../../shared/utils/variant';
 import { formatPrice } from '../../shared/utils/helpers';
 import {
-  formatDate, getAvailableStock, getDefaultSelection, getVariantAxes, getVariantImage, getVariantStock,
+  formatDate, getAvailableStock, getInStockDefaultSelection, getVariantAxes, getVariantImage, getVariantStock,
   normalizeProduct, resolveVariantPrice, unwrap,
 } from '../lib/catalog';
 import { Container } from '../layout/StoreLayout';
@@ -309,7 +309,7 @@ const Product = () => {
   const [qty, setQty] = useState(1);
 
   useEffect(() => {
-    setSelection(getDefaultSelection(product?.variants, axes));
+    setSelection(getInStockDefaultSelection(product, axes));
     setQty(1);
   }, [product, axes]);
 
@@ -443,7 +443,19 @@ const Product = () => {
     if (saved) {
       removeFromWishlist(product.id);
       toast('Removed from wishlist');
-    } else if (addToWishlist({ id: product.id, name: product.name, price: product.price, image: product.image })) {
+    } else if (
+      addToWishlist({
+        id: product.id,
+        name: product.name,
+        price: product.price,
+        image: product.image,
+        stock: product.stock,
+        stockQuantity: product.stockQuantity,
+        vendorId: product.vendorId,
+        vendorName: product.vendorName,
+        variants: product.variants,
+      })
+    ) {
       toast.success('Saved to wishlist');
     }
   };

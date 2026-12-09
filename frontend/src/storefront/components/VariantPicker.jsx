@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { useCartStore } from '../../shared/store/useStore';
 import {
   getAvailableStock,
-  getDefaultSelection,
+  getInStockDefaultSelection,
   getVariantAxes,
   getVariantImage,
   getVariantStock,
@@ -33,7 +33,7 @@ export const VariantPicker = ({ axes, selection, onChange, isAvailable }) => {
                   key={value}
                   type="button"
                   aria-pressed={selected}
-                  disabled={!available}
+                  aria-label={available ? undefined : `${value}, out of stock`}
                   onClick={() => {
                     const next = { ...(selection || {}) };
                     if (selected) delete next[axis.key];
@@ -43,13 +43,18 @@ export const VariantPicker = ({ axes, selection, onChange, isAvailable }) => {
                   className={cx(
                     'min-w-[44px] max-w-full min-h-[40px] px-3.5 py-1.5 rounded-xl border text-sm text-left break-words transition-colors duration-150 touch-manipulation',
                     selected
-                      ? 'border-gray-900 bg-gray-900 text-white'
+                      ? available
+                        ? 'border-gray-900 bg-gray-900 text-white'
+                        : 'border-gray-900 bg-gray-100 text-gray-500'
                       : available
                         ? 'border-gray-300 bg-white text-gray-900 hover:border-gray-500'
-                        : 'border-gray-200 bg-gray-50 text-gray-400 line-through cursor-not-allowed',
+                        : 'border-gray-200 bg-gray-50 text-gray-400',
                   )}
                 >
-                  {value}
+                  <span className={available ? undefined : 'line-through'}>{value}</span>
+                  {!available && (
+                    <span className="block text-[10px] leading-tight font-semibold text-discount-600 no-underline">Out of stock</span>
+                  )}
                 </button>
               );
             })}
@@ -68,7 +73,7 @@ export const VariantOptionSheet = ({ product, open, onClose }) => {
 
   useEffect(() => {
     if (open && product) {
-      setSelection(getDefaultSelection(product.variants, axes));
+      setSelection(getInStockDefaultSelection(product, axes));
     }
   }, [open, product, axes]);
 

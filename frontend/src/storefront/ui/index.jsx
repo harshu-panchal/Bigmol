@@ -495,6 +495,9 @@ export const Sheet = ({ open, onClose, title, children, footer, side = 'center',
   const titleId = useId();
   const panelRef = useRef(null);
   const returnFocusRef = useRef(null);
+  // Callers often pass an inline onClose; keep it in a ref so typing (which re-renders) doesn't re-run focus setup.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -512,7 +515,7 @@ export const Sheet = ({ open, onClose, title, children, footer, side = 'center',
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose?.();
+        onCloseRef.current?.();
         return;
       }
       if (e.key === 'Tab' && panelRef.current) {
@@ -541,7 +544,7 @@ export const Sheet = ({ open, onClose, title, children, footer, side = 'center',
       window.removeEventListener('keydown', onKey);
       returnFocusRef.current?.focus?.({ preventScroll: true });
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

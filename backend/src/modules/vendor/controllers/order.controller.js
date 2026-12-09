@@ -17,7 +17,6 @@ import {
     recordHistory, sendDeliveryCodeEmail, sendSellerPickupCodeEmail, usesPerGroupDeliveryOtp,
 } from '../../../services/orderLifecycle.service.js';
 import { bookShipment, syncOrderShipments } from '../../../services/shipment.service.js';
-import { createRiderForVendor } from './delivery.controller.js';
 import { emitOrderRealtime } from '../../../services/realtime.service.js';
 
 const RIDER_FIELDS = 'name phone email vehicleType vehicleNumber status isActive isAvailable vendorId avatar';
@@ -128,7 +127,7 @@ export const getVendorOrderById = asyncHandler(async (req, res) => {
 // POST /api/vendor/orders/:id/manual-delivery
 // Seller assigns (or creates + assigns) a manual delivery boy; rider then accepts & verifies seller pickup OTP (unless dispatchNow: true).
 export const sendManualDelivery = asyncHandler(async (req, res) => {
-    const { deliveryBoyId, createNew, newDeliveryBoy, dispatchNow = false, note = '' } = req.body || {};
+    const { deliveryBoyId, createNew, dispatchNow = false, note = '' } = req.body || {};
     const order = await findVendorOrder(req.params.id, req.user.id);
     const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
     if (!group) throw new ApiError(404, 'This order has no items from your store.');
@@ -155,7 +154,7 @@ export const sendManualDelivery = asyncHandler(async (req, res) => {
 
     let boy;
     if (createNew) {
-        boy = await createRiderForVendor(req.user.id, newDeliveryBoy);
+        throw new ApiError(400, 'Add the delivery boy with driving licence and Aadhaar from Delivery Boys first, then assign them here.');
     } else {
         boy = await DeliveryBoy.findOne({ _id: deliveryBoyId, vendorId: req.user.id });
         if (!boy) throw new ApiError(404, 'Delivery boy not found in your store.');

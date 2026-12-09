@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useLocation, Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
@@ -10,7 +10,6 @@ import {
   FiHelpCircle,
   FiLogOut,
   FiChevronRight,
-  FiCamera,
   FiShield,
 } from 'react-icons/fi';
 import { useAuthStore } from '../../shared/store/authStore';
@@ -25,37 +24,19 @@ import { useFeature } from '../lib/storeSettings';
 const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const fileRef = useRef(null);
   const desktop = useIsDesktop();
 
   useEffect(() => {
     if (pageTitle) document.title = `${pageTitle} · BigMol`;
   }, [pageTitle]);
 
-  const { user, logout, uploadProfileAvatar } = useAuthStore();
+  const { user, logout } = useAuthStore();
   const wishCount = useWishlistStore((s) => s.getItemCount());
   const wishlistOn = useFeature('wishlistEnabled');
   const { addresses } = useAddressStore();
-  const { orders } = useOrderStore();
+  const { orders, orderPagination } = useOrderStore();
   const unreadCount = useUserNotificationStore((s) => s.unreadCount);
-
-  const onAvatar = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
-      return toast.error('Use a JPEG, PNG, WEBP or GIF image');
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      return toast.error('Images must be 5 MB or smaller');
-    }
-    try {
-      await uploadProfileAvatar(file);
-      toast.success('Profile photo updated successfully');
-    } catch (err) {
-      toast.error(err?.message || 'Could not upload the photo');
-    }
-  };
+  const totalOrdersCount = Math.max(Number(orderPagination?.total || 0), orders?.length || 0);
 
   const navItems = [
     {
@@ -74,7 +55,7 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
       subtitle: 'Tracking, returns & invoices',
       path: '/orders',
       icon: FiPackage,
-      badge: orders?.length ? orders.length : null,
+      badge: totalOrdersCount || null,
     },
     wishlistOn && {
       key: 'wishlist',
@@ -194,29 +175,8 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
           {/* Desktop Left Navigation Sidebar */}
           <aside className="hidden lg:block sticky top-24 space-y-3">
             <div className="bg-white rounded-2xl p-4 border border-gray-200/80 flex items-center gap-3">
-              <div className="relative flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="relative w-12 h-12 rounded-full bg-gray-100 text-gray-800 text-lg font-bold flex items-center justify-center overflow-hidden group border border-gray-200"
-                  title="Upload profile photo"
-                >
-                  {user?.avatar ? (
-                    <img src={user.avatar} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    (user?.name || 'U').charAt(0).toUpperCase()
-                  )}
-                  <span className="absolute inset-0 bg-gray-950/45 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                    <FiCamera className="w-4 h-4" />
-                  </span>
-                </button>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  className="hidden"
-                  onChange={onAvatar}
-                />
+              <div className="w-12 h-12 rounded-full bg-gray-100 text-gray-800 text-lg font-bold flex items-center justify-center border border-gray-200 flex-shrink-0" aria-hidden>
+                {(user?.name || 'U').charAt(0).toUpperCase()}
               </div>
               <div className="min-w-0 flex-1">
                 <p className="font-semibold text-gray-900 text-sm truncate">{user?.name || 'Valued Customer'}</p>

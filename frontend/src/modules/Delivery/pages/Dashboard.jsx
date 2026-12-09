@@ -6,7 +6,6 @@ import {
   FiClock,
   FiDollarSign,
   FiMapPin,
-  FiNavigation,
   FiPackage,
   FiPhone,
   FiRefreshCw,
@@ -22,7 +21,6 @@ import { useRealtimeStream } from '../../../shared/utils/realtime';
 import { useDeliveryAuthStore } from '../store/deliveryStore';
 import {
   DUTY_STATES,
-  buildMapsSearchUrl,
   getDutyStateMeta,
   getOrderStatusMeta,
 } from '../utils/deliveryUi';
@@ -380,7 +378,6 @@ const DeliveryDashboard = () => {
               {displayOrders.map((order, index) => {
                 const isCod = String(order.paymentMethod || '').toLowerCase() === 'cod';
                 const statusMeta = getOrderStatusMeta(order.status);
-                const dropMapUrl = buildMapsSearchUrl(order.address);
                 return (
                   <motion.div
                     key={order.id}
@@ -459,18 +456,6 @@ const DeliveryDashboard = () => {
                           >
                             <FiPhone className="w-3 h-3" />
                             <span>Call</span>
-                          </a>
-                        )}
-                        {dropMapUrl && (
-                          <a
-                            href={dropMapUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="h-8 px-2.5 rounded-lg bg-white border border-gray-200 text-gray-700 hover:border-gray-400 font-semibold inline-flex items-center gap-1"
-                          >
-                            <FiNavigation className="w-3 h-3" />
-                            <span>Map</span>
                           </a>
                         )}
                       </div>

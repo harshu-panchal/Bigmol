@@ -3,7 +3,6 @@ import { motion } from 'framer-motion';
 import {
   FiPackage,
   FiMapPin,
-  FiNavigation,
   FiPhone,
   FiRefreshCw,
   FiXCircle,
@@ -19,7 +18,7 @@ import { useRealtimeStream } from '../../../shared/utils/realtime';
 import { useDeliveryAuthStore } from '../store/deliveryStore';
 import OtpModal from '../components/OtpModal';
 import DeclineOrderSheet from '../components/DeclineOrderSheet';
-import { buildMapsSearchUrl, getOrderStatusMeta } from '../utils/deliveryUi';
+import { getOrderStatusMeta } from '../utils/deliveryUi';
 
 const FILTER_TABS = [
   ['all', 'All'],
@@ -252,7 +251,6 @@ const DeliveryOrders = () => {
                 : typeof item.items === 'number'
                   ? item.items
                   : item.itemCount || 0;
-              const dropMapUrl = buildMapsSearchUrl(item.address);
 
               return (
                 <motion.div
@@ -293,8 +291,8 @@ const DeliveryOrders = () => {
                       </span>
                     </div>
 
-                    {/* Quick Phone & Maps Row */}
-                    {(item.phone || dropMapUrl) && (
+                    {/* Quick Phone Row */}
+                    {item.phone && (
                       <div className="flex flex-wrap items-center gap-2">
                         {item.phone && (
                           <a
@@ -304,18 +302,6 @@ const DeliveryOrders = () => {
                           >
                             <FiPhone className="w-3.5 h-3.5" />
                             <span>{item.phone}</span>
-                          </a>
-                        )}
-                        {dropMapUrl && (
-                          <a
-                            href={dropMapUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="h-8 px-2.5 rounded-lg bg-[#FAFAF8] border border-gray-200 text-xs font-semibold text-gray-700 hover:border-gray-400 inline-flex items-center gap-1.5"
-                          >
-                            <FiNavigation className="w-3.5 h-3.5" />
-                            <span>Open Map</span>
                           </a>
                         )}
                       </div>

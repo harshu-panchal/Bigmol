@@ -10,6 +10,7 @@ export const deliveryListQuerySchema = Joi.object({
     applicationStatus: Joi.string().valid('pending', 'approved', 'rejected').optional(),
     cash: Joi.string().valid('all', 'pending', 'none').optional(),
     scope: Joi.string().valid('all', 'platform', 'vendor').optional(),
+    vendorId: objectId.optional(),
 });
 
 export const deliveryBoyIdParamSchema = Joi.object({

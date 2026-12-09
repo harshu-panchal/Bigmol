@@ -68,7 +68,7 @@ export const useCartStore = create(
         }
 
         const availableStock = Number(item?.stockQuantity);
-        if (Number.isFinite(availableStock) && availableStock <= 0) {
+        if (item?.stock === "out_of_stock" || (Number.isFinite(availableStock) && availableStock <= 0)) {
           toast.error("Product is out of stock");
           return false;
         }

@@ -10,7 +10,6 @@ import {
   FiXCircle,
   FiTrendingUp,
   FiKey,
-  FiNavigation,
   FiCopy,
   FiCheck,
 } from 'react-icons/fi';
@@ -22,7 +21,6 @@ import { useDeliveryAuthStore } from '../store/deliveryStore';
 import OtpModal from '../components/OtpModal';
 import DeclineOrderSheet from '../components/DeclineOrderSheet';
 import {
-  buildMapsSearchUrl,
   copyDeliveryText,
   getOrderStatusMeta,
 } from '../utils/deliveryUi';
@@ -139,7 +137,6 @@ const DeliveryOrderDetail = () => {
 
   const isCod = String(order.paymentMethod || '').toLowerCase() === 'cod';
   const statusMeta = getOrderStatusMeta(order.status);
-  const dropMapUrl = buildMapsSearchUrl(order.address);
   const hasMobileStickyAction = ['pending-acceptance', 'processing', 'in-transit'].includes(order.status);
 
   const steps = [
@@ -329,7 +326,6 @@ const DeliveryOrderDetail = () => {
                 </div>
 
                 {order.pickupContacts.map((p) => {
-                  const sellerMapUrl = buildMapsSearchUrl(p.address);
                   return (
                     <div
                       key={p.vendorId}
@@ -361,17 +357,6 @@ const DeliveryOrderDetail = () => {
                           >
                             <FiPhone className="w-3.5 h-3.5" />
                             <span>Call Seller ({p.phone})</span>
-                          </a>
-                        )}
-                        {sellerMapUrl && (
-                          <a
-                            href={sellerMapUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-9 px-3 rounded-lg bg-white border border-orange-200 text-xs font-semibold text-gray-800 hover:bg-gray-50 inline-flex items-center gap-1.5"
-                          >
-                            <FiNavigation className="w-3.5 h-3.5" />
-                            <span>Directions</span>
                           </a>
                         )}
                       </div>
@@ -434,17 +419,6 @@ const DeliveryOrderDetail = () => {
                   >
                     <FiPhone className="w-3.5 h-3.5" />
                     <span>Call Customer</span>
-                  </a>
-                )}
-                {dropMapUrl && (
-                  <a
-                    href={dropMapUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="h-10 px-3.5 rounded-xl bg-white border border-gray-200 text-xs font-semibold text-gray-800 hover:border-gray-400 inline-flex items-center gap-1.5"
-                  >
-                    <FiNavigation className="w-3.5 h-3.5" />
-                    <span>Navigate in Maps</span>
                   </a>
                 )}
               </div>

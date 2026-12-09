@@ -45,6 +45,15 @@ const resolveVariantSelection = (product, selectedVariant) => {
             }))
             .filter((attr) => attr.axisKey && attr.values.length > 0)
         : [];
+    // Size and colour are axes too when a product mixes them with custom attributes
+    // (its variant keys then look like `color=black|size=m|material=wool`).
+    if (attributeAxes.length > 0) {
+        for (const [axisKey, values] of [['size', product?.variants?.sizes], ['color', product?.variants?.colors]]) {
+            if (Array.isArray(values) && values.length > 0 && !attributeAxes.some((a) => a.axisKey === axisKey)) {
+                attributeAxes.push({ axisKey, values });
+            }
+        }
+    }
     const hasDynamicAxes = attributeAxes.length > 0;
 
     // Support explicit variant ID if provided in selection
@@ -762,7 +771,8 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
         throw new ApiError(400, 'Return can only be requested for delivered items.');
     }
     const returnWindowDays = Number((await getSettings()).orders.returnWindowDays ?? 7);
-    const deliveredAtRaw = vendorGroup?.deliveredAt || order.deliveredAt;
+    // Older orders may lack a delivery timestamp; fall back to the last update so the window still closes.
+    const deliveredAtRaw = vendorGroup?.deliveredAt || order.deliveredAt || order.updatedAt;
     const deliveredAt = deliveredAtRaw ? new Date(deliveredAtRaw) : null;
     if (deliveredAt && Date.now() > deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000) {
         const closed = new Date(deliveredAt.getTime() + returnWindowDays * 24 * 60 * 60 * 1000);

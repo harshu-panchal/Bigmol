@@ -256,10 +256,15 @@ export const updateProfile = asyncHandler(async (req, res) => {
     const normalizedName = String(name || '').trim();
     const normalizedPhone = String(phone || '').replace(/\D/g, '').slice(-10);
 
-    const updatePayload = {
-        name: normalizedName,
-        phone: normalizedPhone || undefined,
-    };
+    const current = await User.findById(req.user.id).select('phone');
+    if (!current) throw new ApiError(404, 'User not found.');
+    // A registered mobile number is locked; it can only be added when the account has none.
+    if (current.phone && normalizedPhone && normalizedPhone !== current.phone) {
+        throw new ApiError(400, 'Your registered mobile number cannot be changed.');
+    }
+
+    const updatePayload = { name: normalizedName };
+    if (!current.phone && normalizedPhone) updatePayload.phone = normalizedPhone;
 
     const user = await User.findByIdAndUpdate(
         req.user.id,
