@@ -2,6 +2,7 @@
  * Courier shipments (Shiprocket): booking a seller's parcel and turning courier
  * tracking updates into order progress + notifications for customer, seller and admin.
  */
+import crypto from 'crypto';
 import Order from '../models/Order.model.js';
 import ReturnRequest from '../models/ReturnRequest.model.js';
 import Vendor from '../models/Vendor.model.js';
@@ -75,7 +76,10 @@ const resolvePickup = async (vendor) => {
     // A new name per registered address version (Shiprocket addresses can't be edited by API).
     const nickname = loc
         ? loc.shiprocketName || `BM-${String(vendor._id).slice(-6)}-${Date.now().toString(36)}`
-        : `BM-${String(vendor._id).slice(-6)}-main`;
+        // Profile address: the name follows the address, so an edited profile address registers again.
+        : `BM-${String(vendor._id).slice(-6)}-${crypto.createHash('md5')
+            .update([address.address, address.city, address.state, address.zipCode, vendor.phone].join('|'))
+            .digest('hex').slice(0, 8)}`;
     return {
         loc,
         nickname,
