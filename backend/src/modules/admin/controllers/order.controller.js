@@ -77,6 +77,29 @@ export const getAllOrders = asyncHandler(async (req, res) => {
     if (String(req.query.onlyUnassigned || '') === 'true') {
         filter.deliveryBoyId = null;
     }
+    if (String(req.query.onlyAssigned || '') === 'true') {
+        filter.deliveryBoyId = { $ne: null };
+    }
+    // Assign Delivery lists only orders a platform rider can take; same rules as assignDeliveryBoy.
+    if (String(req.query.assignableOnly || '') === 'true') {
+        filter.$and = [
+            ...(filter.$and || []),
+            PAYMENT_CLEARED_FILTER,
+            {
+                vendorItems: {
+                    $not: {
+                        $elemMatch: {
+                            $or: [
+                                { deliveryBoyId: { $ne: null } },
+                                { deliveryMethod: 'manual' },
+                                { 'shipment.awb': { $exists: true, $nin: [null, ''] }, 'shipment.status': { $ne: 'cancelled' } },
+                            ],
+                        },
+                    },
+                },
+            },
+        ];
+    }
 
     const [orders, total] = await Promise.all([
         Order.find(filter)

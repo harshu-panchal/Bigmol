@@ -17,7 +17,8 @@ import {
 } from '../../../services/sellerEarnings.service.js';
 import { getSettings } from '../../../services/settings.service.js';
 import { BANK_SELECT as BANK_FIELDS, readBankDetails, payoutsHeldUntil } from '../../../utils/fieldCrypto.js';
-const METHODS = ['bank_transfer', 'upi', 'cheque', 'other'];
+// 'upi' stays readable on old payouts; new ones go to the seller's bank account (or cheque / other).
+const METHODS = ['bank_transfer', 'cheque', 'other'];
 
 // GET /api/admin/payouts — every seller with money: ready / on hold / paid.
 export const listPayouts = asyncHandler(async (req, res) => {
@@ -56,7 +57,6 @@ export const listPayouts = asyncHandler(async (req, res) => {
             nextReleaseAt: summary.nextReleaseAt,
             paid: summary.paid,
             bankReady: Boolean(bank.accountNumber && bank.ifscCode && bank.accountName),
-            upiReady: Boolean(bank.upiId),
             bankChangedAt: v.bankDetailsUpdatedAt || null,
             payoutsHeldUntil: payoutsHeldUntil(v),
             lastPayout: lastBy.get(String(v._id)) || null,
@@ -101,16 +101,13 @@ export const payVendor = asyncHandler(async (req, res) => {
     const paymentMethod = METHODS.includes(req.body?.paymentMethod) ? req.body.paymentMethod : 'bank_transfer';
     const transactionId = String(req.body?.transactionId || '').trim().slice(0, 100);
     const notes = String(req.body?.notes || '').trim().slice(0, 500);
-    if (!transactionId) throw new ApiError(400, 'Enter the bank / UPI reference of the transfer.');
+    if (!transactionId) throw new ApiError(400, 'Enter the bank reference (UTR) of the transfer.');
 
     const vendor = await Vendor.findById(req.params.vendorId).select(`storeName name ${BANK_FIELDS}`).lean();
     if (!vendor) throw new ApiError(404, 'Seller not found.');
     const bank = readBankDetails(vendor);
     if (paymentMethod === 'bank_transfer' && !(bank.accountNumber && bank.ifscCode && bank.accountName)) {
         throw new ApiError(400, 'This seller has not added bank details yet.');
-    }
-    if (paymentMethod === 'upi' && !bank.upiId) {
-        throw new ApiError(400, 'This seller has not added a UPI ID yet.');
     }
     const heldUntil = payoutsHeldUntil(vendor);
     if (heldUntil) {

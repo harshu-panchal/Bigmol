@@ -73,6 +73,7 @@ const productBaseSchema = {
     shippingRules: Joi.object({
         freeShipping: Joi.boolean().optional(),
         extraCharge: Joi.number().min(0).max(100000).optional(),
+        fallbackCharge: Joi.number().min(0).max(100000).allow(null).optional(),
         shipsSeparately: Joi.boolean().optional(),
     }).optional(),
 };

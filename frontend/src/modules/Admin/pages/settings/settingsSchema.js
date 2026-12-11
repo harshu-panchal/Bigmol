@@ -45,8 +45,16 @@ export const SETTINGS_TABS = {
       ],
     },
     {
+      title: 'Delivery pricing',
+      note: "Shiprocket prices: customers pay the real courier price from the seller's pickup PIN to their address, for every seller (own-rider sellers too). Sellers cannot change it.",
+      fields: [
+        { path: 'shipping.pricingMode', label: 'How delivery is priced', type: 'select', options: [['live', 'Shiprocket courier price (store decides)'], ['seller', "Each seller's own zones and rates"]] },
+        { path: 'shipping.liveRateMarkup', label: 'Add to the Shiprocket price (₹)', type: 'number', min: 0, step: 1, help: 'Per seller parcel. 0 = charge the courier price as it is.' },
+      ],
+    },
+    {
       title: 'Default shipping',
-      note: 'Used for sellers who have not set their own shipping rates or zones.',
+      note: 'With Shiprocket prices: used before the customer enters an address, or when Shiprocket cannot price a route. With seller rates: used for sellers who have not set their own.',
       fields: [
         { path: 'shipping.defaultShippingRate', label: 'Delivery charge per seller (₹)', type: 'number', min: 0, step: 1, help: 'Express delivery costs double.' },
         { path: 'shipping.freeShippingThreshold', label: 'Free delivery above (₹)', type: 'number', min: 0, step: 1, help: '0 = never free.' },

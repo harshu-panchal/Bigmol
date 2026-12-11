@@ -49,6 +49,7 @@ const vendorSchema = new mongoose.Schema(
             codCharge: { type: Number, min: 0 }, // unset = Admin → Settings → Shipping
             codMaxOrderValue: { type: Number, min: 0 }, // 0 / unset = no limit
             codBlockedPincodes: [String],
+            offerExpress: { type: Boolean, default: true }, // express at double the charge, for sellers without zones
         },
         // Opt-in campaigns where this seller agreed to participate and selected products
         campaigns: [{

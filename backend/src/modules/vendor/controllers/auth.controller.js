@@ -309,7 +309,7 @@ export const updateTaxDetails = asyncHandler(async (req, res) => {
     const vendor = await Vendor.findById(req.user.id).select('+password documents documentsVerifiedAt');
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
     // 400, not 401: 401 makes the app log the seller out.
-    if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Incorrect password.');
+    if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Incorrect password. Enter the password you use to log in to the seller panel.');
 
     const current = readTaxIds(vendor);
     // A blank PAN keeps the one on file (the seller only sees it masked).
@@ -418,7 +418,7 @@ export const requestEmailChange = asyncHandler(async (req, res) => {
     const vendor = await Vendor.findById(req.user.id).select('+password +pendingEmail +emailChangeOtpHash +emailChangeOtpExpiry +emailChangeAttempts');
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
     // 400, not 401: 401 makes the app log the seller out.
-    if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Incorrect password.');
+    if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Incorrect password. Enter the password you use to log in to the seller panel.');
     if (newEmail === vendor.email) throw new ApiError(400, 'That is already your login email.');
     if (await Vendor.exists({ email: newEmail, _id: { $ne: vendor._id } })) {
         throw new ApiError(409, 'This email is already used by another seller account.');
@@ -532,45 +532,35 @@ export const getBankDetails = asyncHandler(async (req, res) => {
 
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 const ACCOUNT_RE = /^\d{9,18}$/;
-const UPI_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 const NAME_RE = /^[a-zA-Z][a-zA-Z .'&-]{1,99}$/;
 
 // PUT /api/vendor/auth/bank-details
-// { currentPassword, bank?: { accountName, accountNumber, confirmAccountNumber, ifscCode, bankName }, upiId? }
-// `bank` replaces the whole bank account; `upiId: ''` removes the UPI ID.
+// { currentPassword, bank: { accountName, accountNumber, confirmAccountNumber, ifscCode, bankName } }
+// Replaces the whole bank account. Payouts go to the bank account only (no UPI).
 export const updateBankDetails = asyncHandler(async (req, res) => {
     const { currentPassword, bank } = req.body || {};
-    const hasUpi = Object.prototype.hasOwnProperty.call(req.body || {}, 'upiId');
-    if (!bank && !hasUpi) throw new ApiError(400, 'Nothing to update.');
+    if (!bank) throw new ApiError(400, 'Nothing to update.');
     if (!currentPassword) throw new ApiError(400, 'Enter your password to change payout details.');
 
     const vendor = await Vendor.findById(req.user.id).select(`+password email storeName name ${BANK_SELECT}`);
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
-    if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Incorrect password.'); // 400, not 401: 401 makes the app log the seller out
+    if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Incorrect password. Enter the password you use to log in to the seller panel.'); // 400, not 401: 401 makes the app log the seller out
 
     const changed = [];
-    if (bank) {
-        const accountName = String(bank.accountName || '').trim().replace(/\s+/g, ' ');
-        const bankName = String(bank.bankName || '').trim().replace(/\s+/g, ' ');
-        const accountNumber = String(bank.accountNumber || '').replace(/\s+/g, '');
-        const confirm = String(bank.confirmAccountNumber || '').replace(/\s+/g, '');
-        const ifscCode = String(bank.ifscCode || '').trim().toUpperCase();
+    const accountName = String(bank.accountName || '').trim().replace(/\s+/g, ' ');
+    const bankName = String(bank.bankName || '').trim().replace(/\s+/g, ' ');
+    const accountNumber = String(bank.accountNumber || '').replace(/\s+/g, '');
+    const confirm = String(bank.confirmAccountNumber || '').replace(/\s+/g, '');
+    const ifscCode = String(bank.ifscCode || '').trim().toUpperCase();
 
-        if (!NAME_RE.test(accountName)) throw new ApiError(400, 'Enter the account holder name as on the bank account.');
-        if (!ACCOUNT_RE.test(accountNumber)) throw new ApiError(400, 'Account number must be 9 to 18 digits.');
-        if (accountNumber !== confirm) throw new ApiError(400, 'The two account numbers do not match.');
-        if (!IFSC_RE.test(ifscCode)) throw new ApiError(400, 'Enter a valid 11-character IFSC code, e.g. HDFC0001234.');
-        if (bankName.length < 2 || bankName.length > 100) throw new ApiError(400, 'Enter the bank name.');
+    if (!NAME_RE.test(accountName)) throw new ApiError(400, 'Enter the account holder name as on the bank account.');
+    if (!ACCOUNT_RE.test(accountNumber)) throw new ApiError(400, 'Account number must be 9 to 18 digits.');
+    if (accountNumber !== confirm) throw new ApiError(400, 'The two account numbers do not match.');
+    if (!IFSC_RE.test(ifscCode)) throw new ApiError(400, 'Enter a valid 11-character IFSC code, e.g. HDFC0001234.');
+    if (bankName.length < 2 || bankName.length > 100) throw new ApiError(400, 'Enter the bank name.');
 
-        vendor.bankDetails = { accountName, bankName, ifscCode, accountNumber: encryptField(accountNumber) };
-        changed.push('bank account');
-    }
-    if (hasUpi) {
-        const upiId = String(req.body.upiId || '').trim();
-        if (upiId && !UPI_RE.test(upiId)) throw new ApiError(400, 'Enter a valid UPI ID, e.g. yourname@okhdfc.');
-        vendor.upiId = upiId ? encryptField(upiId) : undefined;
-        changed.push(upiId ? 'UPI ID' : 'UPI ID (removed)');
-    }
+    vendor.bankDetails = { accountName, bankName, ifscCode, accountNumber: encryptField(accountNumber) };
+    changed.push('bank account');
     vendor.bankDetailsUpdatedAt = new Date();
     await vendor.save();
 

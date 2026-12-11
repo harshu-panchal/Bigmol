@@ -391,6 +391,20 @@ const ReturnRequestDetail = () => {
                   <p className="text-sm text-red-700 bg-red-50 p-3 rounded-lg">{returnRequest.rejectionReason}</p>
                 </div>
               )}
+              <div>
+                <p className="text-xs text-gray-500 mb-1">Customer photos ({(returnRequest.images || []).length})</p>
+                {(returnRequest.images || []).length > 0 ? (
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                    {returnRequest.images.map((url, i) => (
+                      <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block aspect-square rounded-lg overflow-hidden border border-gray-200 bg-gray-50 hover:border-primary-500">
+                        <img src={url} alt={`Return photo ${i + 1}`} className="w-full h-full object-cover" />
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500">No photos uploaded.</p>
+                )}
+              </div>
             </div>
           </div>
 

@@ -2,6 +2,14 @@
  * Delivery charges, dates and COD rules — the single place they are worked out.
  * Used by the product page, cart, checkout estimate and order creation, so they always agree.
  *
+ * Admin → Settings → Shipping → "Delivery pricing":
+ *   live (default) — every seller's charge is Shiprocket's cheapest prepaid courier price from the seller's
+ *     pickup PIN to the customer's PIN (+ the admin's markup), manual-delivery sellers included. Seller zones,
+ *     rates, free-delivery settings, product free-delivery flags and seller COD fees are ignored; the admin's
+ *     free-delivery rules, coupons, campaigns, cap and COD fee still apply. Without a PIN, or if Shiprocket
+ *     can't answer, the admin's default charge is used. Standard delivery only.
+ *   seller — the steps below.
+ *
  * Per seller in the cart:
  *   1. Not deliverable if the PIN is on the seller's blocked list.
  *   2. Free if: seller turned shipping off · free-delivery coupon · a running campaign covers
@@ -209,6 +217,8 @@ export const quoteShipping = async ({
 }) => {
     const settings = await getSettings();
     const platform = settings.shipping;
+    // Live mode: the store prices delivery from Shiprocket for every seller; seller pricing settings don't apply.
+    const live = platform.pricingMode !== 'seller';
     const chosen = SHIPPING_METHODS.includes(method) ? method : 'standard';
     const isCod = ['cod', 'cash'].includes(String(paymentMethod).toLowerCase());
     const country = String(address?.country || 'India').trim().toLowerCase();
@@ -261,9 +271,10 @@ export const quoteShipping = async ({
             continue;
         }
 
-        // 2. Zone and rate for the chosen method.
-        const zones = ctx.zones.get(vendorId) || [];
-        const rates = ctx.rates.get(vendorId) || [];
+        // 2. Zone and rate for the chosen method. A zone without rates is skipped, so the
+        //    customer falls through to the seller's next zone (e.g. Rest of India).
+        const rates = live ? [] : ctx.rates.get(vendorId) || [];
+        const zones = (live ? [] : ctx.zones.get(vendorId) || []).filter((z) => rates.some((r) => String(r.zoneId) === String(z._id)));
         const usesZones = zones.length > 0 && rates.length > 0;
         let zone = null;
         let zoneRates = [];
@@ -286,29 +297,53 @@ export const quoteShipping = async ({
         out.zone = zone ? zone.name : null;
         out.methods = usesZones
             ? SHIPPING_METHODS.filter((m) => zoneRates.some((r) => (r.method || 'standard') === m))
-            : ['standard', 'express'];
+            : (live || rules.offerExpress === false ? ['standard'] : ['standard', 'express']);
         const useMethod = out.methods.includes(chosen) ? chosen : (out.methods.includes('standard') ? 'standard' : out.methods[0]);
         out.method = useMethod;
         const rate = usesZones ? zoneRates.find((r) => (r.method || 'standard') === useMethod) : null;
 
         // 3. Weight: free-delivery items are excluded; "ships separately" items are their own parcels.
+        //    Each parcel also carries the highest product "delivery charge if Shiprocket can't price it".
         let mainGrams = 0;
+        let mainFallback = 0;
         const separateParcels = [];
         let extraCharges = 0;
         for (const { product, quantity } of items) {
             const qty = Math.max(1, num(quantity, 1));
             const sr = product?.shippingRules || {};
-            if (sr.freeShipping) continue;
-            extraCharges += Math.max(0, num(sr.extraCharge)) * qty;
+            if (sr.freeShipping && !live) continue;
+            if (!live) extraCharges += Math.max(0, num(sr.extraCharge)) * qty;
             const g = unitGrams(product);
-            if (sr.shipsSeparately) for (let i = 0; i < qty; i += 1) separateParcels.push(g);
-            else mainGrams += g * qty;
+            const fallback = Math.max(0, num(sr.fallbackCharge));
+            if (sr.shipsSeparately) for (let i = 0; i < qty; i += 1) separateParcels.push({ grams: g, fallback });
+            else {
+                mainGrams += g * qty;
+                mainFallback = Math.max(mainFallback, fallback);
+            }
         }
-        const parcels = [...(mainGrams > 0 ? [mainGrams] : []), ...separateParcels];
+        const parcels = [...(mainGrams > 0 ? [{ grams: mainGrams, fallback: mainFallback }] : []), ...separateParcels];
 
         // 4. Price the parcels.
         let liveEtd = null;
-        const priceParcel = async (grams) => {
+        const flatCharge = () => {
+            const flat = !live && isSet(vendor.defaultShippingRate) ? Math.max(0, num(vendor.defaultShippingRate)) : num(platform.defaultShippingRate);
+            return useMethod === 'express' ? flat * 2 : flat;
+        };
+        const priceParcel = async ({ grams, fallback }) => {
+            if (live) {
+                // When Shiprocket can't price it: the product's own delivery charge, else the store default.
+                const liveFallback = () => (fallback > 0 ? fallback : flatCharge());
+                if (!originPin || !destPin) return liveFallback(); // no address yet
+                // COD fee is the store's own, added separately, so ask for the prepaid courier price.
+                const quote = await livePrice({ pickupPincode: originPin, deliveryPincode: destPin, grams, cod: false });
+                if (quote) {
+                    liveEtd = quote.etdDays;
+                    return num(quote.rate) + Math.max(0, num(platform.liveRateMarkup));
+                }
+                // No courier on this route: own-rider sellers can still deliver at the fallback charge.
+                if (quote === null && vendor.deliveryMode !== 'manual') return null;
+                return liveFallback();
+            }
             if (vendor.deliveryMode !== 'manual' && rate?.useLiveRate && originPin && destPin) {
                 const live = await livePrice({ pickupPincode: originPin, deliveryPincode: destPin, grams, cod: isCod });
                 if (live === null) return null; // no courier serves this route
@@ -317,9 +352,10 @@ export const quoteShipping = async ({
                     return num(live.rate) + num(rate.liveRateMarkup);
                 }
             }
+            // Live-price rates saved before a fallback charge was required have ₹0: never let that mean free delivery.
+            if (rate?.useLiveRate && num(rate.rate) <= 0) return flatCharge();
             if (rate) return priceByWeight(rate, grams);
-            const flat = isSet(vendor.defaultShippingRate) ? Math.max(0, num(vendor.defaultShippingRate)) : num(platform.defaultShippingRate);
-            return useMethod === 'express' ? flat * 2 : flat;
+            return flatCharge();
         };
         let charge = 0;
         let unserviceable = false;
@@ -335,12 +371,14 @@ export const quoteShipping = async ({
         charge += extraCharges;
 
         // 5. Free delivery rules.
-        const threshold = rate
-            ? Math.max(0, num(rate.freeShippingThreshold))
-            : (isSet(vendor.freeShippingThreshold) ? Math.max(0, num(vendor.freeShippingThreshold)) : num(platform.freeShippingThreshold));
+        const threshold = live
+            ? Math.max(0, num(platform.freeShippingThreshold))
+            : rate
+                ? Math.max(0, num(rate.freeShippingThreshold))
+                : (isSet(vendor.freeShippingThreshold) ? Math.max(0, num(vendor.freeShippingThreshold)) : num(platform.freeShippingThreshold));
         out.freeThreshold = threshold;
         const campaign = campaignFor(campaigns, vendorId, items, parents, vendor);
-        if (vendor.shippingEnabled === false) out.freeReason = 'Free delivery from this seller';
+        if (!live && vendor.shippingEnabled === false) out.freeReason = 'Free delivery from this seller';
         else if (String(couponType).toLowerCase() === 'freeship') out.freeReason = 'Free delivery coupon';
         else if (campaign) out.freeReason = campaign.name ? `Free delivery: ${campaign.name}` : 'Free delivery offer';
         else if (storeFree) out.freeReason = `Free delivery on orders over ₹${num(platform.freeShippingAboveOrder)}`;
@@ -379,7 +417,7 @@ export const quoteShipping = async ({
             out.codAllowed = false;
             out.codReason = `${out.vendorName} offers cash on delivery up to ₹${num(rules.codMaxOrderValue)}.`;
         }
-        if (out.codAllowed) out.codCharge = isSet(rules.codCharge) ? Math.max(0, num(rules.codCharge)) : Math.max(0, num(platform.codCharge));
+        if (out.codAllowed) out.codCharge = !live && isSet(rules.codCharge) ? Math.max(0, num(rules.codCharge)) : Math.max(0, num(platform.codCharge));
 
         byVendor[vendorId] = out;
     }

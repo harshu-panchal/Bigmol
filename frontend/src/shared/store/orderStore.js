@@ -324,6 +324,16 @@ export const useOrderStore = create(
         return true;
       },
 
+      uploadReturnImages: async (files = []) => {
+        const formData = new FormData();
+        files.forEach((file) => formData.append('images', file));
+        const response = await api.post('/user/returns/images', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        const payload = response?.data ?? response;
+        return Array.isArray(payload?.urls) ? payload.urls : [];
+      },
+
       requestReturn: async (orderId, payload = {}) => {
         const body = {
           reason: String(payload?.reason || '').trim(),

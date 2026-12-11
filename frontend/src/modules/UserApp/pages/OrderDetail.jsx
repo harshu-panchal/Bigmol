@@ -11,12 +11,13 @@ import toast from 'react-hot-toast';
 import PageTransition from '../../../shared/components/PageTransition';
 import Badge from '../../../shared/components/Badge';
 import LazyImage from '../../../shared/components/LazyImage';
+import ReturnPhotoPicker from '../../../shared/components/ReturnPhotoPicker';
 import { matchesRealtimeOrder, useRealtimeStream } from '../../../shared/utils/realtime';
 
 const MobileOrderDetail = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
-  const { getOrder, cancelOrder, fetchOrderById, requestReturn, fetchUserReturns } = useOrderStore();
+  const { getOrder, cancelOrder, fetchOrderById, requestReturn, uploadReturnImages, fetchUserReturns } = useOrderStore();
   const { addItem } = useCartStore();
   const [isResolving, setIsResolving] = useState(true);
   const [showReturnModal, setShowReturnModal] = useState(false);
@@ -25,6 +26,7 @@ const MobileOrderDetail = () => {
   const [returnItems, setReturnItems] = useState({});
   const [orderReturns, setOrderReturns] = useState([]);
   const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
+  const [returnPhotos, setReturnPhotos] = useState([]);
   const order = getOrder(orderId);
   const shippingAddress = order?.shippingAddress || {};
   const orderItems = Array.isArray(order?.items) ? order.items : [];
@@ -269,11 +271,17 @@ const MobileOrderDetail = () => {
       toast.error('Please select at least one item to return');
       return;
     }
+    if (returnPhotos.length === 0) {
+      toast.error('Add at least one photo of the item');
+      return;
+    }
 
     try {
       setIsSubmittingReturn(true);
+      const images = await uploadReturnImages(returnPhotos);
       await requestReturn(order.id, {
         reason,
+        images,
         ...(vendorId ? { vendorId } : {}),
         ...(payloadItems.length > 0 ? { items: payloadItems } : {}),
       });
@@ -283,6 +291,7 @@ const MobileOrderDetail = () => {
       setShowReturnModal(false);
       setReturnReason('Product issue');
       setReturnItems({});
+      setReturnPhotos([]);
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || 'Failed to submit return request');
     } finally {
@@ -710,6 +719,10 @@ const MobileOrderDetail = () => {
                   className="w-full px-3 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
                   placeholder="Describe the issue briefly"
                 />
+              </div>
+
+              <div className="mb-4">
+                <ReturnPhotoPicker files={returnPhotos} onChange={setReturnPhotos} onError={(msg) => toast.error(msg)} />
               </div>
 
               <button

@@ -406,12 +406,28 @@ async function runEndToEndTests() {
     // ------------------------------------------------------------------------
     console.log('\n--- [Phase 10: Reverse Logistics / Return Request Lifecycle] ---');
 
+    // Customer uploads a photo of the item (required for a return)
+    const photoForm = new FormData();
+    const onePixelPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    photoForm.append('images', new Blob([onePixelPng], { type: 'image/png' }), 'item.png');
+    const photoRes = await fetch(`${BASE_URL}/api/user/returns/images`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}` },
+      body: photoForm,
+    });
+    const photoJson = await photoRes.json().catch(() => null);
+    const returnPhotos = photoJson?.data?.urls || [];
+    if (photoRes.status !== 201 || returnPhotos.length !== 1) {
+      throw new Error(`Return photo upload failed: ${photoRes.status} ${JSON.stringify(photoJson)}`);
+    }
+
     // Customer initiates return
     const returnReqRes = await request(`/api/user/orders/${orderId}/returns`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${userToken}` },
       body: {
         reason: 'Color slightly different from expectation',
+        images: returnPhotos,
         items: [
           {
             productId: String(createdProduct._id),

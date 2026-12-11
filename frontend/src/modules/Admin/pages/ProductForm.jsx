@@ -8,6 +8,7 @@ const ProductForm = () => {
   return (
     <ProductFormModal
       isOpen={true}
+      asPage
       productId={id || "new"}
       onClose={() => navigate("/admin/products/manage-products")}
       onSuccess={() => navigate("/admin/products/manage-products")}

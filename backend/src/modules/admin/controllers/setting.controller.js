@@ -41,6 +41,8 @@ export const updateSettings = asyncHandler(async (req, res) => {
     if (patch.general?.defaultCommissionRate !== undefined) patch.general.defaultCommissionRate = num(patch.general.defaultCommissionRate, 0, 100, 'Commission');
     if (patch.orders?.minimumOrderValue !== undefined) patch.orders.minimumOrderValue = num(patch.orders.minimumOrderValue, 0, 1e7, 'Minimum order value');
     if (patch.orders?.cancellationTimeLimit !== undefined) patch.orders.cancellationTimeLimit = num(patch.orders.cancellationTimeLimit, 0, 720, 'Cancellation window');
+    if (patch.shipping?.pricingMode !== undefined && !['live', 'seller'].includes(patch.shipping.pricingMode)) throw new ApiError(400, 'Invalid delivery pricing mode.');
+    if (patch.shipping?.liveRateMarkup !== undefined) patch.shipping.liveRateMarkup = num(patch.shipping.liveRateMarkup, 0, 1e4, 'Amount added to courier price');
     if (patch.shipping?.defaultShippingRate !== undefined) patch.shipping.defaultShippingRate = num(patch.shipping.defaultShippingRate, 0, 1e5, 'Shipping rate');
     if (patch.shipping?.freeShippingThreshold !== undefined) patch.shipping.freeShippingThreshold = num(patch.shipping.freeShippingThreshold, 0, 1e7, 'Free shipping threshold');
     if (patch.shipping?.maxSellerShipping !== undefined) patch.shipping.maxSellerShipping = num(patch.shipping.maxSellerShipping, 0, 1e5, 'Maximum seller delivery charge');

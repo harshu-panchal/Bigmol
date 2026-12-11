@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { FiCreditCard, FiSmartphone, FiLock, FiCheckCircle, FiAlertTriangle, FiClock } from 'react-icons/fi';
+import { FiCreditCard, FiLock, FiCheckCircle, FiAlertTriangle, FiClock } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import { getVendorBankDetails, updateVendorBankDetails } from '../../services/vendorService';
+import TaxDetailsSection from './TaxDetailsSection';
+import ReauthPassword from './ReauthPassword';
 
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 const ACCOUNT_RE = /^\d{9,18}$/;
-const UPI_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 const HOLD_HOURS = 24;
 
 const EMPTY_BANK = { accountName: '', accountNumber: '', confirmAccountNumber: '', ifscCode: '', bankName: '' };
@@ -22,12 +23,6 @@ const Field = ({ label, error, hint, children }) => (
     {children}
     {error ? <p className="text-xs text-red-600 mt-1">{error}</p> : hint ? <p className="text-xs text-gray-500 mt-1">{hint}</p> : null}
   </div>
-);
-
-const PasswordField = ({ value, onChange }) => (
-  <Field label="Your password" hint="Needed to change where your money is paid.">
-    <input type="password" autoComplete="current-password" value={value} onChange={(e) => onChange(e.target.value)} className={inputCls(false)} required />
-  </Field>
 );
 
 const StatusBanner = ({ info }) => {
@@ -58,12 +53,13 @@ const StatusBanner = ({ info }) => {
 const PaymentSettings = () => {
   const [info, setInfo] = useState(null);
   const [loadError, setLoadError] = useState(false);
-  const [editing, setEditing] = useState(null); // 'bank' | 'upi' | null
+  const [editing, setEditing] = useState(null); // 'bank' | null
   const [bank, setBank] = useState(EMPTY_BANK);
-  const [upiId, setUpiId] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  // 'found': the bank name came from the IFSC and is shown read-only; 'manual': the seller types it.
+  const [bankLookup, setBankLookup] = useState('manual');
 
   const load = useCallback(async () => {
     setLoadError(false);
@@ -81,15 +77,23 @@ const PaymentSettings = () => {
 
   // Fill the bank name from the IFSC (public Razorpay IFSC directory; only the IFSC code is sent).
   useEffect(() => {
-    if (!IFSC_RE.test(bank.ifscCode)) return undefined;
+    if (!IFSC_RE.test(bank.ifscCode)) {
+      setBankLookup('manual');
+      return undefined;
+    }
     const ctrl = new AbortController();
     fetch(`https://ifsc.razorpay.com/${bank.ifscCode}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d?.BANK) setBank((b) => ({ ...b, bankName: d.BANK }));
-        else if (d === null) setErrors((e) => ({ ...e, ifscCode: 'We could not find this IFSC. Please check it.' }));
+        if (d?.BANK) {
+          setBank((b) => ({ ...b, bankName: d.BANK }));
+          setBankLookup('found');
+        } else {
+          setBankLookup('manual');
+          if (d === null) setErrors((e) => ({ ...e, ifscCode: 'We could not find this IFSC. Please check it.' }));
+        }
       })
-      .catch(() => {});
+      .catch(() => setBankLookup('manual'));
     return () => ctrl.abort();
   }, [bank.ifscCode]);
 
@@ -98,10 +102,10 @@ const PaymentSettings = () => {
     setErrors((e) => ({ ...e, [name]: undefined }));
   };
 
-  const startEdit = (which) => {
-    setEditing(which);
+  const startEdit = () => {
+    setEditing('bank');
     setBank(EMPTY_BANK);
-    setUpiId('');
+    setBankLookup('manual');
     setPassword('');
     setErrors({});
   };
@@ -142,24 +146,8 @@ const PaymentSettings = () => {
     const e = validateBank();
     setErrors(e);
     if (Object.keys(e).length) return;
+    if (!password) return toast.error('Enter your password to save the bank account');
     save({ bank });
-  };
-
-  const submitUpi = (ev) => {
-    ev.preventDefault();
-    if (!UPI_RE.test(upiId.trim())) {
-      setErrors({ upiId: 'Enter a valid UPI ID, e.g. yourname@okhdfc.' });
-      return;
-    }
-    save({ upiId: upiId.trim() });
-  };
-
-  const removeUpi = () => {
-    if (!password) {
-      setErrors({ upiId: 'Enter your password below to remove the UPI ID.' });
-      return;
-    }
-    save({ upiId: '' });
   };
 
   if (loadError) {
@@ -176,11 +164,6 @@ const PaymentSettings = () => {
 
   return (
     <div className="space-y-6 max-w-3xl">
-      <div className="lg:hidden">
-        <h1 className="text-2xl font-bold text-gray-800 mb-1">Payment Settings</h1>
-        <p className="text-sm text-gray-600">Where the marketplace pays your earnings.</p>
-      </div>
-
       <StatusBanner info={info} />
 
       {/* Bank account */}
@@ -199,7 +182,7 @@ const PaymentSettings = () => {
               <dt className="text-gray-500">IFSC</dt><dd className="font-medium text-gray-800">{info.ifscCode}</dd>
               {info.updatedAt && (<><dt className="text-gray-500">Last changed</dt><dd className="text-gray-700">{formatDate(info.updatedAt)}</dd></>)}
             </dl>
-            <button type="button" onClick={() => startEdit('bank')} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-gray-50">Change</button>
+            <button type="button" onClick={startEdit} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-gray-50">Change</button>
           </div>
         ) : editing === 'bank' ? (
           <form onSubmit={submitBank} className="space-y-4" noValidate>
@@ -216,53 +199,28 @@ const PaymentSettings = () => {
               <Field label="Re-enter account number" error={errors.confirmAccountNumber}>
                 <input value={bank.confirmAccountNumber} inputMode="numeric" autoComplete="off" maxLength={18} onPaste={(e) => e.preventDefault()} onChange={(e) => setBankField('confirmAccountNumber', e.target.value.replace(/\D/g, ''))} className={inputCls(errors.confirmAccountNumber)} />
               </Field>
-              <Field label="Bank name" error={errors.bankName} hint="Filled in from the IFSC when we can.">
-                <input value={bank.bankName} onChange={(e) => setBankField('bankName', e.target.value)} className={inputCls(errors.bankName)} />
-              </Field>
-              <PasswordField value={password} onChange={setPassword} />
+              {bankLookup === 'found' ? (
+                <Field label="Bank name" hint="From the IFSC code.">
+                  <p className="px-4 py-2 rounded-lg bg-gray-50 border border-gray-200 text-gray-800">{bank.bankName}</p>
+                </Field>
+              ) : (
+                <Field label="Bank name" error={errors.bankName} hint="Filled in from the IFSC when we can find it.">
+                  <input value={bank.bankName} onChange={(e) => setBankField('bankName', e.target.value)} className={inputCls(errors.bankName)} />
+                </Field>
+              )}
+              <ReauthPassword value={password} onChange={setPassword} />
             </div>
             <FormButtons saving={saving} onCancel={info.ready ? cancelEdit : null} label="Save bank account" />
           </form>
         ) : null}
       </section>
 
-      {/* UPI */}
-      <section className="border border-gray-200 rounded-xl p-4 sm:p-6">
-        <div className="flex items-center gap-2 mb-1">
-          <FiSmartphone className="text-purple-600" />
-          <h2 className="text-lg font-bold text-gray-800">UPI ID <span className="text-sm font-normal text-gray-500">(optional)</span></h2>
-        </div>
-        <p className="text-sm text-gray-500 mb-4">The marketplace may pay you by UPI instead of bank transfer.</p>
-
-        {editing === 'upi' ? (
-          <form onSubmit={submitUpi} className="space-y-4" noValidate>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Field label="UPI ID" error={errors.upiId}>
-                <input value={upiId} onChange={(e) => { setUpiId(e.target.value); setErrors({}); }} className={inputCls(errors.upiId)} placeholder="yourname@okhdfc" autoComplete="off" />
-              </Field>
-              <PasswordField value={password} onChange={setPassword} />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {info.hasUpi ? (
-                <button type="button" disabled={saving} onClick={removeUpi} className="text-sm font-semibold text-red-600 hover:underline disabled:opacity-50">Remove UPI ID</button>
-              ) : <span />}
-              <FormButtons saving={saving} onCancel={cancelEdit} label="Save UPI ID" />
-            </div>
-          </form>
-        ) : (
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-gray-800">{info.hasUpi ? info.upiId : 'No UPI ID added.'}</p>
-            <button type="button" disabled={editing === 'bank' && !info.ready} onClick={() => startEdit('upi')} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-gray-50 disabled:opacity-50">
-              {info.hasUpi ? 'Change' : 'Add UPI ID'}
-            </button>
-          </div>
-        )}
-      </section>
-
       <p className="flex gap-2 text-xs text-gray-500">
         <FiLock className="mt-0.5 shrink-0" />
-        Your account number and UPI ID are stored encrypted. Whenever they change we email you and pause payouts for {HOLD_HOURS} hours, so nobody can quietly redirect your money.
+        Your account number is stored encrypted. Whenever it changes we email you and pause payouts for {HOLD_HOURS} hours, so nobody can quietly redirect your money.
       </p>
+
+      <TaxDetailsSection />
     </div>
   );
 };

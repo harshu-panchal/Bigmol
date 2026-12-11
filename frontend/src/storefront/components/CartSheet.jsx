@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { FiArrowRight, FiCheckCircle, FiShoppingBag, FiTrash2, FiTruck } from 'react-icons/fi';
 import { useCartStore, useUIStore } from '../../shared/store/useStore';
 import { useAuthStore } from '../../shared/store/authStore';
+import { useAddressStore } from '../../shared/store/addressStore';
 import { formatPrice } from '../../shared/utils/helpers';
 import { formatVariantLabel } from '../../shared/utils/variant';
 import api from '../../shared/utils/api';
@@ -99,15 +100,24 @@ const CartSheet = () => {
   const count = items.reduce((n, i) => n + i.quantity, 0);
 
   const [delivery, setDelivery] = useState({});
+  // Logged-in customers see the charge for their saved default address straight away.
+  const addresses = useAddressStore((s) => s.addresses);
+  const savedPin = useMemo(() => {
+    if (!isAuthenticated || !Array.isArray(addresses)) return '';
+    const addr = addresses.find((a) => a.isDefault) || addresses[0];
+    return String(addr?.zipCode || '').trim();
+  }, [isAuthenticated, addresses]);
   const cartKey = JSON.stringify(items.map((i) => [i.productId || i.id, i.quantity, i.variant]));
   useEffect(() => {
     if (!isCartOpen || !items.length) return undefined;
     const controller = new AbortController();
-    let pin = '';
-    try {
-      pin = localStorage.getItem('bm-delivery-pin') || '';
-    } catch {
-      pin = '';
+    let pin = savedPin;
+    if (!pin) {
+      try {
+        pin = localStorage.getItem('bm-delivery-pin') || '';
+      } catch {
+        pin = '';
+      }
     }
     const timer = setTimeout(() => {
       api
@@ -123,7 +133,7 @@ const CartSheet = () => {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isCartOpen, cartKey]);
+  }, [isCartOpen, cartKey, savedPin]);
 
   const goCheckout = () => {
     toggleCart();

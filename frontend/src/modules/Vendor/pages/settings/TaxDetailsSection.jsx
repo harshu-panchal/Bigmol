@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiLock, FiCheckCircle, FiClock, FiAlertTriangle } from "react-icons/fi";
 import toast from "react-hot-toast";
 import { getVendorTaxDetails, updateVendorTaxDetails } from "../../services/vendorService";
+import ReauthPassword from "./ReauthPassword";
 
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -93,10 +94,7 @@ const TaxDetailsSection = () => {
               GSTIN <span className="font-normal text-gray-500">(optional)</span>
               <input value={gstin} onChange={(e) => setGstin(clean(e.target.value).slice(0, 15))} placeholder="27ABCDE1234F1Z5" autoComplete="off" className={`${inputCls} mt-1`} />
             </label>
-            <label className="text-sm font-semibold text-gray-700">
-              Your password
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 mt-1" />
-            </label>
+            <ReauthPassword value={password} onChange={setPassword} hint="" />
           </div>
           <p className="text-xs text-gray-500">After a change, the marketplace checks your details again.</p>
           <div className="flex justify-end gap-2">

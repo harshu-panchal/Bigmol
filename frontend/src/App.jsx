@@ -127,6 +127,7 @@ const VendorOrderTracking = lazy(() => import("./modules/Vendor/pages/orders/Ord
 const VendorOrderDetail = lazy(() => import("./modules/Vendor/pages/orders/OrderDetail"));
 const VendorEarnings = lazy(() => import("./modules/Vendor/pages/Earnings"));
 const VendorSettings = lazy(() => import("./modules/Vendor/pages/Settings"));
+const VendorProfile = lazy(() => import("./modules/Vendor/pages/settings/ProfileSettings"));
 const VendorChat = lazy(() => import("./modules/Vendor/pages/Chat"));
 const VendorReturnRequests = lazy(() => import("./modules/Vendor/pages/ReturnRequests"));
 const VendorReturnRequestDetail = lazy(() => import("./modules/Vendor/pages/returns/ReturnRequestDetail"));
@@ -141,7 +142,6 @@ const VendorSupportTickets = lazy(() => import("./modules/Vendor/pages/SupportTi
 const VendorPickupLocations = lazy(() => import("./modules/Vendor/pages/PickupLocations"));
 const VendorDeliveryBoys = lazy(() => import("./modules/Vendor/pages/DeliveryBoys"));
 const VendorReports = lazy(() => import("./modules/Vendor/pages/Reports"));
-const VendorLanguageSettings = lazy(() => import("./modules/Vendor/pages/LanguageSettings"));
 const VendorCampaigns = lazy(() => import("./modules/Vendor/pages/Campaigns"));
 
 const RouteFallback = () => (
@@ -389,14 +389,13 @@ const AppRoutes = () => {
           element={<VendorPerformanceMetrics />}
         />
         <Route path="documents" element={<Navigate to="/vendor/dashboard" replace />} />
-        <Route path="language-settings" element={<VendorLanguageSettings />} />
         <Route path="settings" element={<VendorSettings />} />
         <Route path="settings/store" element={<VendorSettings />} />
         <Route path="settings/payment" element={<VendorSettings />} />
-        <Route path="settings/payment-settings" element={<VendorSettings />} />
-        <Route path="settings/shipping" element={<VendorSettings />} />
-        <Route path="settings/shipping-settings" element={<VendorSettings />} />
-        <Route path="profile" element={<VendorSettings />} />
+        <Route path="settings/payment-settings" element={<Navigate to="/vendor/settings/payment" replace />} />
+        <Route path="settings/shipping" element={<Navigate to="/vendor/shipping-management" replace />} />
+        <Route path="settings/shipping-settings" element={<Navigate to="/vendor/shipping-management" replace />} />
+        <Route path="profile" element={<VendorProfile />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

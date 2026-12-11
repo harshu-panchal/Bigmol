@@ -23,7 +23,12 @@ export const SETTINGS_DEFAULTS = {
         emiEnabled: true,
     },
     shipping: {
-        defaultShippingRate: 50, // per seller, when the seller has no rates of their own
+        // 'live': every seller's delivery charge is Shiprocket's courier price from their pickup PIN to the
+        // customer (manual-delivery sellers too); seller zones, rates and free-delivery settings are ignored.
+        // 'seller': each seller's own zones and rates.
+        pricingMode: 'live',
+        liveRateMarkup: 0, // ₹ added to the Shiprocket price in live mode
+        defaultShippingRate: 50, // per seller, when the seller has no rates of their own (live mode: when Shiprocket can't price it)
         freeShippingThreshold: 499, // per seller
         maxSellerShipping: 0, // cap on what one seller can charge per order; 0 = no cap
         freeShippingAboveOrder: 0, // whole-store free delivery when the order reaches this; 0 = off

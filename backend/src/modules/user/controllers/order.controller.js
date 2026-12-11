@@ -25,6 +25,7 @@ import {
     ONLINE_METHODS, PAYMENT_WINDOW_MS, cancelOrder as cancelOrderLifecycle, announceNewOrder, alertLowStock,
 } from '../../../services/orderLifecycle.service.js';
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
+import { optimizeLocalFileToMediaAndCleanup, cleanupLocalFiles } from '../../../services/upload.service.js';
 import { emitOrderRealtime, emitReturnRealtime } from '../../../services/realtime.service.js';
 
 
@@ -744,6 +745,23 @@ const normalizeReturnRequest = (requestDoc) => {
     };
 };
 
+// POST /api/user/returns/images — photos of the item, attached to the next return request.
+export const uploadReturnImages = asyncHandler(async (req, res) => {
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (!files.length) throw new ApiError(400, 'Add at least one photo of the item.');
+    try {
+        const urls = [];
+        for (const file of files) {
+            const { url } = await optimizeLocalFileToMediaAndCleanup(file.path, 'returns', { maxWidth: 1600, maxHeight: 1600 });
+            urls.push(url);
+        }
+        res.status(201).json(new ApiResponse(201, { urls }, 'Photos uploaded.'));
+    } catch (err) {
+        await cleanupLocalFiles(files.map((f) => f.path));
+        throw err;
+    }
+});
+
 // POST /api/user/orders/:id/returns
 export const createReturnRequest = asyncHandler(async (req, res) => {
     await ensureReturnIndexes();
@@ -916,7 +934,7 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
             status: 'pending',
             refundAmount: Number(refundAmount.toFixed(2)),
             refundStatus: 'pending',
-            images: Array.isArray(req.body.images) ? req.body.images : [],
+            images: req.body.images,
         });
     } catch (createErr) {
         if (createErr?.code === 11000) {

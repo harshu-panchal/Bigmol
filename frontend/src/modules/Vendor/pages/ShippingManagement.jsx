@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { Link } from "react-router-dom";
 import { FiTruck, FiMapPin, FiPlus, FiEdit, FiTrash2, FiX, FiInfo, FiSearch } from "react-icons/fi";
 import { motion } from "framer-motion";
 import ConfirmModal from "../../Admin/components/ConfirmModal";
@@ -111,7 +112,8 @@ const ZoneForm = ({ zone, states, onSave, onClose, saving }) => {
   );
 };
 
-const RateForm = ({ rate, zone, onSave, onClose, saving }) => {
+const RateForm = ({ rate, zone, deliveryMode, onSave, onClose, saving }) => {
+  const canLive = deliveryMode !== "manual";
   const canSameDay = zone?.type === "local" || zone?.type === "pincodes";
   const [form, setForm] = useState({
     method: rate?.method || "standard",
@@ -122,7 +124,7 @@ const RateForm = ({ rate, zone, onSave, onClose, saving }) => {
     freeShippingThreshold: rate?.freeShippingThreshold || "",
     transitDaysMin: rate?.transitDaysMin ?? "",
     transitDaysMax: rate?.transitDaysMax ?? "",
-    useLiveRate: Boolean(rate?.useLiveRate),
+    useLiveRate: canLive && Boolean(rate?.useLiveRate),
     liveRateMarkup: rate?.liveRateMarkup ?? 0,
   });
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
@@ -145,44 +147,48 @@ const RateForm = ({ rate, zone, onSave, onClose, saving }) => {
           {!canSameDay && <p className="mt-1 text-[11px] text-gray-500">Same-day is available on Local and PIN-code zones.</p>}
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className={label}>Charge (₹)</label>
-            <input className={input} type="number" min="0" step="0.01" required value={form.rate} onChange={set("rate")} placeholder="40" disabled={form.useLiveRate} />
-          </div>
-          <div>
-            <label className={label}>Covers weight up to (g)</label>
-            <input className={input} type="number" min="1" value={form.baseWeightGrams} onChange={set("baseWeightGrams")} disabled={form.useLiveRate} />
-          </div>
-          <div>
-            <label className={label}>Then add (₹)</label>
-            <input className={input} type="number" min="0" step="0.01" value={form.extraPerStep} onChange={set("extraPerStep")} disabled={form.useLiveRate} />
-          </div>
-          <div>
-            <label className={label}>For every extra (g)</label>
-            <input className={input} type="number" min="1" value={form.stepGrams} onChange={set("stepGrams")} disabled={form.useLiveRate} />
-          </div>
-        </div>
-        {!form.useLiveRate && (
-          <p className="text-[11px] text-gray-500">
-            Example: a 1.6 kg parcel costs ₹{Number(form.rate || 0) + Math.ceil(Math.max(0, 1600 - Number(form.baseWeightGrams || 500)) / Math.max(1, Number(form.stepGrams || 500))) * Number(form.extraPerStep || 0)}.
-            Weight is the higher of actual weight and box size (L×B×H ÷ 5000).
-          </p>
+        {canLive && (
+          <label className="flex items-start gap-2 text-sm text-gray-700">
+            <input type="checkbox" className="mt-1" checked={form.useLiveRate} onChange={set("useLiveRate")} />
+            <span>
+              Use the real courier price from Shiprocket
+              <span className="block text-[11px] text-gray-500">Checkout asks Shiprocket for the cheapest courier to the customer's PIN.</span>
+            </span>
+          </label>
         )}
-
-        <label className="flex items-start gap-2 text-sm text-gray-700">
-          <input type="checkbox" className="mt-1" checked={form.useLiveRate} onChange={set("useLiveRate")} />
-          <span>
-            Use the real courier price from Shiprocket
-            <span className="block text-[11px] text-gray-500">Checkout asks Shiprocket for the cheapest courier to the customer's PIN. Falls back to the charge above if Shiprocket doesn't respond.</span>
-          </span>
-        </label>
         {form.useLiveRate && (
           <div>
             <label className={label}>Add on top of courier price (₹)</label>
             <input className={input} type="number" min="0" step="0.01" value={form.liveRateMarkup} onChange={set("liveRateMarkup")} />
           </div>
         )}
+
+        {form.useLiveRate && (
+          <p className="text-xs font-semibold text-gray-700 pt-1">Fallback price, used if Shiprocket doesn&apos;t answer</p>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className={label}>{form.useLiveRate ? "Fallback charge (₹)" : "Charge (₹)"}</label>
+            <input className={input} type="number" min={form.useLiveRate ? "1" : "0"} step="0.01" required value={form.rate} onChange={set("rate")} placeholder="40" />
+          </div>
+          <div>
+            <label className={label}>Covers weight up to (g)</label>
+            <input className={input} type="number" min="1" value={form.baseWeightGrams} onChange={set("baseWeightGrams")} />
+          </div>
+          <div>
+            <label className={label}>Then add (₹)</label>
+            <input className={input} type="number" min="0" step="0.01" value={form.extraPerStep} onChange={set("extraPerStep")} />
+          </div>
+          <div>
+            <label className={label}>For every extra (g)</label>
+            <input className={input} type="number" min="1" value={form.stepGrams} onChange={set("stepGrams")} />
+          </div>
+        </div>
+        <p className="text-[11px] text-gray-500">
+          Example: a 1.6 kg parcel costs ₹{Number(form.rate || 0) + Math.ceil(Math.max(0, 1600 - Number(form.baseWeightGrams || 500)) / Math.max(1, Number(form.stepGrams || 500))) * Number(form.extraPerStep || 0)}
+          {form.useLiveRate ? " when Shiprocket is unavailable" : ""}.
+          Weight is the higher of actual weight and box size (L×B×H ÷ 5000).
+        </p>
 
         <div>
           <label className={label}>Free delivery when your items reach (₹)</label>
@@ -209,6 +215,70 @@ const RateForm = ({ rate, zone, onSave, onClose, saving }) => {
   );
 };
 
+const STARTER_ZONES = [
+  { type: "local", name: "Local", rate: 40, extra: 15 },
+  { type: "same_state", name: "Same state", rate: 50, extra: 20 },
+  { type: "rest_of_india", name: "Rest of India", rate: 70, extra: 30 },
+  { type: "special", name: "Remote areas", rate: 120, extra: 50 },
+];
+
+/** One click to a sensible starting setup: four zones, each with a Standard rate the seller can edit first. */
+const StarterZonesForm = ({ onClose, onDone }) => {
+  const [rows, setRows] = useState(STARTER_ZONES);
+  const [busy, setBusy] = useState(false);
+  const setRow = (i, key) => (e) => setRows(rows.map((r, idx) => (idx === i ? { ...r, [key]: e.target.value } : r)));
+  const create = async () => {
+    setBusy(true);
+    let made = 0;
+    try {
+      for (const row of rows) {
+        const res = await createVendorShippingZone({ name: row.name, type: row.type });
+        const zone = res?.data ?? res;
+        await createVendorShippingRate({
+          zoneId: zone._id,
+          method: "standard",
+          rate: Number(row.rate) || 0,
+          baseWeightGrams: 500,
+          extraPerStep: Number(row.extra) || 0,
+          stepGrams: 500,
+        });
+        made += 1;
+      }
+      toast.success("Zones created. You can edit them any time.");
+      onDone();
+    } catch {
+      // api.js shows the reason; keep whatever was created
+      if (made) onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Set up recommended zones" onClose={onClose}>
+      <p className="text-sm text-gray-600 mb-3">Four zones with a Standard rate each. Adjust the prices, then create them. You can add Express rates later.</p>
+      <div className="space-y-2">
+        <div className="grid grid-cols-[1fr_90px_110px] gap-2 text-[11px] font-semibold text-gray-500 px-1">
+          <span>Zone</span><span>Up to 500 g (₹)</span><span>Each extra 500 g (₹)</span>
+        </div>
+        {rows.map((r, i) => (
+          <div key={r.type} className="grid grid-cols-[1fr_90px_110px] gap-2 items-center">
+            <div>
+              <p className="text-sm font-medium text-gray-800">{r.name}</p>
+              <p className="text-[11px] text-gray-500 leading-tight">{ZONE_TYPES.find((t) => t.value === r.type)?.help}</p>
+            </div>
+            <input className={input} type="number" min="0" value={r.rate} onChange={setRow(i, "rate")} aria-label={`${r.name} charge`} />
+            <input className={input} type="number" min="0" value={r.extra} onChange={setRow(i, "extra")} aria-label={`${r.name} extra per 500 g`} />
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-end gap-2 pt-4">
+        <button type="button" onClick={onClose} className="px-4 py-2 bg-gray-100 rounded-lg text-sm font-semibold">Cancel</button>
+        <button type="button" onClick={create} disabled={busy} className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-semibold disabled:opacity-60">{busy ? "Creating..." : "Create zones"}</button>
+      </div>
+    </Modal>
+  );
+};
+
 /* ---------------- Tabs ---------------- */
 
 const DeliverySettings = ({ settings, onSaved }) => {
@@ -230,6 +300,7 @@ const DeliverySettings = ({ settings, onSaved }) => {
     }
   }, [settings]);
   if (!form) return <p className="text-sm text-gray-500 p-6">Loading...</p>;
+  const storePriced = form.pricingMode !== "seller";
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
 
   const save = async (e) => {
@@ -280,15 +351,41 @@ const DeliverySettings = ({ settings, onSaved }) => {
             Manual mode uses your zone &amp; default rates at checkout instead of live Shiprocket quotes.
           </p>
         )}
+        {form.pickupPincode ? (
+          <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+            Delivery charges are worked out from <strong>PIN {form.pickupPincode}</strong>
+            {form.pickupState ? ` (${form.pickupState})` : ""}
+            {form.pickupSource === "pickup_location" ? `, your pickup location${form.pickupName ? ` "${form.pickupName}"` : ""}` : ", your store address"}.
+            {" "}Local and Same-state zones are measured from here.{" "}
+            <Link to="/vendor/pickup-locations" className="font-semibold text-primary-700 hover:underline">Change pickup location</Link>
+          </p>
+        ) : (
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            You have no pickup address yet, so Local and Same-state zones can&apos;t match any customer.{" "}
+            <Link to="/vendor/pickup-locations" className="font-semibold underline">Add a pickup location</Link>
+          </p>
+        )}
+        {!storePriced && (
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" checked={form.shippingEnabled} onChange={set("shippingEnabled")} />
           Charge customers for delivery (untick to offer free delivery on everything)
         </label>
+        )}
+        {!storePriced && (
+        <label className="flex items-start gap-2 text-sm text-gray-700">
+          <input type="checkbox" className="mt-1" checked={form.offerExpress !== false} onChange={set("offerExpress")} />
+          <span>
+            Offer express delivery at double the charge
+            <span className="block text-[11px] text-gray-500">Only when you have no zones. With zones, customers get Express only where you add an Express rate.</span>
+          </span>
+        </label>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className={label}>Packing days before dispatch</label>
             <input className={input} type="number" min="0" max="30" value={form.handlingTime} onChange={set("handlingTime")} />
           </div>
+          {!storePriced && <>
           <div>
             <label className={label}>Charge when you have no rates (₹)</label>
             <input className={input} type="number" min="0" value={form.defaultShippingRate} onChange={set("defaultShippingRate")} placeholder="Store default" />
@@ -297,6 +394,7 @@ const DeliverySettings = ({ settings, onSaved }) => {
             <label className={label}>Free above, when you have no rates (₹)</label>
             <input className={input} type="number" min="0" value={form.freeShippingThreshold} onChange={set("freeShippingThreshold")} placeholder="Store default" />
           </div>
+          </>}
         </div>
       </section>
 
@@ -335,10 +433,12 @@ const DeliverySettings = ({ settings, onSaved }) => {
       <section className="space-y-3">
         <h3 className="font-semibold text-gray-800">Cash on delivery</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {!storePriced && (
           <div>
             <label className={label}>COD fee per order (₹)</label>
             <input className={input} type="number" min="0" value={form.codCharge} onChange={set("codCharge")} placeholder="Store default" />
           </div>
+          )}
           <div>
             <label className={label}>Allow COD only up to (₹)</label>
             <input className={input} type="number" min="0" value={form.codMaxOrderValue} onChange={set("codMaxOrderValue")} placeholder="No limit" />
@@ -358,7 +458,7 @@ const DeliverySettings = ({ settings, onSaved }) => {
 };
 
 const Preview = () => {
-  const [form, setForm] = useState({ pincode: "", subtotal: 500, weightGrams: 500 });
+  const [form, setForm] = useState({ pincode: "", subtotal: 500, weightGrams: 500, paymentMethod: "online" });
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const run = async (e) => {
@@ -376,7 +476,7 @@ const Preview = () => {
   return (
     <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-200 space-y-4">
       <p className="text-sm text-gray-600">See exactly what a customer would pay and when they'd get it, using your current zones and settings.</p>
-      <form onSubmit={run} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+      <form onSubmit={run} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
         <div>
           <label className={label}>Customer PIN code</label>
           <input className={input} inputMode="numeric" maxLength={6} required value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, "") })} placeholder="400001" />
@@ -389,6 +489,13 @@ const Preview = () => {
           <label className={label}>Parcel weight (g)</label>
           <input className={input} type="number" min="1" value={form.weightGrams} onChange={(e) => setForm({ ...form, weightGrams: e.target.value })} />
         </div>
+        <div>
+          <label className={label}>Payment</label>
+          <select className={input} value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}>
+            <option value="online">Prepaid</option>
+            <option value="cod">Cash on delivery</option>
+          </select>
+        </div>
         <button type="submit" disabled={busy} className="flex items-center justify-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-semibold disabled:opacity-60">
           <FiSearch /> {busy ? "Checking..." : "Check"}
         </button>
@@ -400,6 +507,9 @@ const Preview = () => {
             {result.area?.metro ? ` · ${result.area.metro} (metro)` : ""}
             {result.area?.special ? " · remote area" : ""}
           </p>
+          {result.notDeliverable && (
+            <p className="border border-red-200 bg-red-50 rounded-lg px-3 py-2 text-sm text-red-700">{result.notDeliverable}</p>
+          )}
           {Object.entries(result.results || {}).map(([method, v]) => (
             <div key={method} className="flex flex-wrap items-center justify-between gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
               <span className="font-medium text-gray-800">{METHOD_LABEL[method]}</span>
@@ -410,7 +520,9 @@ const Preview = () => {
                   <span className="text-gray-600">Arrives {fmtDate(v.eta?.from)} – {fmtDate(v.eta?.to)}</span>
                   <span className="text-xs text-gray-500 w-full">
                     {v.freeReason || (v.amountToFree > 0 ? `Free if order is ₹${v.amountToFree} higher` : "")}
-                    {v.codAllowed ? ` · COD available${v.codCharge ? ` (+₹${v.codCharge})` : ""}` : ` · ${v.codReason}`}
+                    {v.codAllowed
+                      ? (result.paymentMethod === "cod" ? ` · COD fee +₹${v.codCharge || 0}` : " · COD available")
+                      : ` · ${v.codReason}`}
                   </span>
                 </>
               ) : (
@@ -437,6 +549,7 @@ const ShippingManagement = () => {
   const [saving, setSaving] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [starterOpen, setStarterOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -498,6 +611,8 @@ const ShippingManagement = () => {
 
   if (!vendor?.id) return <div className="text-center py-12 text-gray-500">Please log in to manage delivery charges</div>;
 
+  const storePriced = settings && settings.pricingMode !== "seller";
+  const activeTab = storePriced && tab === "zones" ? "settings" : tab;
   const hasRest = zones.some((z) => z.type === "rest_of_india" || (z.type === "countries" && !(z.countries || []).length));
   const zonesWithoutRates = zones.filter((z) => !rates.some((r) => String(r.zoneId) === String(z._id)));
 
@@ -508,12 +623,22 @@ const ShippingManagement = () => {
           <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2"><FiTruck /> Delivery Charges</h1>
           <p className="text-sm text-gray-600">What customers pay for delivery from your store, and when it arrives.</p>
         </div>
-        <button type="button" onClick={() => setShowHelp((s) => !s)} className="flex items-center gap-1 text-sm text-primary-700 font-semibold">
+        {!storePriced && <button type="button" onClick={() => setShowHelp((s) => !s)} className="flex items-center gap-1 text-sm text-primary-700 font-semibold">
           <FiInfo /> How it works
-        </button>
+        </button>}
       </div>
 
-      {showHelp && (
+      {storePriced && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-gray-700">
+          <p className="font-semibold text-gray-900">Delivery charges are set by the store</p>
+          <p className="mt-1">
+            Customers pay the Shiprocket courier price from your pickup PIN{settings.pickupPincode ? ` (${settings.pickupPincode})` : ""} to their address,
+            whether you ship with Shiprocket or your own rider. Your packing days, holidays, blocked PIN codes and cash-on-delivery limits below still apply.
+          </p>
+        </div>
+      )}
+
+      {showHelp && !storePriced && (
         <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-gray-700 space-y-1">
           <p><strong>1.</strong> Zones group customers by where they live: Local, Same state, Metro cities, Chosen states, Chosen PIN codes, Remote areas or Rest of India.</p>
           <p><strong>2.</strong> At checkout the customer's PIN picks your <em>most specific</em> zone (PIN codes → Local → Same state → States → Metro → Remote → Rest of India).</p>
@@ -525,19 +650,19 @@ const ShippingManagement = () => {
       )}
 
       <div className="flex gap-2">
-        {[["zones", "Zones & rates"], ["settings", "Delivery settings"], ["preview", "Check a PIN code"]].map(([key, text]) => (
+        {[...(storePriced ? [] : [["zones", "Zones & rates"]]), ["settings", "Delivery settings"], ["preview", "Check a PIN code"]].map(([key, text]) => (
           <button
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold ${tab === key ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"}`}
+            className={`px-4 py-2 rounded-lg text-sm font-semibold ${activeTab === key ? "bg-primary-600 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"}`}
           >
             {text}
           </button>
         ))}
       </div>
 
-      {tab === "zones" && (
+      {activeTab === "zones" && (
         <div className="space-y-4">
           {zones.length > 0 && !hasRest && (
             <p className="text-sm bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2">
@@ -546,7 +671,7 @@ const ShippingManagement = () => {
           )}
           {zonesWithoutRates.length > 0 && (
             <p className="text-sm bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2">
-              {zonesWithoutRates.map((z) => z.name).join(", ")} {zonesWithoutRates.length > 1 ? "have" : "has"} no rate yet. Customers in {zonesWithoutRates.length > 1 ? "them" : "it"} cannot order until you add one.
+              {zonesWithoutRates.map((z) => z.name).join(", ")} {zonesWithoutRates.length > 1 ? "have" : "has"} no rate yet, so {zonesWithoutRates.length > 1 ? "they are" : "it is"} skipped: customers there are charged by your next matching zone.
             </p>
           )}
           <div className="flex justify-end">
@@ -560,9 +685,13 @@ const ShippingManagement = () => {
               <FiMapPin className="mx-auto text-3xl text-gray-400 mb-3" />
               <p className="text-gray-700 font-medium">No zones yet</p>
               <p className="text-sm text-gray-500 mt-1">
-                Customers are charged {settings?.defaultShippingRate != null ? formatPrice(settings.defaultShippingRate) : "the store default"} per order until you add zones.
+                Customers are charged {settings?.defaultShippingRate != null ? formatPrice(settings.defaultShippingRate) : "the store default"} per order until you add zones
+                {settings?.offerExpress !== false ? ", and Express costs double" : ""}.
                 Start with a "Rest of India" zone, then add cheaper Local or Metro zones.
               </p>
+              <button type="button" onClick={() => setStarterOpen(true)} className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-semibold">
+                <FiPlus /> Set up recommended zones
+              </button>
             </div>
           ) : (
             zones.map((zone) => {
@@ -593,8 +722,8 @@ const ShippingManagement = () => {
                           <div>
                             <p className="font-medium text-gray-800">{METHOD_LABEL[r.method || "standard"]}</p>
                             <p className="text-xs text-gray-500">
-                              {r.useLiveRate
-                                ? `Real courier price${r.liveRateMarkup ? ` + ${formatPrice(r.liveRateMarkup)}` : ""}`
+                              {r.useLiveRate && settings?.deliveryMode !== "manual"
+                                ? `Real courier price${r.liveRateMarkup ? ` + ${formatPrice(r.liveRateMarkup)}` : ""} · fallback ${r.rate > 0 ? formatPrice(r.rate) : "store default"}`
                                 : `${formatPrice(r.rate)} up to ${r.baseWeightGrams || 500} g${r.extraPerStep ? `, +${formatPrice(r.extraPerStep)} per ${r.stepGrams || 500} g` : ""}`}
                               {r.freeShippingThreshold > 0 ? ` · free above ${formatPrice(r.freeShippingThreshold)}` : ""}
                               {r.transitDaysMin != null ? ` · ${r.transitDaysMin}${r.transitDaysMax && r.transitDaysMax !== r.transitDaysMin ? `–${r.transitDaysMax}` : ""} days` : ""}
@@ -615,11 +744,12 @@ const ShippingManagement = () => {
         </div>
       )}
 
-      {tab === "settings" && <DeliverySettings settings={settings} onSaved={load} />}
-      {tab === "preview" && <Preview />}
+      {activeTab === "settings" && <DeliverySettings settings={settings} onSaved={load} />}
+      {activeTab === "preview" && <Preview />}
 
       {zoneModal && <ZoneForm zone={zoneModal.zone} states={settings?.states || []} saving={saving} onSave={saveZone} onClose={() => setZoneModal(null)} />}
-      {rateModal && <RateForm zone={rateModal.zone} rate={rateModal.rate} saving={saving} onSave={saveRate} onClose={() => setRateModal(null)} />}
+      {rateModal && <RateForm zone={rateModal.zone} rate={rateModal.rate} deliveryMode={settings?.deliveryMode} saving={saving} onSave={saveRate} onClose={() => setRateModal(null)} />}
+      {starterOpen && <StarterZonesForm onClose={() => setStarterOpen(false)} onDone={() => { setStarterOpen(false); load(); }} />}
       <ConfirmModal
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}

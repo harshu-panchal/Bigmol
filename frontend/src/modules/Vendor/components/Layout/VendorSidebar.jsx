@@ -67,8 +67,7 @@ const getChildRoute = (parentRoute, childName) => {
     },
     "/vendor/settings": {
       "Store Settings": "/vendor/settings/store",
-      "Payment Settings": "/vendor/settings/payment",
-      "Shipping Settings": "/vendor/settings/shipping",
+      "Payouts & Tax": "/vendor/settings/payment",
     },
   };
 

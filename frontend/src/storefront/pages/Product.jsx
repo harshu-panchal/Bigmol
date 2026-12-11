@@ -148,11 +148,15 @@ const Stars = ({ value, size = 'text-sm' }) => (
   </span>
 );
 
-const ReviewForm = ({ onSubmit }) => {
+const RATING_WORDS = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
+
+const ReviewForm = ({ onSubmit, onCancel }) => {
   const [rating, setRating] = useState(0);
+  const [hover, setHover] = useState(0);
   const [title, setTitle] = useState('');
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
+  const shown = hover || rating;
   return (
     <form
       className="space-y-4"
@@ -171,92 +175,190 @@ const ReviewForm = ({ onSubmit }) => {
       }}
     >
       <div>
-        <p className="text-[13px] font-medium text-gray-700 mb-1.5">Your rating</p>
-        <div className="flex gap-1" role="radiogroup" aria-label="Rating">
-          {[1, 2, 3, 4, 5].map((n) => (
-            <button key={n} type="button" role="radio" aria-checked={rating === n} aria-label={`${n} stars`} onClick={() => setRating(n)} className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-gray-100">
-              <FiStar className={cx('text-xl', n <= rating ? 'text-amber-500 fill-amber-500' : 'text-gray-300')} />
-            </button>
-          ))}
+        <p className="text-[13px] font-medium text-gray-700 mb-1">Your rating</p>
+        <div className="flex items-center gap-3">
+          <div className="flex -ml-1.5" role="radiogroup" aria-label="Rating" onMouseLeave={() => setHover(0)}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="radio"
+                aria-checked={rating === n}
+                aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                onClick={() => setRating(n)}
+                onMouseEnter={() => setHover(n)}
+                className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-amber-50 transition-colors"
+              >
+                <FiStar className={cx('w-6 h-6 transition-colors', n <= shown ? 'text-amber-500 fill-amber-500' : 'text-gray-300')} />
+              </button>
+            ))}
+          </div>
+          <span className="text-sm font-medium text-gray-700 min-w-[72px]">{RATING_WORDS[shown]}</span>
         </div>
       </div>
-      <Input label="Title" optional value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} />
-      <Textarea label="Review" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="What did you like or dislike?" />
-      <Button type="submit" loading={busy}>Post review</Button>
+      <Input label="Title" optional value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder="Sum it up in a few words" />
+      <Textarea label="Review" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="What did you like or dislike? How was the quality?" maxLength={1000} />
+      <div className="flex items-center gap-2">
+        <Button type="submit" loading={busy}>Post review</Button>
+        {onCancel && <Button type="button" variant="text" onClick={onCancel}>Cancel</Button>}
+      </div>
     </form>
   );
 };
 
-const Reviews = ({ product, reviews, canReview, onSubmit, verifiedOnlyNote, myStatus }) => {
-  const dist = [5, 4, 3, 2, 1].map((n) => reviews.filter((r) => Math.round(r.rating) === n).length);
+const reviewDate = (r) => (r.date || r.createdAt ? formatDate(r.date || r.createdAt) : '');
+
+const ReviewItem = ({ r }) => {
+  const name = r.user || 'Shopper';
+  const reply = typeof r.vendorResponse === 'object' ? r.vendorResponse?.message || r.vendorResponse?.text : r.vendorResponse;
   return (
-    <section className="mt-12 sm:mt-14" id="reviews">
-      <SectionHeader title="Customer reviews" />
-      <div className="grid lg:grid-cols-[320px_1fr] gap-8 lg:gap-12">
-        <div className="min-w-0">
-          {product.rating > 0 ? (
-            <div className="flex items-end gap-3">
-              <span className="text-4xl sm:text-5xl font-semibold text-gray-900 tabular-nums">{product.rating.toFixed(1)}</span>
-              <div className="pb-1">
-                <Stars value={product.rating} />
-                <p className="text-[13px] text-gray-500 mt-0.5 tabular-nums">{(product.reviewCount || reviews.length).toLocaleString('en-IN')} reviews</p>
-              </div>
+    <li className="py-4 first:pt-0 last:pb-0 min-w-0">
+      <div className="flex items-start gap-3">
+        <span className="w-9 h-9 rounded-full bg-primary-50 text-primary-700 text-sm font-semibold flex items-center justify-center flex-shrink-0 uppercase" aria-hidden>
+          {name.charAt(0)}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <p className="text-sm font-semibold text-gray-900 break-words">{name}</p>
+            {(r.verified || r.verifiedPurchase) && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                <FiCheckCircle className="w-3 h-3" aria-hidden /> Verified purchase
+              </span>
+            )}
+            {reviewDate(r) && <span className="text-xs text-gray-400 sm:ml-auto">{reviewDate(r)}</span>}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <Stars value={r.rating} size="w-3.5 h-3.5" />
+            {r.title && <p className="text-sm font-medium text-gray-900 break-words">{r.title}</p>}
+          </div>
+          {r.comment && <p className="mt-1.5 text-sm leading-6 text-gray-700 break-words whitespace-pre-line">{r.comment}</p>}
+          {reply && (
+            <div className="mt-2.5 border-l-2 border-primary-200 bg-gray-50 rounded-r-lg px-3 py-2 text-sm text-gray-700 break-words">
+              <p className="text-xs font-semibold text-gray-900 mb-0.5">Response from the seller</p>
+              {reply}
             </div>
-          ) : (
-            <p className="text-[15px] text-gray-500">No ratings yet.</p>
-          )}
-          {reviews.length > 0 && (
-            <ul className="mt-5 space-y-2">
-              {dist.map((c, i) => (
-                <li key={i} className="flex items-center gap-3 text-[13px] text-gray-600 tabular-nums">
-                  <span className="w-3">{5 - i}</span>
-                  <span className="flex-1 h-1.5 rounded-full bg-gray-200 overflow-hidden">
-                    <span className="block h-full bg-gray-900 rounded-full" style={{ width: `${(c / reviews.length) * 100}%` }} />
-                  </span>
-                  <span className="w-6 text-right">{c}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {myStatus && <p className="mt-6 text-sm text-gray-600 break-words">{myStatus}</p>}
-          {canReview && (
-            <Card className="mt-6 p-5">
-              <h3 className="text-[15px] font-medium text-gray-900 mb-4">Review this product</h3>
-              <ReviewForm onSubmit={onSubmit} />
-            </Card>
-          )}
-        </div>
-        <div className="min-w-0">
-          {reviews.length === 0 ? (
-            <p className="text-[15px] text-gray-500 break-words">
-              {verifiedOnlyNote ? 'Reviews from shoppers who received this product will appear here.' : 'No reviews yet — be the first.'}
-            </p>
-          ) : (
-            <ul className="divide-y divide-gray-200">
-              {reviews.slice(0, 12).map((r) => (
-                <li key={r.id} className="py-5 first:pt-0 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <Stars value={r.rating} size="text-xs" />
-                    {r.title && <p className="text-[15px] font-medium text-gray-900 break-words">{r.title}</p>}
-                  </div>
-                  {r.comment && <p className="mt-2 text-sm sm:text-[15px] leading-6 text-gray-700 break-words">{r.comment}</p>}
-                  <p className="mt-2 text-[13px] text-gray-500 break-words">
-                    {r.user || 'Shopper'}
-                    {r.date || r.createdAt ? ` · ${formatDate(r.date || r.createdAt)}` : ''}
-                    {r.verified || r.verifiedPurchase ? ' · Verified purchase' : ''}
-                  </p>
-                  {r.vendorResponse && (
-                    <div className="mt-3 rounded-xl bg-gray-100 px-4 py-3 text-sm text-gray-700 break-words">
-                      <p className="text-[13px] font-medium text-gray-900 mb-1">Seller reply</p>
-                      {typeof r.vendorResponse === 'object' ? r.vendorResponse.message || r.vendorResponse.text : r.vendorResponse}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
           )}
         </div>
       </div>
+    </li>
+  );
+};
+
+const INITIAL_REVIEWS = 5;
+
+const Reviews = ({ product, reviews, canReview, onSubmit, verifiedOnlyNote, myStatus }) => {
+  const fromOrder = typeof window !== 'undefined' && window.location.hash === '#reviews';
+  const [writing, setWriting] = useState(fromOrder);
+  const [showAll, setShowAll] = useState(false);
+
+  // Opened from "Rate this product" on an order: bring the review form into view.
+  // Waits a moment so the app's scroll-to-top on page change runs first.
+  useEffect(() => {
+    if (!fromOrder) return undefined;
+    const t = setTimeout(() => document.getElementById('reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+    return () => clearTimeout(t);
+  }, [fromOrder]);
+
+  const total = reviews.length;
+  const count = product.reviewCount || total;
+  const average = product.rating > 0 ? product.rating : total ? reviews.reduce((s, r) => s + Number(r.rating || 0), 0) / total : 0;
+  const dist = [5, 4, 3, 2, 1].map((n) => reviews.filter((r) => Math.round(r.rating) === n).length);
+  const visible = showAll ? reviews.slice(0, 50) : reviews.slice(0, INITIAL_REVIEWS);
+
+  return (
+    <section className="mt-10 sm:mt-12 scroll-mt-24" id="reviews">
+      <SectionHeader title="Ratings & reviews" />
+      <Card className="p-4 sm:p-6">
+        {/* Summary */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-5 sm:gap-8">
+          <div className="flex items-center gap-4 sm:flex-col sm:items-start sm:gap-1 sm:min-w-[140px]">
+            <span className="text-4xl sm:text-5xl font-semibold text-gray-900 tabular-nums leading-none">
+              {average > 0 ? average.toFixed(1) : '–'}
+            </span>
+            <div>
+              <Stars value={average} size="w-4 h-4" />
+              <p className="text-xs text-gray-500 mt-1 tabular-nums">
+                {count > 0 ? `${count.toLocaleString('en-IN')} ${count === 1 ? 'review' : 'reviews'}` : 'No reviews yet'}
+              </p>
+            </div>
+          </div>
+
+          {total > 0 && (
+            <ul className="flex-1 space-y-1.5 min-w-0 sm:max-w-sm">
+              {dist.map((c, i) => {
+                const pct = Math.round((c / total) * 100);
+                return (
+                  <li key={i} className="flex items-center gap-2.5 text-xs text-gray-600 tabular-nums">
+                    <span className="w-6 inline-flex items-center gap-0.5">
+                      {5 - i}
+                      <FiStar className="w-3 h-3 text-amber-500 fill-amber-500" aria-hidden />
+                    </span>
+                    <span className="flex-1 h-2 rounded-full bg-gray-100 overflow-hidden">
+                      <span className="block h-full bg-amber-400 rounded-full" style={{ width: `${pct}%` }} />
+                    </span>
+                    <span className="w-9 text-right text-gray-500">{pct}%</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div className="sm:ml-auto sm:text-right sm:max-w-[240px]">
+            {canReview && !writing ? (
+              <>
+                <p className="text-sm font-medium text-gray-900">Bought this product?</p>
+                <p className="text-xs text-gray-500 mt-0.5 mb-2.5">Share your thoughts with other shoppers.</p>
+                <Button icon={FiStar} onClick={() => setWriting(true)}>Write a review</Button>
+              </>
+            ) : (
+              myStatus && !canReview && <p className="text-sm text-gray-600 break-words">{myStatus}</p>
+            )}
+          </div>
+        </div>
+
+        {/* Write a review */}
+        {canReview && writing && (
+          <div className="mt-5 pt-5 border-t border-gray-100">
+            <h3 className="text-[15px] font-semibold text-gray-900 mb-3">Review this product</h3>
+            <div className="max-w-xl">
+              <ReviewForm onSubmit={async (review) => {
+                const ok = await onSubmit(review);
+                if (ok) setWriting(false);
+                return ok;
+              }} onCancel={() => setWriting(false)} />
+            </div>
+          </div>
+        )}
+
+        {/* Reviews list */}
+        <div className="mt-5 pt-5 border-t border-gray-100">
+          {total === 0 ? (
+            <div className="flex items-center gap-3 text-sm text-gray-500">
+              <span className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0">
+                <FiStar className="w-4 h-4 text-gray-400" aria-hidden />
+              </span>
+              <p className="break-words">
+                {verifiedOnlyNote ? 'Reviews from shoppers who received this product will appear here.' : 'No reviews yet. Be the first to review this product.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              <ul className="divide-y divide-gray-100">
+                {visible.map((r) => <ReviewItem key={r.id} r={r} />)}
+              </ul>
+              {total > INITIAL_REVIEWS && (
+                <button
+                  type="button"
+                  onClick={() => setShowAll((v) => !v)}
+                  className="mt-4 w-full sm:w-auto px-4 py-2 rounded-xl border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  {showAll ? 'Show fewer reviews' : `Show all ${total} reviews`}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </Card>
     </section>
   );
 };

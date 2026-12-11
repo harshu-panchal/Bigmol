@@ -19,6 +19,7 @@ import {
   FiPlus,
   FiAlertCircle,
   FiHelpCircle,
+  FiStar,
 } from 'react-icons/fi';
 import { useOrderStore } from '../../shared/store/orderStore';
 import { useAuthStore } from '../../shared/store/authStore';
@@ -30,6 +31,7 @@ import { payForOrder } from '../lib/razorpay';
 import { Container } from '../layout/StoreLayout';
 import CustomerPortalLayout from '../components/CustomerPortalLayout';
 import OrderChat from '../components/OrderChat';
+import ReturnPhotoPicker from '../../shared/components/ReturnPhotoPicker';
 import { AddressSummary, CourierTracking, NotFound, OrderStamp, OrderTimeline } from '../components/Blocks';
 import { Button, Card, EmptyState, PageHeader, PortalHeading, Select, Sheet, Skeleton, Spinner, Textarea, cx } from '../ui';
 import { useStoreSettings } from '../lib/storeSettings';
@@ -633,7 +635,7 @@ export const OrdersPage = () => {
 
 /* ---------------- Shared pieces ---------------- */
 
-const ItemRow = ({ item }) => (
+const ItemRow = ({ item, canRate = false }) => (
   <li className="flex gap-3.5 py-3.5 first:pt-0 last:pb-0 min-w-0 items-center">
     <Link
       to={`/product/${item.productId || item.id}`}
@@ -662,6 +664,15 @@ const ItemRow = ({ item }) => (
       <p className="text-xs text-gray-500 mt-0.5 tabular-nums">
         Qty {item.quantity || 1} × {formatPrice(item.price || 0)}
       </p>
+      {canRate && (
+        <Link
+          to={`/product/${item.productId || item.id}#reviews`}
+          className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:underline"
+        >
+          <FiStar className="w-3.5 h-3.5" aria-hidden />
+          Rate this product
+        </Link>
+      )}
     </div>
     <p className="text-sm font-bold text-gray-900 tabular-nums flex-shrink-0">
       {formatPrice((item.price || 0) * (item.quantity || 1))}
@@ -755,11 +766,12 @@ export const OrderDetailPage = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
-  const { cancelOrder, requestReturn, fetchOrderById, fetchUserReturns } = useOrderStore();
+  const { cancelOrder, requestReturn, uploadReturnImages, fetchOrderById, fetchUserReturns } = useOrderStore();
   const addItem = useCartStore((s) => s.addItem);
   const { order, resolving } = useResolvedOrder(orderId);
   const cancelWindow = useStoreSettings((st) => st.settings.orders.cancellationTimeLimit);
   const returnWindowDays = Number(useStoreSettings((st) => st.settings.orders.returnWindowDays) ?? 7);
+  const reviewsOn = useStoreSettings((st) => st.settings.features?.reviewsEnabled) !== false;
 
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0]);
@@ -769,6 +781,7 @@ export const OrderDetailPage = () => {
   const [returnItems, setReturnItems] = useState({});
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [returnPhotos, setReturnPhotos] = useState([]);
   const [paying, setPaying] = useState(false);
   const [orderReturns, setOrderReturns] = useState([]);
 
@@ -993,10 +1006,13 @@ export const OrderDetailPage = () => {
     if (candidateItems.length > 0 && payloadItems.length === 0) {
       return toast.error('Select at least one item to return');
     }
+    if (returnPhotos.length === 0) return toast.error('Add at least one photo of the item');
     setSubmitting(true);
     try {
+      const images = await uploadReturnImages(returnPhotos);
       await requestReturn(order.id, {
         reason: reason.trim(),
+        images,
         ...(vendorId ? { vendorId } : {}),
         ...(payloadItems.length > 0 ? { items: payloadItems } : {}),
       });
@@ -1006,6 +1022,7 @@ export const OrderDetailPage = () => {
       setReturnOpen(false);
       setReason('');
       setReturnItems({});
+      setReturnPhotos([]);
     } catch (err) {
       toast.error(err?.response?.data?.message || err?.message || 'Could not request a return');
     } finally {
@@ -1230,7 +1247,7 @@ export const OrderDetailPage = () => {
 
                     <ul className="divide-y divide-gray-100">
                       {g.items.map((it, i) => (
-                        <ItemRow key={it.id || i} item={it} />
+                        <ItemRow key={it.id || i} item={it} canRate={reviewsOn && gStatus === 'delivered'} />
                       ))}
                     </ul>
                   </div>
@@ -1245,7 +1262,7 @@ export const OrderDetailPage = () => {
               </h3>
               <ul className="divide-y divide-gray-100">
                 {items.map((it, i) => (
-                  <ItemRow key={it.id || i} item={it} />
+                  <ItemRow key={it.id || i} item={it} canRate={reviewsOn && status === 'delivered'} />
                 ))}
               </ul>
             </section>
@@ -1590,6 +1607,8 @@ export const OrderDetailPage = () => {
             onChange={(e) => setReason(e.target.value)}
             placeholder="Describe what happened with the item..."
           />
+
+          <ReturnPhotoPicker files={returnPhotos} onChange={setReturnPhotos} onError={(msg) => toast.error(msg)} />
         </div>
       </Sheet>
     </CustomerPortalLayout>

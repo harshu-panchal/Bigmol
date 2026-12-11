@@ -1,11 +1,9 @@
 import { useState, useEffect, useRef } from "react";
-import { FiEye, FiLock, FiUpload } from "react-icons/fi";
+import { Link } from "react-router-dom";
+import { FiEye, FiMapPin, FiUpload } from "react-icons/fi";
 import toast from "react-hot-toast";
 import { useVendorAuthStore } from "../../store/vendorAuthStore";
 import { getVendorProfile, uploadVendorImage } from "../../services/vendorService";
-import TaxDetailsSection from "./TaxDetailsSection";
-
-const ADDRESS_KEYS = ["street", "city", "state", "zipCode"];
 const DESCRIPTION_MAX = 500;
 
 const inputCls =
@@ -15,10 +13,6 @@ const toForm = (v) => ({
   storeName: v.storeName || "",
   storeLogo: v.storeLogo || "",
   storeDescription: v.storeDescription || "",
-  street: v.address?.street || "",
-  city: v.address?.city || "",
-  state: v.address?.state || "",
-  zipCode: v.address?.zipCode || "",
 });
 
 const Field = ({ label, hint, children, className = "" }) => (
@@ -29,12 +23,9 @@ const Field = ({ label, hint, children, className = "" }) => (
   </div>
 );
 
-const Badge = ({ shown }) =>
-  shown ? (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-green-700"><FiEye /> Shown to customers</span>
-  ) : (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-gray-500"><FiLock /> Private</span>
-  );
+const ShownBadge = () => (
+  <span className="inline-flex items-center gap-1 text-xs font-medium text-green-700"><FiEye /> Shown to customers</span>
+);
 
 const StoreSettings = () => {
   const { vendor: authVendor, updateProfile } = useVendorAuthStore();
@@ -86,12 +77,6 @@ const StoreSettings = () => {
     for (const k of ["storeName", "storeLogo", "storeDescription"]) {
       if (form[k].trim() !== initial[k]) patch[k] = form[k].trim();
     }
-    if (ADDRESS_KEYS.some((k) => form[k].trim() !== initial[k])) {
-      patch.address = {
-        ...Object.fromEntries(ADDRESS_KEYS.map((k) => [k, form[k].trim()])),
-        country: vendor.address?.country || "India",
-      };
-    }
     if (!Object.keys(patch).length) return toast("Nothing to save");
 
     setSaving(true);
@@ -114,13 +99,7 @@ const StoreSettings = () => {
   }
 
   return (
-    <div className="space-y-6">
     <form onSubmit={handleSubmit} className="space-y-6 max-w-3xl">
-      <div className="lg:hidden">
-        <h1 className="text-2xl font-bold text-gray-800 mb-1">Store Settings</h1>
-        <p className="text-sm text-gray-600">How your store appears to customers.</p>
-      </div>
-
       <p className="flex gap-2 p-4 rounded-lg bg-purple-50 border border-purple-100 text-sm text-purple-900">
         <FiEye className="mt-0.5 shrink-0" />
         Customers see your store name, logo, description and city. Your full address stays private.
@@ -129,7 +108,7 @@ const StoreSettings = () => {
       <section className="border border-gray-200 rounded-xl p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold text-gray-800">Store identity</h2>
-          <Badge shown />
+          <ShownBadge />
         </div>
 
         <div className="flex items-center gap-4">
@@ -161,27 +140,19 @@ const StoreSettings = () => {
         </Field>
       </section>
 
-      <section className="border border-gray-200 rounded-xl p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-gray-800">Store address</h2>
-          <Badge shown={false} />
+      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-gray-200 rounded-xl p-4 sm:p-6">
+        <div className="flex gap-3">
+          <FiMapPin className="mt-1 shrink-0 text-purple-600" />
+          <div>
+            <h2 className="text-sm font-bold text-gray-800">
+              Store city: {vendor.address?.city ? `${vendor.address.city}${vendor.address.state ? `, ${vendor.address.state}` : ""}` : "not set"}
+            </h2>
+            <p className="text-xs text-gray-500 mt-0.5">Comes from your default pickup location. Only the city is shown to customers.</p>
+          </div>
         </div>
-        <p className="text-sm text-gray-500">Used by the marketplace and couriers. Only your city is shown to customers. Your phone number is on the Profile page.</p>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Field label="Street address" className="md:col-span-2">
-            <input value={form.street} onChange={(e) => set("street", e.target.value)} className={inputCls} />
-          </Field>
-          <Field label={<span className="flex items-center justify-between">City <Badge shown /></span>}>
-            <input value={form.city} onChange={(e) => set("city", e.target.value)} className={inputCls} />
-          </Field>
-          <Field label="State">
-            <input value={form.state} onChange={(e) => set("state", e.target.value)} className={inputCls} />
-          </Field>
-          <Field label="PIN code">
-            <input inputMode="numeric" value={form.zipCode} onChange={(e) => set("zipCode", e.target.value.replace(/\D/g, "").slice(0, 6))} className={inputCls} />
-          </Field>
-        </div>
+        <Link to="/vendor/pickup-locations" className="shrink-0 px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold text-center hover:bg-gray-50">
+          {vendor.address?.city ? "Change address" : "Add pickup location"}
+        </Link>
       </section>
 
       <div className="flex justify-end">
@@ -190,8 +161,6 @@ const StoreSettings = () => {
         </button>
       </div>
     </form>
-    <TaxDetailsSection />
-    </div>
   );
 };
 

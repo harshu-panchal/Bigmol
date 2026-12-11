@@ -8,7 +8,9 @@ import { formatPrice } from '../../../../shared/utils/helpers';
 import * as adminService from '../../services/adminService';
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+// 'upi' only labels old payouts; new ones can't use it (sellers no longer add a UPI ID).
 const METHOD = { bank_transfer: 'Bank transfer', upi: 'UPI', cheque: 'Cheque', other: 'Other' };
+const NEW_METHODS = ['bank_transfer', 'cheque', 'other'];
 const unwrap = (res) => res?.data ?? res;
 
 const copy = (text) => navigator.clipboard?.writeText(String(text)).then(() => toast.success('Copied'));
@@ -41,7 +43,7 @@ const PayModal = ({ vendorId, onClose, onPaid }) => {
   const bank = d?.bank || {};
   const bankReady = Boolean(bank.accountNumber && bank.ifscCode && bank.accountName);
   const heldUntil = d?.payoutsHeldUntil ? new Date(d.payoutsHeldUntil) : null;
-  const missingForMethod = (form.paymentMethod === 'bank_transfer' && !bankReady) || (form.paymentMethod === 'upi' && !bank.upiId);
+  const missingForMethod = form.paymentMethod === 'bank_transfer' && !bankReady;
   return (
     <div className="fixed inset-0 bg-black/50 z-[10000] flex items-center justify-center p-4" onClick={onClose}>
       <div className="bg-white rounded-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
@@ -78,12 +80,8 @@ const PayModal = ({ vendorId, onClose, onPaid }) => {
                     ))}
                   </dl>
                 ) : (
-                  <p className="text-sm text-amber-700 flex gap-2"><FiAlertTriangle className="flex-shrink-0 mt-0.5" />No bank details yet. Ask the seller to add them in Settings → Payment, or pay by UPI / cheque.</p>
+                  <p className="text-sm text-amber-700 flex gap-2"><FiAlertTriangle className="flex-shrink-0 mt-0.5" />No bank details yet. Ask the seller to add them in Settings → Payouts & tax, or pay by cheque.</p>
                 )}
-                <div className="flex justify-between gap-2 text-sm mt-2 pt-2 border-t border-gray-100">
-                  <span className="text-gray-600">UPI ID</span>
-                  <span className="font-medium text-gray-900 flex items-center gap-1">{bank.upiId || '—'}{bank.upiId && <button type="button" onClick={() => copy(bank.upiId)} className="text-gray-400 hover:text-gray-700" aria-label="Copy UPI ID"><FiCopy /></button>}</span>
-                </div>
                 {d.bankChangedAt && <p className="text-xs text-gray-500 mt-2">Payout details last changed {fmtDate(d.bankChangedAt)}.</p>}
               </div>
             </div>
@@ -111,10 +109,10 @@ const PayModal = ({ vendorId, onClose, onPaid }) => {
                 <div className="grid sm:grid-cols-2 gap-3">
                   <label className="text-sm font-semibold text-gray-700">Paid by
                     <select value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })} className="block w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg font-normal">
-                      {Object.entries(METHOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                      {NEW_METHODS.map((k) => <option key={k} value={k}>{METHOD[k]}</option>)}
                     </select>
                   </label>
-                  <label className="text-sm font-semibold text-gray-700">Transfer reference (UTR / UPI ref)
+                  <label className="text-sm font-semibold text-gray-700">Transfer reference (UTR)
                     <input required value={form.transactionId} onChange={(e) => setForm({ ...form, transactionId: e.target.value })} className="block w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg font-normal" />
                   </label>
                 </div>
@@ -175,7 +173,6 @@ const SellerPayouts = () => {
     { key: 'bankReady', label: 'Bank', render: (v, r) => (
       <span className="text-xs font-semibold">
         {v ? <span className="text-green-700">Added</span> : <span className="text-amber-700">Missing</span>}
-        {r.upiReady && <span className="block text-gray-500 font-normal">+ UPI</span>}
         {r.payoutsHeldUntil && <span className="block text-amber-700 font-normal">changed recently, paused</span>}
       </span>
     ) },

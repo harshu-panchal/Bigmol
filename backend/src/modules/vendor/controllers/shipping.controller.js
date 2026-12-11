@@ -5,8 +5,10 @@ import ApiError from '../../../utils/ApiError.js';
 import Vendor from '../../../models/Vendor.model.js';
 import VendorShippingZone from '../../../models/VendorShippingZone.model.js';
 import VendorShippingRate from '../../../models/VendorShippingRate.model.js';
+import PickupLocation from '../../../models/PickupLocation.model.js';
 import { INDIAN_STATES, normalizeState, parsePincodeList, lookupPincode } from '../../../services/pincode.service.js';
 import { quoteShipping, VENDOR_SHIPPING_FIELDS } from '../../../services/vendorShipping.service.js';
+import { getSettings } from '../../../services/settings.service.js';
 
 const ZONE_TYPES = ['local', 'same_state', 'metro', 'states', 'pincodes', 'special', 'rest_of_india', 'countries'];
 const ONE_PER_VENDOR = ['local', 'same_state', 'metro', 'special', 'rest_of_india'];
@@ -103,18 +105,26 @@ const readRate = async (body, vendorId, existing = null) => {
     if (transitDaysMin !== undefined && transitDaysMax !== undefined && transitDaysMax < transitDaysMin) {
         throw new ApiError(400, 'Slowest delivery days cannot be less than fastest.');
     }
+
+    // Live Shiprocket prices only apply to Shiprocket sellers; the fixed charge is their fallback.
+    const vendor = await Vendor.findById(vendorId).select('deliveryMode').lean();
+    const useLiveRate = Boolean(merged.useLiveRate) && vendor?.deliveryMode !== 'manual';
+    const rate = money(merged.rate ?? 0, 'Rate');
+    if (useLiveRate && rate <= 0) {
+        throw new ApiError(400, 'Enter a fallback charge. It is used when Shiprocket does not answer, so delivery is never free by mistake.');
+    }
     return {
         zoneId,
         method,
         name: `${METHOD_LABEL[method]} delivery`,
-        rate: money(merged.rate ?? 0, 'Rate'),
+        rate,
         baseWeightGrams: Math.max(1, money(merged.baseWeightGrams ?? 500, 'Included weight', { max: 100000 })),
         extraPerStep: money(merged.extraPerStep ?? 0, 'Extra charge per step'),
         stepGrams: Math.max(1, money(merged.stepGrams ?? 500, 'Weight step', { max: 100000 })),
         freeShippingThreshold: money(merged.freeShippingThreshold ?? 0, 'Free delivery amount', { max: 10000000 }),
         transitDaysMin,
         transitDaysMax: transitDaysMax ?? transitDaysMin,
-        useLiveRate: Boolean(merged.useLiveRate),
+        useLiveRate,
         liveRateMarkup: money(merged.liveRateMarkup ?? 0, 'Markup'),
     };
 };
@@ -153,9 +163,18 @@ export const deleteShippingRate = asyncHandler(async (req, res) => {
 
 /* ---------------- Delivery settings (handling, holidays, blocked PINs, COD) ---------------- */
 
+const todayKey = () => new Date().toISOString().slice(0, 10);
+
 export const getDeliverySettings = asyncHandler(async (req, res) => {
-    const vendor = await Vendor.findById(req.user.id).select(VENDOR_SHIPPING_FIELDS).lean();
+    const [vendor, pickup, storeSettings] = await Promise.all([
+        Vendor.findById(req.user.id).select(VENDOR_SHIPPING_FIELDS).lean(),
+        // Same pickup address the delivery charges use (default active pickup location first).
+        PickupLocation.findOne({ vendorId: req.user.id, isActive: { $ne: false } }).sort({ isDefault: -1, createdAt: 1 }).select('name zipCode city state').lean(),
+        getSettings(),
+    ]);
     if (!vendor) throw new ApiError(404, 'Seller not found.');
+    const pickupPincode = pickup?.zipCode || vendor.address?.zipCode || '';
+    const pickupArea = lookupPincode(pickupPincode);
     res.status(200).json(new ApiResponse(200, {
         shippingEnabled: vendor.shippingEnabled !== false,
         deliveryMode: vendor.deliveryMode === 'manual' ? 'manual' : 'shiprocket',
@@ -163,12 +182,18 @@ export const getDeliverySettings = asyncHandler(async (req, res) => {
         freeShippingThreshold: vendor.freeShippingThreshold ?? null,
         handlingTime: vendor.handlingTime ?? 1,
         blockedPincodes: vendor.shippingRules?.blockedPincodes || [],
-        holidays: (vendor.shippingRules?.holidays || []).map((d) => new Date(d).toISOString().slice(0, 10)),
+        holidays: (vendor.shippingRules?.holidays || []).map((d) => new Date(d).toISOString().slice(0, 10)).filter((d) => d >= todayKey()),
+        offerExpress: vendor.shippingRules?.offerExpress !== false,
         codCharge: vendor.shippingRules?.codCharge ?? null,
         codMaxOrderValue: vendor.shippingRules?.codMaxOrderValue ?? null,
         codBlockedPincodes: vendor.shippingRules?.codBlockedPincodes || [],
-        pickupPincode: vendor.address?.zipCode || '',
+        pickupPincode,
+        pickupSource: pickup?.zipCode ? 'pickup_location' : (vendor.address?.zipCode ? 'store_address' : ''),
+        pickupName: pickup?.zipCode ? pickup.name : '',
+        pickupState: pickupArea?.state || pickup?.state || vendor.address?.state || '',
         states: INDIAN_STATES,
+        // 'live' = the store prices delivery from Shiprocket; the seller's zones and charges don't apply.
+        pricingMode: storeSettings.shipping?.pricingMode === 'seller' ? 'seller' : 'live',
     }, 'Delivery settings fetched.'));
 });
 
@@ -177,7 +202,7 @@ export const updateDeliverySettings = asyncHandler(async (req, res) => {
     const blank = (v) => v === undefined || v === null || v === '';
     const holidays = (Array.isArray(b.holidays) ? b.holidays : [])
         .map((d) => new Date(d))
-        .filter((d) => !Number.isNaN(d.getTime()))
+        .filter((d) => !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) >= todayKey()) // past holidays are dropped
         .slice(0, 100);
     const update = {
         shippingEnabled: b.shippingEnabled !== false,
@@ -186,6 +211,7 @@ export const updateDeliverySettings = asyncHandler(async (req, res) => {
         'shippingRules.blockedPincodes': parsePincodeList(b.blockedPincodes).slice(0, 2000),
         'shippingRules.codBlockedPincodes': parsePincodeList(b.codBlockedPincodes).slice(0, 2000),
         'shippingRules.holidays': holidays,
+        'shippingRules.offerExpress': b.offerExpress !== false,
     };
     const unset = {};
     const setOrUnset = (path, value, label, max) => {
@@ -208,6 +234,7 @@ export const previewShipping = asyncHandler(async (req, res) => {
     if (!lookupPincode(pincode)) throw new ApiError(400, 'Enter a valid 6-digit PIN code.');
     const subtotal = money(req.query.subtotal ?? 500, 'Order value', { max: 10000000 });
     const grams = money(req.query.weightGrams ?? 500, 'Weight', { max: 1000000 });
+    const paymentMethod = req.query.paymentMethod === 'cod' ? 'cod' : 'online';
     const vendor = await Vendor.findById(req.user.id).select(VENDOR_SHIPPING_FIELDS).lean();
     const methods = ['standard', 'express', 'same_day'];
     const quotes = await Promise.all(
@@ -216,7 +243,7 @@ export const previewShipping = asyncHandler(async (req, res) => {
                 groups: [{ vendorId: req.user.id, vendor, subtotal, items: [{ product: { weightGrams: grams }, quantity: 1 }] }],
                 address: { zipCode: pincode },
                 method,
-                paymentMethod: 'cod',
+                paymentMethod,
             })
         )
     );
@@ -225,5 +252,10 @@ export const previewShipping = asyncHandler(async (req, res) => {
         const v = Object.values(quotes[idx].byVendor)[0];
         if (v.method === method || !v.deliverable) results[method] = v;
     });
-    res.status(200).json(new ApiResponse(200, { pincode, area: lookupPincode(pincode), results }, 'Preview ready.'));
+    // Not deliverable at all (blocked PIN, no zone): one message instead of one per delivery type.
+    const all = Object.values(results);
+    const notDeliverable = all.length > 0 && all.every((v) => !v.deliverable) ? all[0].reason : '';
+    res.status(200).json(new ApiResponse(200, {
+        pincode, area: lookupPincode(pincode), paymentMethod, notDeliverable, results: notDeliverable ? {} : results,
+    }, 'Preview ready.'));
 });

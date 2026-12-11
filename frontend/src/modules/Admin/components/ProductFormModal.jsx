@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { FiSave, FiX, FiUpload } from "react-icons/fi";
+import { FiSave, FiX, FiUpload, FiArrowLeft } from "react-icons/fi";
 import { motion, AnimatePresence } from "framer-motion";
 import { useCategoryStore } from "../../../shared/store/categoryStore";
 import { useBrandStore } from "../../../shared/store/brandStore";
@@ -72,7 +72,7 @@ const emptyForm = () => ({
   shipping: emptyProductShipping(),
 });
 
-const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
+const ProductFormModal = ({ isOpen, onClose, productId, onSuccess, asPage = false }) => {
   const location = useLocation();
   const isAppRoute = location.pathname.startsWith("/app");
   const isEdit = productId && productId !== "new";
@@ -698,87 +698,9 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
     }
   };
 
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.3 }}
-            onClick={requestClose}
-            className="fixed inset-0 bg-black/50 z-[10000]"
-          />
-
-          {/* Modal Content - Mobile: Slide up from bottom, Desktop: Center with scale */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className={`fixed inset-0 z-[10000] flex ${isAppRoute ? "items-start pt-[10px]" : "items-end"
-              } sm:items-center justify-center p-4 pointer-events-none`}>
-            <motion.div
-              variants={{
-                hidden: {
-                  y: isAppRoute ? "-100%" : "100%",
-                  scale: 0.95,
-                  opacity: 0,
-                },
-                visible: {
-                  y: 0,
-                  scale: 1,
-                  opacity: 1,
-                  transition: {
-                    type: "spring",
-                    damping: 22,
-                    stiffness: 350,
-                    mass: 0.7,
-                  },
-                },
-                exit: {
-                  y: isAppRoute ? "-100%" : "100%",
-                  scale: 0.95,
-                  opacity: 0,
-                  transition: {
-                    type: "spring",
-                    damping: 30,
-                    stiffness: 400,
-                  },
-                },
-              }}
-              initial="hidden"
-              animate="visible"
-              exit="exit"
-              onClick={(e) => e.stopPropagation()}
-              className={`bg-white ${isAppRoute ? "rounded-b-3xl" : "rounded-t-2xl"
-                } sm:rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden pointer-events-auto`}
-              style={{ willChange: "transform" }}>
-              {/* Header */}
-              <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-gray-200 bg-white flex-shrink-0">
-                <div className="min-w-0 pr-2">
-                  <h2 className="text-lg sm:text-xl font-bold text-gray-900 truncate">
-                    {isEdit ? "Edit Product" : "Add New Product"}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
-                    {isEdit
-                      ? "Update catalog details, pricing, stock, or variants"
-                      : "Create a new catalog product for a storefront seller"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={requestClose}
-                  aria-label="Close"
-                  className="w-9 h-9 flex items-center justify-center hover:bg-gray-100 rounded-xl transition-colors flex-shrink-0">
-                  <FiX className="text-lg text-gray-600" />
-                </button>
-              </div>
-
-              {/* Form Content - Scrollable */}
-              <div className="overflow-y-auto flex-1 p-4 sm:p-6 bg-gray-50/70">
-                <form id="admin-product-form" onSubmit={handleSubmit} className="space-y-5">
+  const formFields = (
+                <form id="admin-product-form" onSubmit={handleSubmit} className={asPage ? "grid grid-cols-1 lg:grid-cols-12 gap-5 items-start" : "space-y-5"}>
+                  <div className={asPage ? "lg:col-span-8 space-y-5 min-w-0" : "space-y-5"}>
                   {/* Basic Information */}
                   <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
                     <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
@@ -827,15 +749,15 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
 
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          Brand
+                          Brand <span className="font-normal text-gray-400">(optional)</span>
                         </label>
                         <AnimatedSelect
                           name="brandId"
                           value={formData.brandId || ""}
                           onChange={handleChange}
-                          placeholder="Select Brand"
+                          placeholder="No brand"
                           options={[
-                            { value: "", label: "Select Brand" },
+                            { value: "", label: "No brand" },
                             ...brands
                               .filter((brand) => brand.isActive !== false)
                               .map((brand) => ({
@@ -1544,7 +1466,8 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  </div>
+                  <div className={asPage ? "lg:col-span-4 space-y-5 lg:sticky lg:top-24 min-w-0" : "grid grid-cols-1 md:grid-cols-2 gap-5"}>
                     {/* Options */}
                     <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5">
                       <h3 className="text-base font-bold text-gray-900 mb-3 pb-2 border-b border-gray-100">
@@ -1651,6 +1574,135 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess }) => {
                     </div>
                   </div>
                 </form>
+  );
+
+  if (asPage) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="space-y-5 pb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={requestClose}
+              aria-label="Back to products"
+              className="w-10 h-10 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center justify-center flex-shrink-0 transition-colors">
+              <FiArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight truncate">
+                {isEdit ? "Edit Product" : "Add New Product"}
+              </h1>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
+                {isEdit
+                  ? "Update catalog details, pricing, stock, or variants"
+                  : "Create a new catalog product for a storefront seller"}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
+            <Button type="button" onClick={requestClose} disabled={isSaving} variant="secondary" size="sm">
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="admin-product-form"
+              variant="primary"
+              icon={FiSave}
+              disabled={isSaving || isUploading}
+              size="sm">
+              {isUploading ? "Uploading…" : isSaving ? "Saving…" : isEdit ? "Update Product" : "Create Product"}
+            </Button>
+          </div>
+        </div>
+        {formFields}
+      </motion.div>
+    );
+  }
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <>
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3 }}
+            onClick={requestClose}
+            className="fixed inset-0 bg-black/50 z-[10000]"
+          />
+
+          {/* Modal Content - Mobile: Slide up from bottom, Desktop: Center with scale */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className={`fixed inset-0 z-[10000] flex ${isAppRoute ? "items-start pt-[10px]" : "items-end"
+              } sm:items-center justify-center p-4 pointer-events-none`}>
+            <motion.div
+              variants={{
+                hidden: {
+                  y: isAppRoute ? "-100%" : "100%",
+                  scale: 0.95,
+                  opacity: 0,
+                },
+                visible: {
+                  y: 0,
+                  scale: 1,
+                  opacity: 1,
+                  transition: {
+                    type: "spring",
+                    damping: 22,
+                    stiffness: 350,
+                    mass: 0.7,
+                  },
+                },
+                exit: {
+                  y: isAppRoute ? "-100%" : "100%",
+                  scale: 0.95,
+                  opacity: 0,
+                  transition: {
+                    type: "spring",
+                    damping: 30,
+                    stiffness: 400,
+                  },
+                },
+              }}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              onClick={(e) => e.stopPropagation()}
+              className={`bg-white ${isAppRoute ? "rounded-b-3xl" : "rounded-t-2xl"
+                } sm:rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden pointer-events-auto`}
+              style={{ willChange: "transform" }}>
+              {/* Header */}
+              <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-gray-200 bg-white flex-shrink-0">
+                <div className="min-w-0 pr-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-gray-900 truncate">
+                    {isEdit ? "Edit Product" : "Add New Product"}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
+                    {isEdit
+                      ? "Update catalog details, pricing, stock, or variants"
+                      : "Create a new catalog product for a storefront seller"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={requestClose}
+                  aria-label="Close"
+                  className="w-9 h-9 flex items-center justify-center hover:bg-gray-100 rounded-xl transition-colors flex-shrink-0">
+                  <FiX className="text-lg text-gray-600" />
+                </button>
+              </div>
+
+              {/* Form Content - Scrollable */}
+              <div className="overflow-y-auto flex-1 p-4 sm:p-6 bg-gray-50/70">
+                {formFields}
               </div>
 
               {/* Sticky Modal Actions Footer */}

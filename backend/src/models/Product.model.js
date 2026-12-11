@@ -74,6 +74,7 @@ const productSchema = new mongoose.Schema(
             freeShipping: { type: Boolean, default: false }, // never charge delivery for this item
             extraCharge: { type: Number, default: 0, min: 0 }, // added per unit (bulky / fragile)
             shipsSeparately: { type: Boolean, default: false }, // each unit is its own parcel
+            fallbackCharge: { type: Number, min: 0 }, // delivery charge when Shiprocket can't price the route (store-priced mode)
         },
     },
     { timestamps: true }

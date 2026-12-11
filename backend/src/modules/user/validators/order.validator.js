@@ -62,5 +62,11 @@ export const createReturnRequestSchema = Joi.object({
         )
         .min(1)
         .optional(),
-    images: Joi.array().items(Joi.string().uri()).max(6).optional(),
+    // Photos must come from POST /api/user/returns/images, so the seller sees what the customer received.
+    images: Joi.array()
+        .items(Joi.string().pattern(/^\/api\/media\/[a-f0-9]{24}$/).messages({ 'string.pattern.base': 'Upload return photos through the app.' }))
+        .min(1)
+        .max(6)
+        .required()
+        .messages({ 'any.required': 'Add at least one photo of the item.', 'array.min': 'Add at least one photo of the item.' }),
 });

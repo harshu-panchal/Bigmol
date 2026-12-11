@@ -141,15 +141,13 @@ const OrderTracking = () => {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-4">
-        <div className="lg:hidden">
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
-            Order Tracking
-          </h1>
-          <p className="text-sm sm:text-base text-gray-600">
-            Track order status and delivery progress
-          </p>
-        </div>
+      <div className="lg:hidden">
+        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
+          Order Tracking
+        </h1>
+        <p className="text-sm sm:text-base text-gray-600">
+          Track order status and delivery progress
+        </p>
       </div>
 
       <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-200">
@@ -165,9 +163,9 @@ const OrderTracking = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
-          <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
+      <div className={`grid grid-cols-1 gap-6 ${selectedOrder ? "lg:grid-cols-3" : ""}`}>
+        <div className={selectedOrder ? "lg:col-span-2" : ""}>
+          <div className="bg-white rounded-xl p-4 sm:p-6 shadow-sm border border-gray-200">
             {isLoading ? (
               <div className="p-8 text-center text-gray-500">Loading orders...</div>
             ) : (
@@ -182,7 +180,7 @@ const OrderTracking = () => {
         </div>
 
         {selectedOrder && (
-          <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
+          <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200 self-start">
             <h3 className="text-lg font-bold text-gray-800 mb-4">
               Tracking Details
             </h3>

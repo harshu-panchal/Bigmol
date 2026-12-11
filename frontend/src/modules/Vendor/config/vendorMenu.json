@@ -89,8 +89,7 @@
     "route": "/vendor/settings",
     "children": [
       "Store Settings",
-      "Payment Settings",
-      "Shipping Settings"
+      "Payouts & Tax"
     ]
   },
   {

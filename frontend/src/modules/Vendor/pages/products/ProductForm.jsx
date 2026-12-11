@@ -528,7 +528,7 @@ const ProductForm = () => {
       minimumOrderQuantity: parsedMinimumOrderQuantity,
       categoryId: finalCategoryId,
       subcategoryId: formData.subcategoryId ? formData.subcategoryId : null,
-      brandId: formData.brandId ?? null,
+      brandId: formData.brandId || null,
       faqs: (formData.faqs || [])
         .map((faq) => ({
           question: String(faq?.question || "").trim(),
@@ -602,7 +602,7 @@ const ProductForm = () => {
             </p>
           </div>
         </div>
-        <div className="hidden sm:flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
           <button
             type="button"
             onClick={() => navigate("/vendor/products/manage-products")}
@@ -1305,15 +1305,15 @@ const ProductForm = () => {
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                Brand
+                Brand <span className="font-normal text-gray-400">(optional)</span>
               </label>
               <AnimatedSelect
                 name="brandId"
                 value={formData.brandId || ""}
                 onChange={handleChange}
-                placeholder="Select Brand"
+                placeholder="No brand"
                 options={[
-                  { value: "", label: "Select Brand" },
+                  { value: "", label: "No brand" },
                   ...brands
                     .filter((brand) => brand.isActive !== false)
                     .map((brand) => ({ value: String(brand.id), label: brand.name })),
@@ -1401,27 +1401,6 @@ const ProductForm = () => {
           </section>
         </aside>
 
-        {/* Bottom Action Bar */}
-        <div className="lg:col-span-12 bg-white rounded-2xl p-4 border border-gray-200/90 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <p className="text-xs text-gray-500">
-            {isUploadingMedia ? "Uploading images to storage..." : "Fields marked with * are required to publish."}
-          </p>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => navigate("/vendor/products/manage-products")}
-              className="w-full sm:w-auto h-11 px-5 bg-gray-100 text-gray-800 rounded-xl hover:bg-gray-200 transition-colors font-semibold text-sm">
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSaving || isUploadingMedia}
-              className="w-full sm:w-auto h-11 flex items-center justify-center gap-2 px-6 bg-gray-900 hover:bg-gray-800 text-white rounded-xl transition-colors font-semibold text-sm disabled:opacity-60 disabled:cursor-not-allowed">
-              <FiSave />
-              {isUploadingMedia ? "Uploading Media..." : isSaving ? "Saving..." : isEdit ? "Update Product" : "Create Product"}
-            </button>
-          </div>
-        </div>
       </form>
     </motion.div>
   );

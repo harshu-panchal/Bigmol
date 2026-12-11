@@ -1,11 +1,10 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { FiSearch, FiEdit, FiEyeOff, FiRotateCcw, FiPlus, FiDownload, FiChevronLeft, FiChevronRight } from "react-icons/fi";
 import toast from "react-hot-toast";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import DataTable from "../../components/DataTable";
 import Badge from "../../../../shared/components/Badge";
 import ConfirmModal from "../../components/ConfirmModal";
-import ProductFormModal from "../../components/ProductFormModal";
 import AnimatedSelect from "../../components/AnimatedSelect";
 import { generateCSV } from "../../utils/adminHelpers";
 import { formatPrice, getPlaceholderImage } from "../../../../shared/utils/helpers";
@@ -88,7 +87,7 @@ const ManageProducts = () => {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [hideModal, setHideModal] = useState({ isOpen: false, product: null });
-  const [formModal, setFormModal] = useState({ isOpen: false, productId: null });
+  const navigate = useNavigate();
   const requestId = useRef(0);
 
   useEffect(() => {
@@ -268,7 +267,7 @@ const ManageProducts = () => {
       sortable: false,
       render: (_, row) => (
         <div className="flex items-center gap-1 justify-end">
-          <button type="button" title="Edit" aria-label={`Edit ${row.name}`} onClick={(e) => { e.stopPropagation(); setFormModal({ isOpen: true, productId: row.id }); }} className="p-2 text-gray-600 hover:text-primary-700 hover:bg-primary-50 rounded-lg">
+          <button type="button" title="Edit" aria-label={`Edit ${row.name}`} onClick={(e) => { e.stopPropagation(); navigate(`/admin/products/${row.id}`); }} className="p-2 text-gray-600 hover:text-primary-700 hover:bg-primary-50 rounded-lg">
             <FiEdit />
           </button>
           {row.isActive === false ? (
@@ -297,7 +296,7 @@ const ManageProducts = () => {
           <h1 className="text-2xl font-bold text-gray-900 lg:hidden">Manage Products</h1>
           <p className="text-sm text-gray-600">All products from every seller.</p>
         </div>
-        <button type="button" onClick={() => setFormModal({ isOpen: true, productId: "new" })} className="inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm font-semibold self-start">
+        <button type="button" onClick={() => navigate("/admin/products/add-product")} className="inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm font-semibold self-start">
           <FiPlus /> Add product
         </button>
       </div>
@@ -347,7 +346,7 @@ const ManageProducts = () => {
           {loading && !result.products.length ? (
             <div className="space-y-2">{Array.from({ length: 6 }, (_, i) => <div key={i} className="h-14 bg-gray-100 rounded-lg animate-pulse" />)}</div>
           ) : result.products.length ? (
-            <DataTable data={result.products} columns={columns} pagination={false} sortable={false} onRowClick={(row) => setFormModal({ isOpen: true, productId: row.id })} />
+            <DataTable data={result.products} columns={columns} pagination={false} sortable={false} onRowClick={(row) => navigate(`/admin/products/${row.id}`)} />
           ) : (
             <p className="text-center text-gray-500 py-12">
               {anyFilter ? "No products match these filters." : hiddenView ? "No hidden products." : "No products yet."}
@@ -376,13 +375,6 @@ const ManageProducts = () => {
         confirmText="Hide product"
         cancelText="Cancel"
         type="danger"
-      />
-
-      <ProductFormModal
-        isOpen={formModal.isOpen}
-        onClose={() => setFormModal({ isOpen: false, productId: null })}
-        productId={formModal.productId}
-        onSuccess={load}
       />
     </div>
   );

@@ -13,7 +13,7 @@ import { authorize, enforceAccountStatus } from '../../../middlewares/authorize.
 import { authLimiter, otpLimiter, paymentLimiter } from '../../../middlewares/rateLimiter.js';
 
 import { validate } from '../../../middlewares/validate.js';
-import { uploadSingle } from '../../../middlewares/upload.js';
+import { uploadSingle, uploadMultiple } from '../../../middlewares/upload.js';
 import {
     registerSchema,
     loginSchema,
@@ -86,6 +86,7 @@ router.post('/support/tickets', ...customerAuth, supportController.createTicket)
 router.get('/support/tickets/:id', ...customerAuth, supportController.getMyTicket);
 router.post('/support/tickets/:id/messages', ...customerAuth, supportController.replyToTicket);
 router.patch('/support/tickets/:id/resolve', ...customerAuth, supportController.resolveTicket);
+router.post('/returns/images', ...customerAuth, uploadMultiple('images', 6), orderController.uploadReturnImages);
 router.get('/returns', ...customerAuth, orderController.getUserReturnRequests);
 router.get('/returns/:id', ...customerAuth, orderController.getUserReturnRequestById);
  

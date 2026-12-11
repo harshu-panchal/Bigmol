@@ -2,6 +2,7 @@ import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import PickupLocation from '../../../models/PickupLocation.model.js';
+import Vendor from '../../../models/Vendor.model.js';
 import { INDIAN_STATES, lookupPincode, normalizeState } from '../../../services/pincode.service.js';
 
 // The default active address is where couriers collect parcels, and the origin for
@@ -64,12 +65,22 @@ const ensureUniqueName = async (vendorId, name, exceptId) => {
     if (clash) throw new ApiError(409, `You already have a location called "${clash.name}".`);
 };
 
-/** Exactly one default among active locations (none if nothing is active). */
+/**
+ * Exactly one default among active locations (none if nothing is active).
+ * The default location is also the seller's store address: its city is shown on the store page,
+ * and it is the fallback pickup address. Settings no longer has a separate address form.
+ * With no active location the last address is kept.
+ */
 const settleDefault = async (vendorId, preferId = null) => {
     const active = await PickupLocation.find({ vendorId, isActive: { $ne: false } }).sort({ isDefault: -1, createdAt: 1 }).lean();
     const keep = active.find((l) => String(l._id) === String(preferId)) || active[0];
     await PickupLocation.updateMany({ vendorId, ...(keep ? { _id: { $ne: keep._id } } : {}) }, { $set: { isDefault: false } });
     if (keep && !keep.isDefault) await PickupLocation.updateOne({ _id: keep._id }, { $set: { isDefault: true } });
+    if (keep) {
+        await Vendor.updateOne({ _id: vendorId }, {
+            $set: { address: { street: keep.address, city: keep.city, state: keep.state, zipCode: keep.zipCode, country: keep.country || 'India' } },
+        });
+    }
 };
 
 const list = (vendorId) => PickupLocation.find({ vendorId }).sort({ isDefault: -1, createdAt: 1 });

@@ -218,12 +218,6 @@ const ManageProducts = () => {
               className="w-full sm:w-auto min-w-[160px]"
             />
 
-            <button
-              onClick={() => navigate("/vendor/products/add-product")}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold text-sm sm:text-base whitespace-nowrap">
-              <span>Add New Product</span>
-            </button>
-
             <div className="w-full sm:w-auto sm:ml-auto">
               <ExportButton
                 data={filteredProducts}
