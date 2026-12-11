@@ -93,6 +93,11 @@
     ]
   },
   {
+    "title": "Policies",
+    "route": "/vendor/policies",
+    "children": []
+  },
+  {
     "title": "Profile",
     "route": "/vendor/profile",
     "children": []

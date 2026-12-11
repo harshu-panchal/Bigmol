@@ -46,6 +46,7 @@ const iconMap = {
   "Performance & Analytics": FiTrendingUp,
   Earnings: FiDollarSign,
   Settings: FiSettings,
+  Policies: FiFileText,
   Profile: FiUser,
 };
 

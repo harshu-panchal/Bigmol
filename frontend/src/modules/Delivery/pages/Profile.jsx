@@ -10,6 +10,8 @@ import {
   FiSave,
   FiX,
   FiLogOut,
+  FiFileText,
+  FiChevronRight,
   FiRefreshCw,
   FiCamera,
   FiMapPin,
@@ -433,6 +435,27 @@ const DeliveryProfile = () => {
               </button>
             </div>
           )}
+        </div>
+
+        {/* Policies */}
+        <div className="bg-white rounded-2xl border border-gray-200/90 overflow-hidden">
+          <p className="px-4 pt-3.5 pb-1 text-xs font-semibold text-gray-500">Policies</p>
+          {[
+            ['terms-conditions', 'Terms & conditions'],
+            ['privacy-policy', 'Privacy policy'],
+            ['refund-policy', 'Returns & refunds'],
+          ].map(([type, label]) => (
+            <button
+              key={type}
+              type="button"
+              onClick={() => navigate(`/delivery/policies?type=${type}`)}
+              className="w-full flex items-center gap-3 px-4 py-3 text-left text-sm font-medium text-gray-800 hover:bg-gray-50 border-t border-gray-100 first-of-type:border-t-0"
+            >
+              <FiFileText className="text-gray-500 flex-shrink-0" />
+              <span className="flex-1">{label}</span>
+              <FiChevronRight className="text-gray-400" />
+            </button>
+          ))}
         </div>
 
         {/* Sign Out */}

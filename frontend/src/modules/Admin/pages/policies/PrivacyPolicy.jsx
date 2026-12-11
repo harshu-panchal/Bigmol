@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { FiSave, FiFileText } from 'react-icons/fi';
+import { FiSave, FiFileText, FiExternalLink } from 'react-icons/fi';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import * as adminService from '../../services/adminService';
@@ -49,6 +49,16 @@ const PrivacyPolicy = () => {
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">Privacy Policy</h1>
           <p className="text-sm sm:text-base text-gray-600">Manage your store's privacy policy</p>
         </div>
+        <div className="flex items-center gap-2">
+        <a
+          href="/privacy-policy"
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 font-semibold text-sm"
+        >
+          <FiExternalLink />
+          <span>View live page</span>
+        </a>
         <button
           onClick={handleSave}
           disabled={saving || loading}
@@ -61,6 +71,7 @@ const PrivacyPolicy = () => {
           )}
           <span>{saving ? 'Saving...' : 'Save Policy'}</span>
         </button>
+        </div>
       </div>
 
       <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">

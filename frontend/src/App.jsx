@@ -132,6 +132,7 @@ const VendorChat = lazy(() => import("./modules/Vendor/pages/Chat"));
 const VendorReturnRequests = lazy(() => import("./modules/Vendor/pages/ReturnRequests"));
 const VendorReturnRequestDetail = lazy(() => import("./modules/Vendor/pages/returns/ReturnRequestDetail"));
 const VendorProductReviews = lazy(() => import("./modules/Vendor/pages/ProductReviews"));
+const PoliciesView = lazy(() => import("./shared/components/PoliciesView"));
 const VendorShippingManagement = lazy(() => import("./modules/Vendor/pages/ShippingManagement"));
 const VendorCustomers = lazy(() => import("./modules/Vendor/pages/Customers"));
 const VendorCustomerDetail = lazy(() => import("./modules/Vendor/pages/CustomerDetail"));
@@ -322,6 +323,7 @@ const AppRoutes = () => {
         <Route path="notifications" element={<DeliveryNotifications />} />
         <Route path="profile" element={<DeliveryProfile />} />
         <Route path="earnings" element={<DeliveryEarnings />} />
+        <Route path="policies" element={<div className="px-3.5 sm:px-4 py-4 sm:py-6 max-w-4xl mx-auto"><PoliciesView subtitle="Rules for delivery partners, sellers and customers" /></div>} />
       </Route>
       {/* Vendor Routes */}
       <Route path="/vendor/login" element={<VendorLogin />} />
@@ -374,6 +376,7 @@ const AppRoutes = () => {
           element={<VendorReturnRequestDetail />}
         />
         <Route path="product-reviews" element={<VendorProductReviews />} />
+        <Route path="policies" element={<PoliciesView subtitle="Store rules for sellers, customers and delivery partners" />} />
         <Route path="shipping-management" element={<VendorShippingManagement />} />
         <Route path="delivery-boys" element={<VendorDeliveryBoys />} />
         <Route path="campaigns" element={<VendorCampaigns />} />

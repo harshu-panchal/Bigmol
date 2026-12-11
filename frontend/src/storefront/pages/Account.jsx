@@ -27,6 +27,7 @@ import {
   FiCheck,
   FiPlus,
   FiUser,
+  FiFileText,
 } from 'react-icons/fi';
 import { useAuthStore } from '../../shared/store/authStore';
 import { useAddressStore } from '../../shared/store/addressStore';
@@ -208,6 +209,13 @@ export const AccountPage = () => {
       subtitle: 'Change password & active session',
       icon: FiShield,
       to: '/security',
+    },
+    {
+      key: 'policies',
+      label: 'Policies',
+      subtitle: 'Terms, privacy, returns & refunds',
+      icon: FiFileText,
+      to: '/terms-conditions',
     },
   ].filter(Boolean);
 
@@ -756,6 +764,14 @@ export const AccountPage = () => {
                 <Link to="/help" className="text-xs font-semibold text-gray-800 hover:text-primary-700">
                   Tickets &amp; FAQs
                 </Link>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <span className="text-xs text-gray-500">Policies</span>
+                <span className="flex items-center gap-3 text-xs font-semibold text-gray-800">
+                  <Link to="/terms-conditions" className="hover:text-primary-700">Terms</Link>
+                  <Link to="/privacy-policy" className="hover:text-primary-700">Privacy</Link>
+                  <Link to="/refund-policy" className="hover:text-primary-700">Refunds</Link>
+                </span>
               </div>
             </div>
           </div>

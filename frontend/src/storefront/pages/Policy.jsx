@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../../shared/utils/api';
 import { Container } from '../layout/StoreLayout';
 import { PageHeader, Spinner } from '../ui';
@@ -34,6 +35,19 @@ const PolicyPage = ({ type }) => {
     <>
       <PageHeader title={TITLES[type]} subtitle={policy?.updatedAt ? `Last updated ${formatDate(policy.updatedAt)}` : undefined} showShopActions={false} />
       <Container narrow className="pt-4 lg:pt-0 pb-12">
+        <nav className="flex gap-1 p-1 mb-4 rounded-xl bg-gray-100 overflow-x-auto" aria-label="Policies">
+          {Object.entries(TITLES).map(([key, label]) => (
+            <Link
+              key={key}
+              to={`/${key}`}
+              replace
+              aria-current={key === type ? 'page' : undefined}
+              className={`flex-1 text-center whitespace-nowrap px-3 py-2 rounded-lg text-sm font-semibold transition-colors ${key === type ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
         {loading ? (
           <Spinner label="Loading" />
         ) : content ? (
