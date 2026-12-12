@@ -11,8 +11,6 @@ build/
 .vite/
 
 # Environment & local secrets
-.env
-.env.local
 .env.*.local
 !.env.example
 
@@ -27,7 +25,6 @@ dev_output.txt
 backend/test.md
 .DS_Store
 Thumbs.db
-.vscode/
 .idea/
 
 # Runtime uploads (keep folder out of git)
