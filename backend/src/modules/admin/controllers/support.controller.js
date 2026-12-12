@@ -373,6 +373,9 @@ export const getOrderChatMessages = asyncHandler(async (req, res) => {
     const thread = await VendorChatThread.findById(threadId).populate('vendorId', 'storeName name email').lean();
     if (!thread) throw new ApiError(404, 'Thread not found');
 
-    const messages = await VendorChatMessage.find({ threadId }).sort({ createdAt: 1 }).lean();
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
+    const before = req.query.before ? new Date(req.query.before) : null;
+    const filter = { threadId, ...(before && !Number.isNaN(before.getTime()) ? { createdAt: { $lt: before } } : {}) };
+    const messages = (await VendorChatMessage.find(filter).sort({ createdAt: -1 }).limit(limit).lean()).reverse();
     res.status(200).json(new ApiResponse(200, { thread, messages }, 'Order chat messages fetched successfully'));
 });

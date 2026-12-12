@@ -2,6 +2,8 @@ import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import { ApiError } from '../../../utils/ApiError.js';
 import Policy from '../../../models/Policy.model.js';
+import { DEFAULT_POLICIES } from '../../../constants/defaultPolicies.js';
+import { clearResponseCache } from '../../../middlewares/responseCache.js';
 
 const ALLOWED_POLICY_TYPES = new Set(['privacy-policy', 'refund-policy', 'terms-conditions']);
 
@@ -18,9 +20,11 @@ export const getPolicy = asyncHandler(async (req, res) => {
 
     let policy = await Policy.findOne({ type });
 
-    // If not found, return empty content instead of 404 to avoid frontend errors on first load
+    // If not found or blank, return default content so admin editor starts pre-populated
     if (!policy) {
-        policy = { type, content: '', isActive: true };
+        policy = { type, content: DEFAULT_POLICIES[type] || '', isActive: true };
+    } else if (!String(policy.content || '').trim()) {
+        policy = { ...policy.toObject(), content: DEFAULT_POLICIES[type] || '' };
     }
 
     res.status(200).json(new ApiResponse(200, policy, 'Policy fetched.'));
@@ -49,5 +53,6 @@ export const updatePolicy = asyncHandler(async (req, res) => {
         { new: true, upsert: true, runValidators: true }
     );
 
+    clearResponseCache('policies');
     res.status(200).json(new ApiResponse(200, policy, 'Policy updated successfully.'));
 });

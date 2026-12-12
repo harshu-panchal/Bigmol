@@ -1,6 +1,7 @@
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { API_BASE_URL } from './constants';
+import { isPublicPolicyPath } from './panelAuth';
 
 const AUTH_SCOPES = {
   admin: {
@@ -290,7 +291,7 @@ api.interceptors.response.use(
 
       clearScopeAuth(scope);
       const routeConfig = AUTH_SCOPES[scope];
-      if (!originalRequest.silent) {
+      if (!originalRequest.silent && !isPublicPolicyPath(currentPath)) {
         if (scope === 'user') {
           const isAuthPage =
             currentPath === '/login' ||

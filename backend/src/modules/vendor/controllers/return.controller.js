@@ -265,15 +265,16 @@ export const updateVendorReturnRequestStatus = asyncHandler(async (req, res) => 
     }
 
     if (status === 'completed') {
-        const claimed = await ReturnRequest.findOneAndUpdate(
-            { _id: request._id, vendorId: req.user.id, status: { $in: ['approved', 'picked_up', 'processing'] } },
-            { $set: { status: 'completed', rejectionReason: '' } },
-            { new: true }
-        ).populate(POPULATE_RETURN_DETAIL);
-        if (!claimed) {
-            throw new ApiError(409, 'Return request was already completed or updated.');
-        }
-        claimed.refundStatus = await completeReturn(claimed, { role: 'vendor', actorId: req.user.id });
+        const { refundStatus: nextRefund } = await completeReturn(request, {
+            role: 'vendor',
+            actorId: req.user.id,
+            claim: {
+                filter: { _id: request._id, vendorId: req.user.id, status: { $in: ['approved', 'picked_up', 'processing'] } },
+                update: { $set: { status: 'completed', rejectionReason: '' } },
+            },
+        });
+        const claimed = await ReturnRequest.findById(request._id).populate(POPULATE_RETURN_DETAIL);
+        claimed.refundStatus = nextRefund;
         await claimed.save();
         request.status = claimed.status;
         request.refundStatus = claimed.refundStatus;

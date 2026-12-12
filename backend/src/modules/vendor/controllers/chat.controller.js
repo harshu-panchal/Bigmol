@@ -81,6 +81,14 @@ export const getVendorChatThreads = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, threads, 'Chat threads fetched.'));
 });
 
+/** Latest chat messages (oldest first), capped; `?before=<ISO date>` loads older ones. */
+const recentMessagesQuery = (Model, threadId, query = {}) => {
+    const limit = Math.min(500, Math.max(1, Number(query.limit) || 200));
+    const before = query.before ? new Date(query.before) : null;
+    const filter = { threadId, ...(before && !Number.isNaN(before.getTime()) ? { createdAt: { $lt: before } } : {}) };
+    return Model.find(filter).sort({ createdAt: -1 }).limit(limit);
+};
+
 export const getVendorChatMessages = asyncHandler(async (req, res) => {
     const thread = await VendorChatThread.findOne({
         _id: req.params.id,
@@ -88,7 +96,7 @@ export const getVendorChatMessages = asyncHandler(async (req, res) => {
     });
     if (!thread) throw new ApiError(404, 'Chat thread not found.');
 
-    const messages = await VendorChatMessage.find({ threadId: thread._id }).sort({ createdAt: 1 });
+    const messages = (await recentMessagesQuery(VendorChatMessage, thread._id, req.query)).reverse();
     res
         .status(200)
         .json(new ApiResponse(200, messages.map(serializeMessage), 'Chat messages fetched.'));

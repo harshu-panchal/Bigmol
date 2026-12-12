@@ -14,6 +14,7 @@ import { quoteShipping, PRODUCT_SHIPPING_FIELDS, VENDOR_SHIPPING_FIELDS } from '
 import { INDIAN_STATES, lookupPincode } from '../services/pincode.service.js';
 import { cacheResponse } from '../middlewares/responseCache.js';
 import { getSettings, publicView, computeLineTax, productTaxRate } from '../services/settings.service.js';
+import { DEFAULT_POLICIES } from '../constants/defaultPolicies.js';
 import { notInHiddenCatalog } from '../services/catalogVisibility.service.js';
 import {
     applyCampaignPricing,
@@ -50,6 +51,11 @@ const marketingCache = cacheResponse({
     tags: ['marketing', 'products'],
     transform: applyCampaignPricing,
     versionGetter: getCampaignPricingVersion,
+});
+const policyCache = cacheResponse({
+    ttlSeconds: 120,
+    maxEntries: 20,
+    tags: ['policies'],
 });
 const PRODUCT_LIST_SELECT = '-faqs -relatedProducts -seoTitle -seoDescription -dimensions -weightGrams -shippingRules -hsnCode -warrantyPeriod -guaranteePeriod -__v';
 
@@ -796,12 +802,20 @@ router.get('/store-settings', asyncHandler(async (req, res) => {
 }));
 
 // Store policies written in Admin → Policies (plain text).
-router.get('/policies/:type', marketingCache, asyncHandler(async (req, res) => {
+router.get('/policies/:type', policyCache, asyncHandler(async (req, res) => {
     const types = ['privacy-policy', 'refund-policy', 'terms-conditions'];
     if (!types.includes(req.params.type)) throw new ApiError(404, 'Policy not found.');
     const { default: Policy } = await import('../models/Policy.model.js');
     const policy = await Policy.findOne({ type: req.params.type, isActive: { $ne: false } }).select('type content updatedAt').lean();
-    res.status(200).json(new ApiResponse(200, policy || { type: req.params.type, content: '' }, 'Policy fetched.'));
+    const hasContent = Boolean(String(policy?.content || '').trim());
+    const resolved = hasContent
+        ? policy
+        : {
+              type: req.params.type,
+              content: DEFAULT_POLICIES[req.params.type] || '',
+              updatedAt: policy?.updatedAt || null,
+          };
+    res.status(200).json(new ApiResponse(200, resolved, 'Policy fetched.'));
 }));
 
 export default router;

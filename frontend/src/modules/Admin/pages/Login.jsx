@@ -167,15 +167,26 @@ const AdminLogin = () => {
           </div>
         </div>
 
-        {/* Back to store */}
-        <div className="text-center mt-5 hidden sm:block">
-          <Link
-            to="/home"
-            className="inline-flex items-center gap-1.5 text-xs font-medium bg-white/90 backdrop-blur-md border border-slate-200/80 rounded-full px-4 py-1.5 text-slate-600 hover:text-primary-700 shadow-sm transition-colors"
-          >
-            <FiArrowLeft className="w-3.5 h-3.5" />
-            Back to store
-          </Link>
+        {/* Back to store & policy links */}
+        <div className="text-center mt-5 space-y-2.5">
+          <div className="hidden sm:block">
+            <Link
+              to="/home"
+              className="inline-flex items-center gap-1.5 text-xs font-medium bg-white/90 backdrop-blur-md border border-slate-200/80 rounded-full px-4 py-1.5 text-slate-600 hover:text-primary-700 shadow-sm transition-colors"
+            >
+              <FiArrowLeft className="w-3.5 h-3.5" />
+              Back to store
+            </Link>
+          </div>
+          <p className="text-xs text-slate-500">
+            <Link to="/admin/terms-conditions" className="hover:text-slate-800 hover:underline">
+              Terms &amp; Conditions
+            </Link>
+            <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
+            <Link to="/admin/privacy-policy" className="hover:text-slate-800 hover:underline">
+              Privacy Policy
+            </Link>
+          </p>
         </div>
       </motion.div>
     </div>

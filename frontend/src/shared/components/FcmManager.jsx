@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { isPublicPolicyPath } from '../utils/panelAuth';
 
 const AUTH_PATHS = [
   '/login',
@@ -12,6 +13,7 @@ const AUTH_PATHS = [
 
 const hasSessionForPath = (pathname = '/') => {
   if (AUTH_PATHS.some((p) => pathname.endsWith(p))) return false;
+  if (isPublicPolicyPath(pathname)) return false;
   if (pathname.startsWith('/vendor')) return Boolean(localStorage.getItem('vendor-token'));
   if (pathname.startsWith('/delivery')) return Boolean(localStorage.getItem('delivery-token'));
   if (pathname.startsWith('/admin')) return false;

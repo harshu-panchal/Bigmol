@@ -91,28 +91,49 @@ export const broadcastNotification = asyncHandler(async (req, res) => {
         import('../../../models/Vendor.model.js'),
         import('../../../models/DeliveryBoy.model.js'),
     ]);
-    const groups = [];
-    if (['all', 'customers'].includes(target)) groups.push(['user', await User.find({ isActive: { $ne: false } }).select('_id').lean()]);
-    if (['all', 'vendors'].includes(target)) groups.push(['vendor', await Vendor.find({ status: 'approved' }).select('_id').lean()]);
-    if (['all', 'delivery'].includes(target)) groups.push(['delivery', await DeliveryBoy.find({ isActive: { $ne: false } }).select('_id').lean()]);
+    const audiences = [];
+    if (['all', 'customers'].includes(target)) audiences.push(['user', User, { isActive: { $ne: false } }]);
+    if (['all', 'vendors'].includes(target)) audiences.push(['vendor', Vendor, { status: 'approved' }]);
+    if (['all', 'delivery'].includes(target)) audiences.push(['delivery', DeliveryBoy, { isActive: { $ne: false } }]);
 
     const data = { kind: 'broadcast', ...(link ? { link } : {}) };
-    const docs = groups.flatMap(([recipientType, list]) =>
-        list.map((r) => ({ recipientId: r._id, recipientType, title, message, type: 'promotion', data })));
-    if (!docs.length) throw new ApiError(400, 'No recipients in this audience.');
+    const BATCH = 1000;
+    const counts = {};
+    let sent = 0;
 
-    const created = await Notification.insertMany(docs, { ordered: false });
-    created.forEach((n) =>
-        emitNotificationEvent({
-            notificationId: String(n._id),
-            recipientType: n.recipientType,
-            recipientId: n.recipientId,
-            title,
-            message,
-            type: 'promotion',
-            data: { ...data, notificationId: String(n._id) },
-        }));
+    // Stream recipients and write in batches so a large audience never sits in memory at once.
+    const flush = async (recipientType, ids) => {
+        if (!ids.length) return;
+        const created = await Notification.insertMany(
+            ids.map((recipientId) => ({ recipientId, recipientType, title, message, type: 'promotion', data })),
+            { ordered: false },
+        );
+        sent += created.length;
+        counts[recipientType] = (counts[recipientType] || 0) + created.length;
+        created.forEach((n) =>
+            emitNotificationEvent({
+                notificationId: String(n._id),
+                recipientType: n.recipientType,
+                recipientId: n.recipientId,
+                title,
+                message,
+                type: 'promotion',
+                data: { ...data, notificationId: String(n._id) },
+            }));
+    };
 
-    const counts = Object.fromEntries(groups.map(([t, list]) => [t, list.length]));
-    res.status(201).json(new ApiResponse(201, { sent: created.length, counts }, `Sent to ${created.length} recipients.`));
+    for (const [recipientType, Model, filter] of audiences) {
+        let batch = [];
+        for await (const r of Model.find(filter).select('_id').lean().cursor()) {
+            batch.push(r._id);
+            if (batch.length >= BATCH) {
+                await flush(recipientType, batch);
+                batch = [];
+            }
+        }
+        await flush(recipientType, batch);
+    }
+    if (!sent) throw new ApiError(400, 'No recipients in this audience.');
+
+    res.status(201).json(new ApiResponse(201, { sent, counts }, `Sent to ${sent} recipients.`));
 });

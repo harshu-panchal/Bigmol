@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import api from '../../shared/utils/api';
+import { usePolicyDocument } from '../../shared/hooks/usePolicyDocument';
 import { Container } from '../layout/StoreLayout';
 import { PageHeader, Spinner } from '../ui';
 import { formatDate } from '../lib/catalog';
@@ -11,29 +10,13 @@ const TITLES = {
   'terms-conditions': 'Terms & conditions',
 };
 
-/** Shows the text the admin wrote under Admin → Policies. */
+/** Shows the text the admin wrote under Admin → Policies (with default fallback). */
 const PolicyPage = ({ type }) => {
-  const [policy, setPolicy] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    api
-      .get(`/policies/${type}`)
-      .then((res) => alive && setPolicy(res?.data || null))
-      .catch(() => alive && setPolicy(null))
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [type]);
-
-  const content = String(policy?.content || '').trim();
+  const { content, updatedAt, loading } = usePolicyDocument(type);
 
   return (
     <>
-      <PageHeader title={TITLES[type]} subtitle={policy?.updatedAt ? `Last updated ${formatDate(policy.updatedAt)}` : undefined} showShopActions={false} />
+      <PageHeader title={TITLES[type]} subtitle={updatedAt ? `Last updated ${formatDate(updatedAt)}` : undefined} showShopActions={false} />
       <Container narrow className="pt-4 lg:pt-0 pb-12">
         <nav className="flex gap-1 p-1 mb-4 rounded-xl bg-gray-100 overflow-x-auto" aria-label="Policies">
           {Object.entries(TITLES).map(([key, label]) => (

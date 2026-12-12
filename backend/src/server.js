@@ -76,8 +76,14 @@ const startServer = async () => {
   try {
     validateEnv();
     await connectDB();
-    startOrderJobs();
-    startShipmentJobs();
+    // With several server instances, set RUN_BACKGROUND_JOBS=false on all but one so
+    // unpaid-order expiry and Shiprocket sync run once, not once per instance.
+    if (String(process.env.RUN_BACKGROUND_JOBS || "true").toLowerCase() !== "false") {
+      startOrderJobs();
+      startShipmentJobs();
+    } else {
+      console.log("[server] Background jobs disabled on this instance (RUN_BACKGROUND_JOBS=false)");
+    }
     server = app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
       console.log(`🚀 Environment: ${process.env.NODE_ENV || "development"}`);

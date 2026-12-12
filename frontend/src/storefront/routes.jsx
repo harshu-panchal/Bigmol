@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Link, Route } from 'react-router-dom';
+import { Link, Navigate, Route, useSearchParams } from 'react-router-dom';
 import StoreLayout from './layout/StoreLayout';
 import Home from './pages/Home';
 import ProtectedRoute from '../shared/components/Auth/ProtectedRoute';
@@ -72,6 +72,14 @@ const FeatureGate = ({ feature, children }) =>
 
 const guard = (el) => <ProtectedRoute>{el}</ProtectedRoute>;
 
+const StorefrontPoliciesRedirect = () => {
+  const [params] = useSearchParams();
+  const type = params.get('type');
+  if (type === 'privacy-policy') return <Navigate to="/privacy-policy" replace />;
+  if (type === 'refund-policy') return <Navigate to="/refund-policy" replace />;
+  return <Navigate to="/terms-conditions" replace />;
+};
+
 /** Customer storefront routes. Rendered inside <Routes> in App.jsx. */
 const storefrontRoutes = (
   <>
@@ -93,6 +101,12 @@ const storefrontRoutes = (
       <Route path="/privacy-policy" element={<PolicyPage type="privacy-policy" />} />
       <Route path="/refund-policy" element={<PolicyPage type="refund-policy" />} />
       <Route path="/terms-conditions" element={<PolicyPage type="terms-conditions" />} />
+      <Route path="/terms-and-conditions" element={<Navigate to="/terms-conditions" replace />} />
+      <Route path="/policies" element={<StorefrontPoliciesRedirect />} />
+      <Route path="/policies/privacy-policy" element={<Navigate to="/privacy-policy" replace />} />
+      <Route path="/policies/refund-policy" element={<Navigate to="/refund-policy" replace />} />
+      <Route path="/policies/terms-conditions" element={<Navigate to="/terms-conditions" replace />} />
+      <Route path="/policies/terms-and-conditions" element={<Navigate to="/terms-conditions" replace />} />
       <Route path="/checkout" element={guard(<Checkout />)} />
       <Route path="/order-confirmation/:orderId" element={guard(<OrderConfirmationPage />)} />
       <Route path="/orders" element={guard(<OrdersPage />)} />

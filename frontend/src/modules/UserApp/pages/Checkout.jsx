@@ -49,7 +49,7 @@ const MobileCheckout = () => {
 
   // Payment & Address Form State
   const [paymentMethod, setPaymentMethod] = useState("online");
-  const [selectedEMIProvider, setSelectedEMIProvider] = useState("snapmint");
+  const [selectedEMIProvider, setSelectedEMIProvider] = useState("bajaj");
   const [selectedEMITenure, setSelectedEMITenure] = useState(3);
   const [formData, setFormData] = useState({
     label: "Home",
@@ -63,7 +63,6 @@ const MobileCheckout = () => {
   const [isSavingAddress, setIsSavingAddress] = useState(false);
 
   const EMI_PROVIDERS = [
-    { id: 'snapmint', name: 'Snapmint', description: '25% Downpayment', icon: 'https://placehold.co/100x100/10b981/ffffff?text=Snap' },
     { id: 'bajaj', name: 'Bajaj Finserv', description: 'No Cost EMI', icon: 'https://placehold.co/100x100/10b981/ffffff?text=Bajaj' },
     { id: 'tvs', name: 'TVS Credit', description: 'Instant Approval', icon: 'https://placehold.co/100x100/10b981/ffffff?text=TVS' },
   ];
@@ -145,12 +144,8 @@ const MobileCheckout = () => {
 
   const itemsByVendor = useMemo(() => getItemsByVendor(), [items, getItemsByVendor]);
 
-  // EMI Logic
-  const downPayment = useMemo(() => {
-    if (paymentMethod !== 'emi') return 0;
-    if (selectedEMIProvider === 'snapmint') return Math.round(finalTotal * 0.25);
-    return 0; // Bajaj/TVS charge full amount via Razorpay EMI financing
-  }, [paymentMethod, selectedEMIProvider, finalTotal]);
+  // EMI is financed in full through Razorpay (Bajaj / TVS), so there is no down payment.
+  const downPayment = 0;
 
   const payableNow = useMemo(() => {
     if (paymentMethod !== 'emi') return finalTotal;
@@ -229,8 +224,7 @@ const MobileCheckout = () => {
           provider: String(selectedEMIProvider || "").toLowerCase(),
           tenure: Number(selectedEMITenure || 0),
           installment: Number(emiInstallment || 0)
-        } : undefined,
-        downPaymentAmount: Number(downPayment || 0)
+        } : undefined
       };
 
       console.log("SENDING_ORDER_PAYLOAD:", JSON.stringify(orderData, null, 2));

@@ -24,6 +24,7 @@ import ErrorBoundary from "./shared/components/ErrorBoundary/ErrorBoundary";
 import ScrollToTop from "./shared/components/ScrollToTop";
 import AppBootstrap from "./shared/components/AppBootstrap";
 import FcmManager from "./shared/components/FcmManager";
+import OptionalPanelLayout from "./shared/components/OptionalPanelLayout";
 
 // Admin (lazy loaded only when visiting /admin/*)
 const AdminLogin = lazy(() => import("./modules/Admin/pages/Login"));
@@ -133,6 +134,7 @@ const VendorReturnRequests = lazy(() => import("./modules/Vendor/pages/ReturnReq
 const VendorReturnRequestDetail = lazy(() => import("./modules/Vendor/pages/returns/ReturnRequestDetail"));
 const VendorProductReviews = lazy(() => import("./modules/Vendor/pages/ProductReviews"));
 const PoliciesView = lazy(() => import("./shared/components/PoliciesView"));
+const PublicPanelPolicyPage = lazy(() => import("./shared/components/PublicPanelPolicyPage"));
 const VendorShippingManagement = lazy(() => import("./modules/Vendor/pages/ShippingManagement"));
 const VendorCustomers = lazy(() => import("./modules/Vendor/pages/Customers"));
 const VendorCustomerDetail = lazy(() => import("./modules/Vendor/pages/CustomerDetail"));
@@ -151,6 +153,39 @@ const RouteFallback = () => (
   </div>
 );
 
+const PUBLIC_POLICY_SLUGS = ['privacy-policy', 'terms-conditions', 'refund-policy'];
+
+const renderPublicPanelPolicyRoutes = (panel, { includePoliciesRoot = false } = {}) => (
+  <>
+    {PUBLIC_POLICY_SLUGS.map((slug) => (
+      <Route
+        key={`${panel}-${slug}`}
+        path={`/${panel}/${slug}`}
+        element={<PublicPanelPolicyPage panel={panel} type={slug} />}
+      />
+    ))}
+    <Route
+      path={`/${panel}/terms-and-conditions`}
+      element={<Navigate to={`/${panel}/terms-conditions`} replace />}
+    />
+    {includePoliciesRoot && (
+      <>
+        {PUBLIC_POLICY_SLUGS.map((slug) => (
+          <Route
+            key={`${panel}-policies-${slug}`}
+            path={`/${panel}/policies/${slug}`}
+            element={<Navigate to={`/${panel}/${slug}`} replace />}
+          />
+        ))}
+        <Route
+          path={`/${panel}/policies/terms-and-conditions`}
+          element={<Navigate to={`/${panel}/terms-conditions`} replace />}
+        />
+      </>
+    )}
+  </>
+);
+
 // Inner component that has access to useLocation
 const AppRoutes = () => {
   return (
@@ -159,6 +194,7 @@ const AppRoutes = () => {
       {storefrontRoutes}
       {/* Admin Routes */}
       <Route path="/admin/login" element={<AdminLogin />} />
+      {renderPublicPanelPolicyRoutes('admin')}
       <Route
         path="/admin"
         element={
@@ -309,6 +345,26 @@ const AppRoutes = () => {
         path="/delivery/reset-password"
         element={<DeliveryResetPassword />}
       />
+      {renderPublicPanelPolicyRoutes('delivery', { includePoliciesRoot: true })}
+      <Route
+        path="/delivery/policies"
+        element={
+          <OptionalPanelLayout
+            scope="delivery"
+            Layout={DeliveryLayout}
+            fallback={<PublicPanelPolicyPage panel="delivery" />}
+          />
+        }
+      >
+        <Route
+          index
+          element={
+            <div className="px-3.5 sm:px-4 py-4 sm:py-6 max-w-4xl mx-auto">
+              <PoliciesView subtitle="Rules for delivery partners, sellers and customers" />
+            </div>
+          }
+        />
+      </Route>
       <Route
         path="/delivery"
         element={
@@ -323,7 +379,6 @@ const AppRoutes = () => {
         <Route path="notifications" element={<DeliveryNotifications />} />
         <Route path="profile" element={<DeliveryProfile />} />
         <Route path="earnings" element={<DeliveryEarnings />} />
-        <Route path="policies" element={<div className="px-3.5 sm:px-4 py-4 sm:py-6 max-w-4xl mx-auto"><PoliciesView subtitle="Rules for delivery partners, sellers and customers" /></div>} />
       </Route>
       {/* Vendor Routes */}
       <Route path="/vendor/login" element={<VendorLogin />} />
@@ -334,6 +389,22 @@ const AppRoutes = () => {
         element={<VendorForgotPassword />}
       />
       <Route path="/vendor/reset-password" element={<VendorResetPassword />} />
+      {renderPublicPanelPolicyRoutes('vendor', { includePoliciesRoot: true })}
+      <Route
+        path="/vendor/policies"
+        element={
+          <OptionalPanelLayout
+            scope="vendor"
+            Layout={VendorLayout}
+            fallback={<PublicPanelPolicyPage panel="vendor" />}
+          />
+        }
+      >
+        <Route
+          index
+          element={<PoliciesView subtitle="Store rules for sellers, customers and delivery partners" />}
+        />
+      </Route>
       <Route
         path="/vendor"
         element={
@@ -376,7 +447,6 @@ const AppRoutes = () => {
           element={<VendorReturnRequestDetail />}
         />
         <Route path="product-reviews" element={<VendorProductReviews />} />
-        <Route path="policies" element={<PoliciesView subtitle="Store rules for sellers, customers and delivery partners" />} />
         <Route path="shipping-management" element={<VendorShippingManagement />} />
         <Route path="delivery-boys" element={<VendorDeliveryBoys />} />
         <Route path="campaigns" element={<VendorCampaigns />} />

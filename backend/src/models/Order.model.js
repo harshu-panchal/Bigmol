@@ -251,6 +251,7 @@ orderSchema.index({ 'vendorItems.deliveryBoyId': 1 }, { sparse: true });
 orderSchema.index({ 'vendorItems.deliveryBoyId': 1, 'vendorItems.status': 1, paymentMethod: 1, 'vendorItems.isCashSettled': 1 }, { sparse: true });
 orderSchema.index({ 'vendorItems.shipment.awb': 1 }, { sparse: true });
 orderSchema.index({ 'vendorItems.shipment.status': 1 }, { sparse: true });
+orderSchema.index({ 'vendorItems.shipment.status': 1, 'vendorItems.shipment.lastSyncedAt': 1 }, { sparse: true });
 orderSchema.index({ razorpayPaymentId: 1 }, { sparse: true });
 orderSchema.index({ 'refunds.razorpayRefundId': 1 }, { sparse: true });
 orderSchema.index({ isDeleted: 1, 'vendorItems.vendorId': 1, createdAt: -1 });

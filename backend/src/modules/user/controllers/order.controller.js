@@ -22,8 +22,10 @@ import {
     getVariantStock, getActualStockKey,
 } from '../../../utils/variantStock.js';
 import {
-    ONLINE_METHODS, PAYMENT_WINDOW_MS, cancelOrder as cancelOrderLifecycle, announceNewOrder, alertLowStock,
+    ONLINE_METHODS, PAYMENT_WINDOW_MS, AWAITING_PAYMENT_FILTER, cancelOrder as cancelOrderLifecycle, announceNewOrder, alertLowStock,
 } from '../../../services/orderLifecycle.service.js';
+
+const MAX_OPEN_UNPAID_ORDERS = 3;
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
 import { optimizeLocalFileToMediaAndCleanup, cleanupLocalFiles } from '../../../services/upload.service.js';
 import { emitOrderRealtime, emitReturnRealtime } from '../../../services/realtime.service.js';
@@ -165,7 +167,7 @@ const resolveVariantSelection = (product, selectedVariant) => {
 
 // POST /api/user/orders
 export const placeOrder = asyncHandler(async (req, res) => {
-    const { items, shippingAddress, paymentMethod, couponCode, shippingOption, downPaymentAmount, emiDetails } = req.body;
+    const { items, shippingAddress, paymentMethod, couponCode, shippingOption, emiDetails } = req.body;
     
     // Normalize and restrict methods
     const allowedMethods = ['online', 'cod', 'emi'];
@@ -215,6 +217,19 @@ export const placeOrder = asyncHandler(async (req, res) => {
                     'Duplicate order request. Returning existing order details.'
                 )
             );
+        }
+    }
+
+    // Online orders hold stock until paid or expired; cap how many a customer can leave unpaid.
+    if (userId && ONLINE_METHODS.includes(normalizedPaymentMethod)) {
+        const openUnpaid = await Order.countDocuments({
+            userId,
+            ...AWAITING_PAYMENT_FILTER,
+            status: 'pending',
+            isDeleted: { $ne: true },
+        });
+        if (openUnpaid >= MAX_OPEN_UNPAID_ORDERS) {
+            throw new ApiError(429, 'You have unpaid orders waiting. Please pay for or cancel them before placing another.');
         }
     }
 
@@ -395,25 +410,14 @@ export const placeOrder = asyncHandler(async (req, res) => {
         status: 'pending',
     }));
 
-    // 5. Build EMI Details and Downpayment for Production
-    let calculatedDownPayment = 0;
+    // 5. EMI is financed in full through Razorpay (Bajaj / TVS): the whole total is paid up front.
     if (normalizedPaymentMethod === 'emi') {
-        const allowedProviders = ['snapmint', 'bajaj', 'tvs'];
+        const allowedProviders = ['bajaj', 'tvs'];
         const provider = String(emiDetails?.provider || req.body?.provider || '').toLowerCase().trim();
-        
         if (!allowedProviders.includes(provider)) {
             throw new ApiError(400, `Invalid EMI provider: "${provider}". Allowed: ${allowedProviders.join(', ')}`);
         }
-
-        if (provider === 'snapmint') {
-            calculatedDownPayment = Math.round(total * 0.25);
-        } else if (provider === 'bajaj') {
-            calculatedDownPayment = 0; // Bajaj is usually No Cost, 0 downpayment with processing fee
-        } else {
-            calculatedDownPayment = 0; // Default for others unless specified
-        }
     }
-
 
     // 6-9. Transactional order creation to avoid partial writes.
     let order = null;
@@ -450,8 +454,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
                 tax,
                 discount: couponDiscount,
                 total,
-                downPaymentAmount: calculatedDownPayment,
-                emiDetails: emiDetails || undefined,
+                emiDetails: normalizedPaymentMethod === 'emi' ? emiDetails || undefined : undefined,
                 couponCode: couponCode?.toUpperCase(),
                 couponDiscount,
                 trackingNumber: generateTrackingNumber(),
@@ -552,28 +555,51 @@ export const placeOrder = asyncHandler(async (req, res) => {
                     throw new ApiError(409, 'Coupon usage limit reached.');
                 }
                 if (userId) {
+                    // Re-check the per-user limit atomically: parallel orders could all pass the
+                    // check above before any of them counted.
+                    const perUserLimit = Number(appliedCoupon.perUserLimit || 0);
                     const updatedPerUser = await Coupon.updateOne(
-                        { _id: appliedCoupon._id, 'usedBy.userId': userId },
+                        {
+                            _id: appliedCoupon._id,
+                            usedBy: {
+                                $elemMatch: { userId, ...(perUserLimit ? { count: { $lt: perUserLimit } } : {}) },
+                            },
+                        },
                         { $inc: { 'usedBy.$.count': 1 } },
                         { session }
                     );
                     if (!updatedPerUser?.modifiedCount) {
-                        await Coupon.updateOne(
-                            { _id: appliedCoupon._id },
+                        const pushed = await Coupon.updateOne(
+                            { _id: appliedCoupon._id, 'usedBy.userId': { $ne: userId } },
                             { $push: { usedBy: { userId, count: 1 } } },
                             { session }
                         );
+                        if (!pushed?.modifiedCount) {
+                            throw new ApiError(400, 'You have reached the usage limit for this coupon.');
+                        }
                     }
                 }
             }
         });
+    } catch (txErr) {
+        // Two requests with the same idempotency key at once: the unique index stops the
+        // second one, so return the order the first one created instead of an error.
+        if (txErr?.code === 11000 && idempotencyKey) {
+            const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey, status: { $ne: 'cancelled' } })
+                .select('orderId total trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails');
+            if (!existingOrder) throw txErr;
+            order = existingOrder;
+            idempotentReplay = true;
+        } else {
+            throw txErr;
+        }
     } finally {
         await session.endSession();
     }
 
     // Create Razorpay order outside DB transaction so retries never leak duplicate gateway orders
     if (!idempotentReplay && order && ONLINE_METHODS.includes(normalizedPaymentMethod)) {
-        const paymentAmount = order.downPaymentAmount > 0 ? order.downPaymentAmount : total;
+        const paymentAmount = total;
         try {
             const razorpayOrder = await razorpayInstance.orders.create({
                 amount: Math.round(paymentAmount * 100),
@@ -1065,22 +1091,30 @@ export const rateDeliveryBoy = asyncHandler(async (req, res) => {
         throw new ApiError(400, 'You have already rated the delivery for this order.');
     }
 
-    const boy = await DeliveryBoy.findById(assignedRiderId);
+    const boy = await DeliveryBoy.findById(assignedRiderId).select('_id');
     if (!boy) throw new ApiError(404, 'Delivery partner not found.');
 
-    const currentRating = Number(boy.rating || 0);
-    const prevCount = Math.max(0, Number(boy.totalDeliveries || 1) - 1);
-    const newRating = ((currentRating * prevCount) + numericRating) / (prevCount + 1);
+    // Save the rating only if none exists yet (guards against double submits).
+    const saved = await Order.updateOne(
+        { _id: order._id, 'deliveryRating.rating': { $exists: false } },
+        { $set: { deliveryRating: { rating: numericRating, comment, ratedAt: new Date() } } },
+    );
+    if (!saved.modifiedCount) {
+        throw new ApiError(400, 'You have already rated the delivery for this order.');
+    }
 
-    boy.rating = Number(newRating.toFixed(2));
-    await boy.save();
+    // Average over the ratings this rider actually received (not their delivery count).
+    const [stats] = await Order.aggregate([
+        {
+            $match: {
+                'deliveryRating.rating': { $gte: 1 },
+                $or: [{ deliveryBoyId: boy._id }, { 'vendorItems.deliveryBoyId': boy._id }],
+            },
+        },
+        { $group: { _id: null, avg: { $avg: '$deliveryRating.rating' }, count: { $sum: 1 } } },
+    ]);
+    const rating = Number(Number(stats?.avg || numericRating).toFixed(2));
+    await DeliveryBoy.updateOne({ _id: boy._id }, { $set: { rating, ratingCount: Number(stats?.count || 1) } });
 
-    order.deliveryRating = {
-        rating: numericRating,
-        comment,
-        ratedAt: new Date()
-    };
-    await order.save();
-
-    res.status(200).json(new ApiResponse(200, { rating: boy.rating }, 'Delivery partner rated successfully.'));
+    res.status(200).json(new ApiResponse(200, { rating }, 'Delivery partner rated successfully.'));
 });

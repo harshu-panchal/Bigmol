@@ -191,7 +191,7 @@ const findOrderItemForReturn = (orderItems = [], returnItem, vendorId) => {
     return orderItems.find((o) => String(o.productId) === pid && (!vid || String(o.vendorId) === vid));
 };
 
-export const adjustCommissionsForReturn = async (order, request) => {
+export const adjustCommissionsForReturn = async (order, request, session = null) => {
     const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
     const byVendor = new Map();
     for (const item of request.items || []) {
@@ -209,7 +209,7 @@ export const adjustCommissionsForReturn = async (order, request) => {
 
     for (const [vendorId, value] of byVendor) {
         if (value <= 0) continue;
-        const c = await Commission.findOne({ orderId: order._id, vendorId, type: { $ne: 'adjustment' }, status: { $ne: 'cancelled' } });
+        const c = await Commission.findOne({ orderId: order._id, vendorId, type: { $ne: 'adjustment' }, status: { $ne: 'cancelled' } }).session(session);
         if (!c) continue;
         const rate = Number(c.commissionRate || 0);
         if (c.status === 'pending') {
@@ -224,10 +224,10 @@ export const adjustCommissionsForReturn = async (order, request) => {
                 c.vendorEarnings = r2(remaining - c.commission);
                 c.note = `Returned items worth ₹${r2(value)} removed`;
             }
-            await c.save();
+            await c.save({ session });
         } else if (c.status === 'paid') {
             const commission = r2(value * rate / 100);
-            await Commission.create({
+            await Commission.create([{
                 orderId: order._id,
                 vendorId,
                 vendorName: c.vendorName,
@@ -238,7 +238,7 @@ export const adjustCommissionsForReturn = async (order, request) => {
                 vendorEarnings: -r2(value - commission),
                 note: `Return on ${order.orderId} after payout`,
                 status: 'pending',
-            });
+            }], { session });
         }
     }
 };
@@ -254,17 +254,37 @@ const capturedAmount = (order) => {
 
 const refundedSoFar = (order) => round2((order.refunds || []).reduce((sum, r) => sum + Number(r.amount || 0), 0));
 
+/** True when GST was added on top of prices (total exceeds subtotal − discount + fees). */
+const taxAddedOnTop = (order) => {
+    const withoutTax =
+        Number(order.subtotal || 0) -
+        Number(order.discount || 0) +
+        Number(order.shipping || 0) +
+        Number(order.codCharge || 0);
+    return Number(order.total || 0) - withoutTax > 0.05;
+};
+
+/**
+ * What one seller's part adds to the order total: their items less their share of the
+ * discount, plus their own shipping, COD fee and (when added on top) their own GST.
+ * GST is per line, so each seller's tax is taken as-is rather than split by subtotal.
+ */
+export const vendorGroupValue = (order, group) => {
+    const orderSub = Number(order.subtotal || 0);
+    const sub = Number(group.subtotal || 0);
+    const ratio = orderSub > 0 ? sub / orderSub : 0;
+    const discountShare = Number(order.discount || 0) * ratio;
+    let taxShare = 0;
+    if (taxAddedOnTop(order)) {
+        taxShare = group.tax != null ? Number(group.tax || 0) : Number(order.tax || 0) * ratio;
+    }
+    return Math.max(0, sub - discountShare + Number(group.shipping || 0) + Number(group.codCharge || 0) + taxShare);
+};
+
 /** What one seller's part is worth out of what the customer paid. */
 const vendorGroupShare = (order, group) => {
-    const orderSubtotal = Number(order.subtotal || 0);
-    if (orderSubtotal <= 0) return 0;
-    // Share of the order this seller accounts for (GST is proportional, so it cancels out
-    // whether prices are tax-inclusive or tax is added on top).
-    const ratio = Number(group.subtotal || 0) / orderSubtotal;
-    const discount = Number(order.discount || 0) * ratio;
-    const value = Number(group.subtotal || 0) - discount + Number(group.shipping || 0);
-    const whole = orderSubtotal - Number(order.discount || 0) + Number(order.shipping || 0);
-    return round2(whole > 0 ? (value * capturedAmount(order)) / whole : 0);
+    const whole = Number(order.total || 0);
+    return round2(whole > 0 ? (vendorGroupValue(order, group) * capturedAmount(order)) / whole : 0);
 };
 
 /** Adds a refund entry (capped at what is still refundable). Caller saves. */
@@ -288,8 +308,15 @@ export const syncRefundPaymentStatus = (order) => {
     }
 };
 
+/** A Razorpay refund we already created for this refund entry (matched by notes.refundRef), if any. */
+const findGatewayRefund = async (paymentId, refundId) => {
+    const res = await razorpayInstance.payments.fetchMultipleRefund(paymentId, { count: 100 });
+    const items = Array.isArray(res?.items) ? res.items : [];
+    return items.find((r) => String(r?.notes?.refundRef || '') === String(refundId) && r.status !== 'failed') || null;
+};
+
 /**
- * Sends pending/failed/stale-processing refunds to Razorpay and saves the order.
+ * Sends pending/stale-processing refunds (and, when an admin asks, a failed one) to Razorpay and saves the order.
  * Refunds with no gateway payment id stay `pending` for an admin to settle by hand.
  */
 export const processRefunds = async (order, { only } = {}) => {
@@ -297,8 +324,13 @@ export const processRefunds = async (order, { only } = {}) => {
     await order.save();
 
     const nowMs = Date.now();
+    // A `failed` refund is only retried when an admin asks for that refund (`only`):
+    // the gateway may have created it even though our call errored.
     const targets = (order.refunds || []).filter(
-        (r) => isRefundActionable(r, nowMs) && (!only || String(r._id) === String(only)),
+        (r) =>
+            isRefundActionable(r, nowMs) &&
+            (!only || String(r._id) === String(only)) &&
+            (only || String(r.status || 'pending') !== 'failed'),
     );
     if (targets.length && order.razorpayPaymentId) {
         const staleBefore = new Date(nowMs - STALE_REFUND_PROCESSING_MS);
@@ -331,10 +363,20 @@ export const processRefunds = async (order, { only } = {}) => {
             if (!claimed) continue;
 
             try {
-                const result = await razorpayInstance.payments.refund(order.razorpayPaymentId, {
-                    amount: Math.round(Number(refund.amount) * 100),
-                    notes: { orderId: String(order.orderId), reason: String(refund.reason || '').slice(0, 250) },
-                });
+                // Retrying (failed / stale processing)? Ask Razorpay first whether this refund
+                // already went through, so a timed-out call is never refunded twice.
+                const isRetry = String(refund.status || 'pending') !== 'pending';
+                const existing = isRetry ? await findGatewayRefund(order.razorpayPaymentId, refund._id) : null;
+                const result =
+                    existing ||
+                    (await razorpayInstance.payments.refund(order.razorpayPaymentId, {
+                        amount: Math.round(Number(refund.amount) * 100),
+                        notes: {
+                            orderId: String(order.orderId),
+                            refundRef: String(refund._id),
+                            reason: String(refund.reason || '').slice(0, 250),
+                        },
+                    }));
                 refund.status = 'processed';
                 refund.razorpayRefundId = result?.id;
                 refund.processedAt = new Date();
@@ -522,9 +564,36 @@ export const noteReturnApproved = async (request, { role, actorId, note } = {}) 
  * refund online payments through the gateway, and close the order once every seller's part is back.
  * Returns the refund status to store on the request.
  */
-export const completeReturn = async (request, { role, actorId } = {}) => {
-    const order = await Order.findById(request.orderId?._id || request.orderId);
-    if (!order || order.isDeleted) return request.refundStatus;
+export const completeReturn = async (request, { role, actorId, claim } = {}) => {
+    // The status claim, restock, commission change, refund entry and order update all
+    // commit together, so a crash part-way never leaves a "completed" return without a refund.
+    let refund = null;
+    let claimed = null;
+    const order = await runInTransaction(async (session) => {
+        refund = null;
+        claimed = null;
+        if (claim) {
+            const ReturnRequestModel = mongoose.model('ReturnRequest');
+            claimed = await ReturnRequestModel.findOneAndUpdate(claim.filter, claim.update, { new: true, session });
+            if (!claimed) throw new ApiError(409, 'Return request was already completed or updated.');
+        }
+        const doc = await Order.findById(request.orderId?._id || request.orderId).session(session);
+        if (!doc || doc.isDeleted) return null;
+        await applyReturnToOrder(doc, request, { role, actorId, session, onRefund: (r) => { refund = r; } });
+        await doc.save({ session });
+        return doc;
+    });
+    if (!order) return { refundStatus: request.refundStatus, claimed };
+
+    const savedOrder = await processRefunds(order); // online refunds go to Razorpay here, after the commit
+    emitOrderRealtime(savedOrder || order, { event: 'return_completed', vendorId: String(request.vendorId || '') });
+    if (!refund) return { refundStatus: request.refundStatus || 'pending', claimed };
+    const saved = savedOrder?.refunds?.id(refund._id);
+    const refundStatus = saved?.status === 'processed' ? 'processed' : saved?.status === 'failed' ? 'failed' : 'pending';
+    return { refundStatus, claimed };
+};
+
+const applyReturnToOrder = async (order, request, { role, actorId, session, onRefund }) => {
 
     const vendorId = String(request.vendorId || '');
     const orderItems = order.items || [];
@@ -538,8 +607,8 @@ export const completeReturn = async (request, { role, actorId } = {}) => {
             ...(item.variant ? { variant: item.variant } : {}),
         };
     });
-    await restockItems(restock);
-    await adjustCommissionsForReturn(order, request);
+    await restockItems(restock, session);
+    await adjustCommissionsForReturn(order, request, session);
 
     const refund = queueRefund(order, {
         amount: Number(request.refundAmount || 0) || undefined,
@@ -547,6 +616,7 @@ export const completeReturn = async (request, { role, actorId } = {}) => {
         vendorId,
         role,
     });
+    onRefund(refund);
     recordHistory(order, {
         scope: 'vendor',
         to: 'return_completed',
@@ -559,6 +629,7 @@ export const completeReturn = async (request, { role, actorId } = {}) => {
     const ReturnRequest = mongoose.model('ReturnRequest');
     const completed = await ReturnRequest.find({ orderId: order._id, status: 'completed' })
         .select('vendorId items')
+        .session(session)
         .lean();
     const allCompleted = [...completed.filter((r) => String(r._id) !== String(request._id)), request];
     const completedByVendor = new Map();
@@ -603,11 +674,6 @@ export const completeReturn = async (request, { role, actorId } = {}) => {
         }
     }
 
-    const savedOrder = await processRefunds(order); // saves the order; online refunds go to Razorpay here
-    emitOrderRealtime(savedOrder || order, { event: 'return_completed', vendorId });
-    if (!refund) return request.refundStatus || 'pending';
-    const saved = savedOrder?.refunds?.id(refund._id);
-    return saved?.status === 'processed' ? 'processed' : saved?.status === 'failed' ? 'failed' : 'pending';
 };
 
 /* ---------------- Delivery code ---------------- */
@@ -1375,21 +1441,10 @@ export const computeVendorCodAmounts = (order) => {
         return map;
     }
 
-    const orderSub = Number(order.subtotal || 0);
-    const expectedWithoutTax =
-        orderSub -
-        Number(order.discount || 0) +
-        Number(order.shipping || 0) +
-        Number(order.codCharge || 0);
-    const taxWasExclusive = Number(order.total || 0) - expectedWithoutTax > 0.05;
-
     let running = 0;
     for (let i = 0; i < active.length; i += 1) {
         const g = active[i];
-        const sub = Number(g.subtotal || 0);
-        const discountShare = orderSub > 0 ? (Number(order.discount || 0) * sub) / orderSub : 0;
-        const taxShare = taxWasExclusive ? Number(g.tax || 0) : 0;
-        let amt = round2(Math.max(0, sub - discountShare + Number(g.shipping || 0) + Number(g.codCharge || 0) + taxShare));
+        let amt = round2(vendorGroupValue(order, g));
         if (active.length === groups.length && i === active.length - 1) {
             amt = round2(Math.max(0, Number(order.total || 0) - running));
         }

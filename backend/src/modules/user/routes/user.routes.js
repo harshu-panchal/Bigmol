@@ -10,7 +10,7 @@ import * as chatController from '../controllers/chat.controller.js';
 import * as supportController from '../controllers/support.controller.js';
 import { authenticate } from '../../../middlewares/authenticate.js';
 import { authorize, enforceAccountStatus } from '../../../middlewares/authorize.js';
-import { authLimiter, otpLimiter, paymentLimiter } from '../../../middlewares/rateLimiter.js';
+import { authLimiter, orderLimiter, otpLimiter, paymentLimiter } from '../../../middlewares/rateLimiter.js';
 
 import { validate } from '../../../middlewares/validate.js';
 import { uploadSingle, uploadMultiple } from '../../../middlewares/upload.js';
@@ -70,7 +70,7 @@ router.get('/reviews/eligibility/:productId', ...customerAuth, reviewController.
 router.post('/reviews/:id/helpful', ...customerAuth, reviewController.voteHelpful);
 
 // Order routes
-router.post('/orders', ...customerAuth, validate(placeOrderSchema), orderController.placeOrder);
+router.post('/orders', ...customerAuth, orderLimiter, validate(placeOrderSchema), orderController.placeOrder);
 router.get('/orders', ...customerAuth, orderController.getUserOrders);
 router.get('/orders/:id', ...customerAuth, orderController.getOrderDetail);
 router.patch('/orders/:id/cancel', ...customerAuth, validate(cancelOrderSchema), orderController.cancelOrder);

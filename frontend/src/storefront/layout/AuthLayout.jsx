@@ -26,10 +26,19 @@ const AuthLayout = () => {
             Continue browsing
           </Link>
         </header>
-        <main id="main-content" className="flex-1 flex items-start md:items-center justify-center px-4 sm:px-6 pt-2 md:pt-4 pb-12 min-w-0">
+        <main id="main-content" className="flex-1 flex flex-col items-center justify-start md:justify-center px-4 sm:px-6 pt-2 md:pt-4 pb-12 min-w-0">
           <div className="w-full max-w-[420px] min-w-0 bg-white/95 backdrop-blur-md border border-primary-100/90 rounded-3xl p-6 sm:p-8 shadow-[0_14px_40px_-16px_rgba(28,41,98,0.14)]">
             <Outlet />
           </div>
+          <p className="mt-5 text-center text-xs text-gray-500">
+            <Link to="/terms-conditions" className="hover:text-gray-800 hover:underline">
+              Terms &amp; Conditions
+            </Link>
+            <span className="mx-2 text-gray-300" aria-hidden="true">·</span>
+            <Link to="/privacy-policy" className="hover:text-gray-800 hover:underline">
+              Privacy Policy
+            </Link>
+          </p>
         </main>
       </div>
     </div>

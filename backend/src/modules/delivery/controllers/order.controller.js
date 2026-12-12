@@ -812,7 +812,16 @@ export const getEarnings = asyncHandler(async (req, res) => {
         dateFrom = new Date(now.setMonth(now.getMonth() - 1));
     }
 
-    const rawOrders = await Order.find(filter).select(ORDER_METRICS_SELECT).lean();
+    // Narrow in Mongo first: only delivered orders, and (for a period) only ones touched since
+    // its start (updatedAt is never earlier than deliveredAt). The exact per-rider check stays below.
+    const dbFilter = {
+        ...filter,
+        $and: [
+            { $or: [{ status: 'delivered' }, { 'vendorItems.status': 'delivered' }] },
+            ...(dateFrom ? [{ updatedAt: { $gte: dateFrom } }] : []),
+        ],
+    };
+    const rawOrders = await Order.find(dbFilter).select(ORDER_METRICS_SELECT).lean();
     const filteredRaw = rawOrders.filter((raw) => {
         const scopedOrder = formatOrderForRider(raw, deliveryBoyId);
         if (scopedOrder.status !== 'delivered') return false;

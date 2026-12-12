@@ -176,7 +176,7 @@ const VendorLogin = () => {
         </div>
 
         {/* Register link & Back to store */}
-        <div className="text-center mt-5">
+        <div className="text-center mt-5 space-y-2.5">
           <div className="inline-flex flex-col items-center gap-1.5 bg-white/90 backdrop-blur-md border border-slate-200/80 rounded-2xl px-5 py-2.5 shadow-sm">
             <p className="text-xs text-slate-700">
               Don't have a seller account?{' '}
@@ -192,6 +192,15 @@ const VendorLogin = () => {
               Back to store
             </Link>
           </div>
+          <p className="text-xs text-slate-500">
+            <Link to="/vendor/terms-conditions" className="hover:text-emerald-700 hover:underline">
+              Terms &amp; Conditions
+            </Link>
+            <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
+            <Link to="/vendor/privacy-policy" className="hover:text-emerald-700 hover:underline">
+              Privacy Policy
+            </Link>
+          </p>
         </div>
       </motion.div>
     </div>

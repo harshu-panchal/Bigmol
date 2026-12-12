@@ -65,6 +65,25 @@ export const verifyPayment = asyncHandler(async (req, res) => {
         throw new ApiError(400, 'Invalid signature');
     }
 
+    // A valid signature only proves the payment was authorized. Make sure the money is
+    // actually captured, for the right amount, before the order goes to sellers.
+    const expectedPaise = Math.round(
+        (Number(order.downPaymentAmount) > 0 ? Number(order.downPaymentAmount) : Number(order.total || 0)) * 100,
+    );
+    let payment = await razorpayInstance.payments.fetch(razorpay_payment_id);
+    if (String(payment?.order_id || '') !== String(razorpay_order_id)) {
+        throw new ApiError(400, 'Payment does not belong to this order.');
+    }
+    if (Math.abs(Number(payment.amount) - expectedPaise) > 1 || String(payment.currency || 'INR').toUpperCase() !== 'INR') {
+        throw new ApiError(400, 'Payment amount does not match the order. Our team has been notified.');
+    }
+    if (payment.status === 'authorized') {
+        payment = await razorpayInstance.payments.capture(razorpay_payment_id, Number(payment.amount), 'INR');
+    }
+    if (payment.status !== 'captured') {
+        throw new ApiError(402, 'Payment is not complete yet. If money was deducted it will be confirmed shortly.');
+    }
+
     const updated = await recordPaymentCaptured(order, {
         paymentId: razorpay_payment_id,
         signature: razorpay_signature,
@@ -145,10 +164,9 @@ export const handleWebhook = asyncHandler(async (req, res) => {
     if (!order) return res.status(200).send('Order not found');
 
     if (event === 'payment.captured' || event === 'order.paid') {
+        // Legacy orders may carry a down payment; new orders always charge the full total.
         const expectedCharge =
-            order.paymentMethod === 'emi' && Number(order.downPaymentAmount) > 0
-                ? Number(order.downPaymentAmount)
-                : Number(order.total || 0);
+            Number(order.downPaymentAmount) > 0 ? Number(order.downPaymentAmount) : Number(order.total || 0);
         const expectedPaise = Math.round(expectedCharge * 100);
         const capturedPaise = Number(payment.amount);
         const currency = String(payment.currency || 'INR').toUpperCase();
@@ -159,6 +177,26 @@ export const handleWebhook = asyncHandler(async (req, res) => {
                 capturedPaise,
                 currency,
             });
+            // The money was taken but doesn't match the order: give it straight back so it is
+            // never stuck, and leave a trail on the order for the admin.
+            let refundNote = 'refund requested';
+            try {
+                const r = await razorpayInstance.payments.refund(payment.id, {
+                    notes: { orderId: String(order.orderId), refundRef: `mismatch:${payment.id}`, reason: 'Amount mismatch' },
+                });
+                refundNote = `refunded (${r?.id || 'gateway'})`;
+            } catch (err) {
+                refundNote = `refund failed: ${String(err?.error?.description || err?.message || 'unknown').slice(0, 200)}`;
+                console.error('[Razorpay Webhook] Mismatch refund failed:', order.orderId, refundNote);
+            }
+            recordHistory(order, {
+                scope: 'payment',
+                from: order.paymentStatus,
+                to: 'amount_mismatch',
+                role: 'system',
+                note: `Payment ${payment.id} of ₹${capturedPaise / 100} ${currency} did not match ₹${expectedCharge}; ${refundNote}`,
+            });
+            await order.save();
             return res.status(200).json({ status: 'amount_mismatch' });
         }
         if (payment.method === 'emi') order.paymentMethod = 'emi';

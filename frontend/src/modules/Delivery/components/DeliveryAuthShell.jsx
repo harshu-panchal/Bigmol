@@ -63,9 +63,17 @@ const DeliveryAuthShell = ({
     </motion.div>
 
     <div className="relative z-10 text-center">
-      <p className="inline-block px-4 py-1.5 rounded-full bg-white/90 backdrop-blur-sm border border-primary-100/80 text-[11px] font-medium text-gray-600 shadow-sm">
-        BigMol Delivery Partner App
-      </p>
+      <div className="inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 px-4 py-1.5 rounded-full bg-white/90 backdrop-blur-sm border border-primary-100/80 text-[11px] font-medium text-gray-600 shadow-sm">
+        <span>BigMol Delivery Partner App</span>
+        <span className="text-gray-300" aria-hidden="true">·</span>
+        <Link to="/delivery/terms-conditions" className="hover:text-primary-700 hover:underline">
+          Terms &amp; Conditions
+        </Link>
+        <span className="text-gray-300" aria-hidden="true">·</span>
+        <Link to="/delivery/privacy-policy" className="hover:text-primary-700 hover:underline">
+          Privacy Policy
+        </Link>
+      </div>
     </div>
   </div>
 );

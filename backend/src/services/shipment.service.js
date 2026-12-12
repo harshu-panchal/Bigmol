@@ -11,7 +11,15 @@ import PickupLocation from '../models/PickupLocation.model.js';
 import ApiError from '../utils/ApiError.js';
 import { createNotification } from './notification.service.js';
 import { shiprocket, providerName, isMockMode } from './shiprocket.service.js';
-import { applyShipmentProgress, deriveOrderStatus, isAwaitingPayment, recordHistory } from './orderLifecycle.service.js';
+import {
+    applyShipmentProgress,
+    computeVendorCodAmounts,
+    deriveOrderStatus,
+    isAwaitingPayment,
+    isCodOrder,
+    recordHistory,
+    vendorGroupValue,
+} from './orderLifecycle.service.js';
 import { emitOrderRealtime, emitReturnRealtime } from './realtime.service.js';
 
 const ACTIVE = ['booked', 'in_transit', 'out_for_delivery'];
@@ -98,11 +106,14 @@ const resolvePickup = async (vendor) => {
     };
 };
 
-/** What the courier should collect / declare for this seller's part. */
+/** What the courier should collect (COD) or declare (prepaid) for this seller's part. */
 const groupAmount = (order, group) => {
-    const orderSubtotal = Number(order.subtotal || 0);
-    if (orderSubtotal <= 0 || (order.vendorItems || []).length <= 1) return round2(order.total || group.subtotal);
-    return round2((Number(order.total || 0) * Number(group.subtotal || 0)) / orderSubtotal);
+    if ((order.vendorItems || []).length <= 1) return round2(order.total || group.subtotal);
+    if (isCodOrder(order)) {
+        const cod = computeVendorCodAmounts(order).get(String(group.vendorId));
+        if (cod != null) return round2(cod);
+    }
+    return round2(vendorGroupValue(order, group));
 };
 
 /**
@@ -485,6 +496,7 @@ export const syncReturnShipment = async (returnRequest, { force = false } = {}) 
         await applyReturnTracking(returnRequest, tracking);
     } catch (err) {
         console.warn(`[return-shipment] tracking ${s.awb} failed: ${err.message}`);
+        await ReturnRequest.updateOne({ _id: returnRequest._id }, { $set: { 'shipment.lastSyncedAt': new Date() } }).catch(() => {});
     }
     return returnRequest;
 };
@@ -501,6 +513,11 @@ export const syncOrderShipments = async (order, { force = false } = {}) => {
             await applyTracking(order, g.vendorId, tracking);
         } catch (err) {
             console.warn(`[shipment] tracking ${s.awb} failed: ${err.message}`);
+            // Push it to the back of the sync queue so one broken AWB can't starve the rest.
+            await Order.updateOne(
+                { _id: order._id, 'vendorItems.vendorId': g.vendorId },
+                { $set: { 'vendorItems.$.shipment.lastSyncedAt': new Date() } },
+            ).catch(() => {});
         }
     }
     return order;
@@ -527,16 +544,25 @@ export const syncActiveShipments = async () => {
     if (shipmentSyncRunning) return;
     shipmentSyncRunning = true;
     try {
+        // Only pick shipments not synced recently, oldest first, so every active shipment
+        // gets its turn instead of the same first 100 documents every run.
+        const dueBefore = new Date(Date.now() - (isMockMode() ? 45 * 1000 : 15 * 60 * 1000));
         const [orders, returns] = await Promise.all([
             Order.find({
-                'vendorItems.shipment.status': { $in: ACTIVE },
+                vendorItems: {
+                    $elemMatch: {
+                        'shipment.status': { $in: ACTIVE },
+                        $or: [{ 'shipment.lastSyncedAt': { $lte: dueBefore } }, { 'shipment.lastSyncedAt': null }],
+                    },
+                },
                 status: { $nin: ['cancelled', 'returned'] },
                 isDeleted: { $ne: true },
-            }).limit(100),
+            }).sort({ 'vendorItems.shipment.lastSyncedAt': 1 }).limit(100),
             ReturnRequest.find({
                 'shipment.status': { $in: ACTIVE },
                 status: { $in: ['pickup_assigned', 'picked_up'] },
-            }).limit(100),
+                $or: [{ 'shipment.lastSyncedAt': { $lte: dueBefore } }, { 'shipment.lastSyncedAt': null }],
+            }).sort({ 'shipment.lastSyncedAt': 1 }).limit(100),
         ]);
         await runWithConcurrency(orders, 5, (order) => syncOrderShipments(order));
         await runWithConcurrency(returns, 5, (ret) => syncReturnShipment(ret));

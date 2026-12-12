@@ -47,3 +47,13 @@ export const paymentLimiter = rateLimit({
     message: { success: false, message: 'Please wait before trying another payment request.' },
 });
 
+
+// Order placement - per signed-in customer, so one account can't lock up stock with unpaid orders.
+export const orderLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    max: process.env.NODE_ENV === 'production' ? 10 : 200,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => `order:${String(req.user?.id || 'anon')}`,
+    message: { success: false, message: 'Too many orders in a short time. Please wait a few minutes and try again.' },
+});

@@ -18,7 +18,6 @@ import { Button, Card, EmptyState, Input, PageHeader, Sheet, Skeleton, cx } from
 import { computeTax, useStoreSettings } from '../lib/storeSettings';
 
 const EMI_PROVIDERS = [
-  { id: 'snapmint', name: 'Snapmint', note: '25% paid now' },
   { id: 'bajaj', name: 'Bajaj Finserv', note: 'No-cost EMI' },
   { id: 'tvs', name: 'TVS Credit', note: 'Instant approval' },
 ];
@@ -145,7 +144,7 @@ const Checkout = () => {
   const [shippingLoading, setShippingLoading] = useState(false);
   const [shippingError, setShippingError] = useState(false);
   const shippingOption = 'standard'; // only standard delivery is offered
-  const [emiProvider, setEmiProvider] = useState('snapmint');
+  const [emiProvider, setEmiProvider] = useState('bajaj');
   const [emiTenure, setEmiTenure] = useState(3);
   const [placing, setPlacing] = useState(false);
 
@@ -231,7 +230,7 @@ const Checkout = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shippingKey]);
-  const downPayment = paymentMethod === 'emi' && emiProvider === 'snapmint' ? Math.round(total * 0.25) : 0;
+  const downPayment = 0; // EMI is financed in full through Razorpay (Bajaj / TVS)
   const installment = paymentMethod === 'emi' ? Math.round((total - downPayment) / emiTenure) : 0;
   const itemCount = items.reduce((n, i) => n + i.quantity, 0);
 
@@ -323,7 +322,6 @@ const Checkout = () => {
           paymentMethod === 'emi'
             ? { provider: String(emiProvider || '').toLowerCase(), tenure: Number(emiTenure || 0), installment: Number(installment || 0) }
             : undefined,
-        downPaymentAmount: Number(downPayment || 0),
       });
 
       const orderId = order.orderId || order.id;
@@ -338,7 +336,7 @@ const Checkout = () => {
         result = await payForOrder({
           order: { ...order, orderId },
           user,
-          description: paymentMethod === 'emi' ? `EMI down payment · ${emiProvider.toUpperCase()}` : 'Order payment',
+          description: paymentMethod === 'emi' ? `EMI order · ${emiProvider.toUpperCase()}` : 'Order payment',
         });
       } catch (payErr) {
         toast.error(payErr.message);
