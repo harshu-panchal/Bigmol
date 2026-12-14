@@ -231,13 +231,9 @@ export const updateReturnRequestStatus = asyncHandler(async (req, res) => {
             actorId: req.user?.id,
             claim: {
                 filter: { _id: request._id, status: { $in: ['approved', 'picked_up', 'processing'] } },
-                update: {
-                    $set: {
-                        status: 'completed',
-                        adminNote: nextAdminNote,
-                        ...(refundStatus ? { refundStatus: nextRefundStatus } : {}),
-                    },
-                },
+                // The refund status comes from the order's refund entries (set below), not from the
+                // request body: a COD refund stays pending until an admin approves the wallet credit.
+                update: { $set: { status: 'completed', adminNote: nextAdminNote } },
             },
         });
         request.status = claimed.status;
