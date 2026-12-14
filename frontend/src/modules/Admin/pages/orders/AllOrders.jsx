@@ -22,6 +22,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import DataTable from "../../components/DataTable";
 import ExportButton from "../../components/ExportButton";
+import NeedsAttention from "../../components/Orders/NeedsAttention";
 import Badge from "../../../../shared/components/Badge";
 import ConfirmModal from "../../components/ConfirmModal";
 import AnimatedSelect from "../../components/AnimatedSelect";
@@ -799,6 +800,9 @@ const AllOrders = () => {
           </p>
         </div>
       </div>
+
+      {/* Stuck orders and refunds waiting for approval */}
+      <NeedsAttention />
 
       {/* Order Status Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3 sm:gap-4">

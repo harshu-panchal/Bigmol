@@ -312,6 +312,25 @@ const ReturnRequestDetail = () => {
             </div>
           </div>
 
+          {returnRequest.status === 'completed' && returnRequest.refundStatus !== 'processed' && (
+            <div className="bg-amber-50 rounded-lg p-4 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-amber-900">
+                  {returnRequest.refundStatus === 'failed' ? 'Refund failed' : 'Refund waiting for your action'}
+                </p>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  Cash on delivery refunds need approval: credit {formatCurrency(returnRequest.refundAmount)} to the customer’s wallet, or pay it by hand and mark it paid.
+                </p>
+              </div>
+              <Link
+                to={`/admin/orders/${returnRequest.orderId}#refunds`}
+                className="flex-shrink-0 inline-flex items-center justify-center px-3 py-2 rounded-lg bg-primary-600 text-white text-sm font-semibold hover:bg-primary-700"
+              >
+                Approve refund
+              </Link>
+            </div>
+          )}
+
           {/* Original Order Link */}
           <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
             <h2 className="text-sm font-bold text-gray-800 mb-3 flex items-center gap-2">

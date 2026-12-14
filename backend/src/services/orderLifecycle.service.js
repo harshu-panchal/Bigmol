@@ -321,13 +321,16 @@ const vendorGroupShare = (order, group) => {
  *     (guest orders have no wallet, so it is a manual refund).
  * Returns the entries added.
  */
-export const queueRefund = (order, { amount, reason, vendorId, role } = {}) => {
+export const queueRefund = (order, { amount, reason, vendorId, role, returnRequestId } = {}) => {
     const remaining = round2(paidAmount(order) - refundedSoFar(order));
     let value = round2(Math.min(amount ?? remaining, remaining));
     if (value <= 0) return [];
     const added = [];
     const push = (method, amt, extra = {}) => {
-        order.refunds.push({ amount: amt, method, reason, vendorId: toObjectId(vendorId), initiatedBy: role, status: 'pending', ...extra });
+        order.refunds.push({
+            amount: amt, method, reason, vendorId: toObjectId(vendorId), returnRequestId: toObjectId(returnRequestId),
+            initiatedBy: role, status: 'pending', ...extra,
+        });
         added.push(order.refunds[order.refunds.length - 1]);
     };
     const take = (left) => {
@@ -700,6 +703,7 @@ const applyReturnToOrder = async (order, request, { role, actorId, session, onRe
         reason: `Return ${String(request._id).slice(-6)}`,
         vendorId,
         role,
+        returnRequestId: request._id,
     });
     onRefund(refunds);
     const refundNote = refunds

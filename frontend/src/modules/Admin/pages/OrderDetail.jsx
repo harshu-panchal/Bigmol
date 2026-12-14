@@ -76,6 +76,12 @@ const OrderDetail = () => {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [refundBusy, setRefundBusy] = useState('');
+  // Opened from a return request (…#refunds): jump to the Refunds card once the order is shown.
+  useEffect(() => {
+    if (order && window.location.hash === '#refunds') {
+      document.getElementById('refunds')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [order]);
   const [emiBusy, setEmiBusy] = useState(false);
 
   const loadOrder = async () => {
@@ -485,7 +491,7 @@ const OrderDetail = () => {
           ))}
 
           {refunds.length > 0 && (
-            <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
+            <div id="refunds" className="bg-white rounded-lg p-4 shadow-sm border border-gray-200 scroll-mt-24">
               <h2 className="text-sm font-bold text-gray-800 mb-3">Refunds</h2>
               <div className="divide-y divide-gray-100">
                 {refunds.map((r) => {

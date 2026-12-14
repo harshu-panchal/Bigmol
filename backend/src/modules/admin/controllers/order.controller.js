@@ -3,6 +3,7 @@ import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import Order from '../../../models/Order.model.js';
 import Commission from '../../../models/Commission.model.js';
+import ReturnRequest from '../../../models/ReturnRequest.model.js';
 import DeliveryBoy from '../../../models/DeliveryBoy.model.js';
 import User from '../../../models/User.model.js';
 import { createNotification } from '../../../services/notification.service.js';
@@ -486,6 +487,17 @@ export const getOrdersNeedingAttention = asyncHandler(async (req, res) => {
 // POST /api/admin/orders/:id/refunds/:refundId
 // body: { action: 'retry' | 'approve_wallet' | 'mark_processed', note }
 //   approve_wallet: credit a COD refund to the customer's wallet · mark_processed: paid by hand (bank/UPI/cash)
+/** A return's refund status follows its order refund entries: processed once all are paid. */
+const syncReturnRefundStatus = async (order, returnRequestId) => {
+    if (!returnRequestId) return;
+    const entries = (order.refunds || []).filter((r) => String(r.returnRequestId || '') === String(returnRequestId));
+    if (!entries.length) return;
+    const refundStatus = entries.every((r) => r.status === 'processed')
+        ? 'processed'
+        : entries.some((r) => r.status === 'failed') ? 'failed' : 'pending';
+    await ReturnRequest.updateOne({ _id: returnRequestId }, { $set: { refundStatus } });
+};
+
 const REFUND_ACTION_MESSAGES = {
     retry: 'Refund retried.',
     approve_wallet: 'Refund credited to the customer’s wallet.',
@@ -521,6 +533,7 @@ export const actOnRefund = asyncHandler(async (req, res) => {
         }
         order = (await processRefunds(order, { only: refund._id })) || order;
     }
+    await syncReturnRefundStatus(order, refund.returnRequestId);
     res.status(200).json(new ApiResponse(200, order, REFUND_ACTION_MESSAGES[action]));
 });
 

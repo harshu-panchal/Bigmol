@@ -127,6 +127,8 @@ const refundSchema = new mongoose.Schema({
     method: { type: String, enum: ['gateway', 'wallet', 'manual'] },
     // Wallet credit for COD cash: waits for an admin to approve it (or pay by hand instead).
     needsApproval: { type: Boolean, default: undefined },
+    // Set when the refund comes from a return, so the return's refund status can follow it.
+    returnRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'ReturnRequest' },
     // pending: needs manual action · processing: gateway request in flight · processed: refund created · failed: retryable
     status: { type: String, enum: ['pending', 'processing', 'processed', 'failed'], default: 'pending' },
     processingStartedAt: Date,
