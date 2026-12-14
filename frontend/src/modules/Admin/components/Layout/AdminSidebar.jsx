@@ -25,6 +25,7 @@ import {
 import { Store } from "lucide-react";
 import { useAdminAuthStore } from "../../store/adminStore";
 import adminMenu from "../../config/adminMenu.json";
+import { appLogo } from "../../../../data/logos";
 import toast from "react-hot-toast";
 
 // Icon mapping for menu items
@@ -394,24 +395,18 @@ const AdminSidebar = ({ isOpen, onClose }) => {
     <div className="h-full w-full flex flex-col bg-white border-r border-gray-200/90 shadow-sm select-none">
       {/* 1. Header Branding */}
       <div className="h-16 px-4 flex items-center justify-between border-b border-gray-200/80 bg-white">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 bg-primary-600 text-white rounded-xl flex items-center justify-center font-black text-base shadow-sm flex-shrink-0">
-            B
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="font-extrabold text-gray-900 text-sm tracking-tight truncate">
-                BigMol
-              </h2>
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-gray-100 text-gray-700 border border-gray-200">
-                HQ
-              </span>
-            </div>
-            <p className="text-[11px] text-gray-500 font-medium truncate">
-              Operations Control
-            </p>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => handleMenuItemClick("/admin/dashboard")}
+          className="flex items-center gap-2.5 min-w-0 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          aria-label="BigMol admin dashboard"
+        >
+          <img src={appLogo.src} alt="" className="h-10 w-auto object-contain flex-shrink-0" />
+          <span className="min-w-0 text-left">
+            <span className="block font-extrabold text-gray-900 text-base leading-tight tracking-tight truncate">BigMol</span>
+            <span className="block text-[11px] text-gray-500 font-medium leading-tight truncate">Admin panel</span>
+          </span>
+        </button>
 
         {/* Mobile Close Button */}
         <button

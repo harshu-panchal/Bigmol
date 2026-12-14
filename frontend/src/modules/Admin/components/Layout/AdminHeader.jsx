@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import Button from '../Button';
 import { ThemeToggle } from '../../../../shared/theme/panelTheme';
 import NotificationWindow from './NotificationWindow';
+import { appLogo } from '../../../../data/logos';
 
 const AdminHeader = ({ onMenuClick }) => {
   const location = useLocation();
@@ -84,6 +85,11 @@ const AdminHeader = ({ onMenuClick }) => {
             icon={FiMenu}
             aria-label="Open navigation menu"
           />
+          {/* Logo on phones and tablets, where the sidebar (and its logo) is hidden */}
+          <span className="lg:hidden flex items-center gap-1.5 flex-shrink-0">
+            <img src={appLogo.src} alt="" className="h-8 w-auto object-contain" />
+            <span className="font-extrabold text-gray-900 text-sm tracking-tight">BigMol</span>
+          </span>
 
           {/* Page Heading - Desktop Only */}
           <div className="min-w-0">
