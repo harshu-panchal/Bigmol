@@ -22,6 +22,7 @@ export const placeOrderSchema = Joi.object({
     paymentMethod: Joi.string().valid('cod', 'cash', 'COD', 'emi', 'online').required(),
     provider: Joi.string().valid('bajaj', 'tvs').optional(),
     totalAmount: Joi.number().optional().default(0),
+    useWallet: Joi.boolean().optional().default(false),
     couponCode: Joi.string().optional().allow(''),
     shippingOption: Joi.string().valid('standard', 'express', 'same_day').default('standard'),
     emiDetails: Joi.object({

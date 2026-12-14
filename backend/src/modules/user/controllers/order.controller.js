@@ -23,7 +23,9 @@ import {
 } from '../../../utils/variantStock.js';
 import {
     ONLINE_METHODS, PAYMENT_WINDOW_MS, AWAITING_PAYMENT_FILTER, cancelOrder as cancelOrderLifecycle, announceNewOrder, alertLowStock,
+    isAwaitingPayment,
 } from '../../../services/orderLifecycle.service.js';
+import { debitWallet, getWalletBalance } from '../../../services/wallet.service.js';
 
 const MAX_OPEN_UNPAID_ORDERS = 3;
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
@@ -167,7 +169,7 @@ const resolveVariantSelection = (product, selectedVariant) => {
 
 // POST /api/user/orders
 export const placeOrder = asyncHandler(async (req, res) => {
-    const { items, shippingAddress, paymentMethod, couponCode, shippingOption, emiDetails } = req.body;
+    const { items, shippingAddress, paymentMethod, couponCode, shippingOption, emiDetails, useWallet } = req.body;
     
     // Normalize and restrict methods
     const allowedMethods = ['online', 'cod', 'emi'];
@@ -182,6 +184,11 @@ export const placeOrder = asyncHandler(async (req, res) => {
     const methodSwitch = { online: 'onlineEnabled', cod: 'codEnabled', emi: 'emiEnabled' }[normalizedPaymentMethod];
     if (storeSettings.payment[methodSwitch] === false) {
         throw new ApiError(400, 'This payment method is not available right now. Please choose another.');
+    }
+    // Wallet balance is spent first and the rest is paid online. It is not mixed with COD
+    // (riders collect the full order value) or EMI (financed in full).
+    if (useWallet && normalizedPaymentMethod !== 'online') {
+        throw new ApiError(400, 'Wallet balance can be used with Pay now only.');
     }
     if (couponCode && !storeSettings.features.couponCodesEnabled) {
         throw new ApiError(400, 'Coupon codes are not available right now.');
@@ -198,7 +205,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
 
     if (idempotencyKey) {
         const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey, status: { $ne: 'cancelled' } })
-            .select('orderId total trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails')
+            .select('orderId total walletUsed paymentStatus trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails')
             .lean();
         if (existingOrder) {
             return res.status(200).json(
@@ -207,6 +214,8 @@ export const placeOrder = asyncHandler(async (req, res) => {
                     {
                         orderId: existingOrder.orderId,
                         total: existingOrder.total,
+                        walletUsed: existingOrder.walletUsed || 0,
+                        paymentStatus: existingOrder.paymentStatus,
                         trackingNumber: existingOrder.trackingNumber,
                         razorpayOrderId: existingOrder.razorpayOrderId,
                         downPaymentAmount: existingOrder.downPaymentAmount,
@@ -393,6 +402,19 @@ export const placeOrder = asyncHandler(async (req, res) => {
     const taxAdded = storeSettings.tax.taxCalculationMethod === 'inclusive' ? 0 : tax;
     const total = parseFloat((subtotal - couponDiscount + shipping + codCharge + taxAdded).toFixed(2));
 
+    // Spend wallet balance first; a wallet that covers everything means nothing to pay online.
+    let walletUsed = 0;
+    if (useWallet && userId) {
+        walletUsed = Math.min(await getWalletBalance(userId), total);
+        walletUsed = Math.max(0, Math.floor(walletUsed * 100) / 100);
+        // Razorpay can't charge under ₹1: leave at least that much to pay online.
+        const left = total - walletUsed;
+        if (left > 0 && left < 1) walletUsed = Math.max(0, Math.floor((total - 1) * 100) / 100);
+    }
+    const paidByWallet = walletUsed > 0 && walletUsed >= total;
+    const orderPaymentMethod = paidByWallet ? 'wallet' : normalizedPaymentMethod;
+    const awaitsOnlinePayment = !paidByWallet && ONLINE_METHODS.includes(normalizedPaymentMethod);
+
     // 5. Build vendor item groups
     const vendorItems = Object.values(vendorMap).map((v) => ({
         vendorId: v.vendorId,
@@ -431,7 +453,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
 
             if (idempotencyKey) {
                 const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey, status: { $ne: 'cancelled' } })
-                    .select('orderId total trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails')
+                    .select('orderId total walletUsed paymentStatus trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails')
                     .session(session);
                 if (existingOrder) {
                     order = existingOrder;
@@ -446,9 +468,10 @@ export const placeOrder = asyncHandler(async (req, res) => {
                 items: enrichedItems,
                 vendorItems,
                 shippingAddress,
-                paymentMethod: normalizedPaymentMethod,
-                // Keep every new order pending until gateway/webhook confirmation is implemented.
-                paymentStatus: 'pending',
+                paymentMethod: orderPaymentMethod,
+                // Pending until the gateway confirms; a wallet-only order is paid already.
+                paymentStatus: paidByWallet ? 'paid' : 'pending',
+                walletUsed,
                 subtotal,
                 shipping,
                 tax,
@@ -464,7 +487,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
                 estimatedDelivery: shippingQuote.eta?.to || new Date(Date.now() + 5 * 24 * 60 * 60 * 1000),
                 idempotencyKey: idempotencyKey || undefined,
                 idempotencyScope: idempotencyKey ? idempotencyScope : undefined,
-                paymentExpiresAt: ONLINE_METHODS.includes(normalizedPaymentMethod)
+                paymentExpiresAt: awaitsOnlinePayment
                     ? new Date(Date.now() + PAYMENT_WINDOW_MS)
                     : undefined,
                 statusHistory: [{
@@ -472,11 +495,27 @@ export const placeOrder = asyncHandler(async (req, res) => {
                     to: 'pending',
                     actorRole: userId ? 'user' : 'guest',
                     actorId: userId || undefined,
-                    note: ONLINE_METHODS.includes(normalizedPaymentMethod) ? 'Order placed, waiting for payment' : 'Order placed (cash on delivery)',
+                    note: paidByWallet
+                        ? `Order placed, paid ₹${walletUsed} from wallet`
+                        : awaitsOnlinePayment
+                            ? `Order placed, waiting for payment${walletUsed > 0 ? ` (₹${walletUsed} from wallet)` : ''}`
+                            : 'Order placed (cash on delivery)',
                     at: new Date(),
                 }],
             }], { session });
             order = createdOrder;
+
+            if (walletUsed > 0) {
+                await debitWallet({
+                    userId,
+                    amount: walletUsed,
+                    reason: `Paid for order ${createdOrder.orderId}`,
+                    orderId: createdOrder._id,
+                    orderNumber: createdOrder.orderId,
+                    ref: `order:${createdOrder._id}`,
+                    session,
+                });
+            }
 
             // 7. Deduct stock atomically to prevent oversell under concurrent checkout.
             for (const item of enrichedItems) {
@@ -586,7 +625,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
         // second one, so return the order the first one created instead of an error.
         if (txErr?.code === 11000 && idempotencyKey) {
             const existingOrder = await Order.findOne({ idempotencyScope, idempotencyKey, status: { $ne: 'cancelled' } })
-                .select('orderId total trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails');
+                .select('orderId total walletUsed paymentStatus trackingNumber razorpayOrderId downPaymentAmount paymentMethod emiDetails');
             if (!existingOrder) throw txErr;
             order = existingOrder;
             idempotentReplay = true;
@@ -598,8 +637,8 @@ export const placeOrder = asyncHandler(async (req, res) => {
     }
 
     // Create Razorpay order outside DB transaction so retries never leak duplicate gateway orders
-    if (!idempotentReplay && order && ONLINE_METHODS.includes(normalizedPaymentMethod)) {
-        const paymentAmount = total;
+    if (!idempotentReplay && order && awaitsOnlinePayment) {
+        const paymentAmount = parseFloat((total - walletUsed).toFixed(2));
         try {
             const razorpayOrder = await razorpayInstance.orders.create({
                 amount: Math.round(paymentAmount * 100),
@@ -629,7 +668,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
         clearResponseCache(['products']);
         alertLowStock(stockAlerts);
         // Online orders are announced once the payment is captured.
-        if (!ONLINE_METHODS.includes(order.paymentMethod)) announceNewOrder(order);
+        if (!isAwaitingPayment(order)) announceNewOrder(order);
         emitOrderRealtime(order, { event: 'order_created' });
     }
 
@@ -643,6 +682,8 @@ export const placeOrder = asyncHandler(async (req, res) => {
             {
                 orderId: order.orderId,
                 total: order.total,
+                walletUsed: order.walletUsed || 0,
+                paymentStatus: order.paymentStatus,
                 trackingNumber: order.trackingNumber,
                 razorpayOrderId: order.razorpayOrderId || null,
                 downPaymentAmount: order.downPaymentAmount || 0,
@@ -741,9 +782,11 @@ export const cancelOrder = asyncHandler(async (req, res) => {
         reason: req.body?.reason,
     });
     const refund = (updated.refunds || [])[updated.refunds.length - 1];
-    const message = refund
-        ? `Order cancelled. A refund of Rs.${refund.amount} has been ${refund.status === 'processed' ? 'started' : 'requested'}.`
-        : 'Order cancelled successfully.';
+    const message = !refund
+        ? 'Order cancelled successfully.'
+        : refund.method === 'wallet' && refund.status === 'processed'
+            ? `Order cancelled. Rs.${refund.amount} is back in your wallet.`
+            : `Order cancelled. A refund of Rs.${refund.amount} has been ${refund.status === 'processed' ? 'started' : 'requested'}.`;
     res.status(200).json(new ApiResponse(200, { status: updated.status, paymentStatus: updated.paymentStatus, refund: refund || null }, message));
 });
 

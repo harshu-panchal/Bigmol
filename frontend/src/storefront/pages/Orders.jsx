@@ -718,6 +718,12 @@ const Totals = ({ order }) => {
         <dt className="font-bold text-gray-900">Order Total</dt>
         <dd className="font-bold text-gray-900">{formatPrice(order.total || 0)}</dd>
       </div>
+      {order.walletUsed > 0 && (
+        <div className="flex justify-between gap-2">
+          <dt className="text-gray-500">Paid from wallet</dt>
+          <dd className="font-medium text-gray-900">−{formatPrice(order.walletUsed)}</dd>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2 text-xs text-gray-500 pt-1">
         <dt>Payment</dt>
         <dd className="flex items-center gap-2 font-medium text-gray-800">
@@ -726,7 +732,9 @@ const Totals = ({ order }) => {
               ? 'Cash on Delivery'
               : order.paymentMethod === 'emi'
                 ? `EMI${order.emiDetails?.provider ? ` · ${order.emiDetails.provider}` : ''}`
-                : 'Online payment'}
+                : order.paymentMethod === 'wallet'
+                  ? 'Wallet'
+                  : 'Online payment'}
           </span>
           <span className={cx('px-2 py-0.5 rounded-md border text-[11px] font-semibold', paymentBadge.toneClass)}>
             {paymentBadge.label}
@@ -1114,7 +1122,7 @@ export const OrderDetailPage = () => {
               </div>
             </div>
             <Button size="md" icon={FiCreditCard} loading={paying} onClick={payNow} className="flex-shrink-0">
-              Pay {formatPrice(order.downPaymentAmount || order.total || 0)}
+              Pay {formatPrice(order.downPaymentAmount || (Number(order.total || 0) - Number(order.walletUsed || 0)))}
             </Button>
           </div>
         )}

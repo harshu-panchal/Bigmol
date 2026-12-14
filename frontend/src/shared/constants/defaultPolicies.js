@@ -158,5 +158,5 @@ Customers may request a return within the active return window after delivery fo
 Once a return request is approved, a pickup is scheduled via courier or an assigned Delivery Partner. Hand over the item with OTP verification where required.
 
 4. Refund Processing
-Refunds are initiated once the cancellation is confirmed or the returned item is picked up and verified. Online payments (via Razorpay) are refunded back to the original payment method, subject to standard banking/gateway settlement timelines. For Cash on Delivery orders, eligible refunds are settled as instructed by support/administration.`,
+Refunds are initiated once the cancellation is confirmed or the returned item is picked up and verified. Online payments (via Razorpay) are refunded back to the original payment method, subject to standard banking/gateway settlement timelines. For Cash on Delivery orders, once approved by BigMol, eligible refunds are credited to your BigMol wallet (or settled by bank/UPI where agreed with support) and can be used on your next order. Amounts paid from your wallet are returned to your wallet.`,
 };

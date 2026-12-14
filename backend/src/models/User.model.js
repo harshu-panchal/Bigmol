@@ -32,6 +32,8 @@ const userSchema = new mongoose.Schema(
         passwordResetToken: { type: String, select: false },
         passwordResetExpiry: { type: Date, select: false },
         deliveryOtp: { type: String },
+        // Store credit (COD refunds land here); spent at checkout. Statement: WalletTransaction.
+        walletBalance: { type: Number, default: 0, min: 0 },
     },
     { timestamps: true }
 );

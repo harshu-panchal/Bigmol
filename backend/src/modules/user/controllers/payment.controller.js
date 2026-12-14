@@ -4,7 +4,7 @@ import ApiError from '../../../utils/ApiError.js';
 import Order from '../../../models/Order.model.js';
 import razorpayInstance from '../../../config/razorpay.js';
 import crypto from 'crypto';
-import { recordPaymentCaptured, recordHistory, syncRefundPaymentStatus } from '../../../services/orderLifecycle.service.js';
+import { recordPaymentCaptured, recordHistory, syncRefundPaymentStatus, amountDueOnline } from '../../../services/orderLifecycle.service.js';
 import { emitOrderRealtime } from '../../../services/realtime.service.js';
 
 const sameHexSignature = (provided, expectedHex) => {
@@ -67,9 +67,7 @@ export const verifyPayment = asyncHandler(async (req, res) => {
 
     // A valid signature only proves the payment was authorized. Make sure the money is
     // actually captured, for the right amount, before the order goes to sellers.
-    const expectedPaise = Math.round(
-        (Number(order.downPaymentAmount) > 0 ? Number(order.downPaymentAmount) : Number(order.total || 0)) * 100,
-    );
+    const expectedPaise = Math.round(amountDueOnline(order) * 100);
     let payment = await razorpayInstance.payments.fetch(razorpay_payment_id);
     if (String(payment?.order_id || '') !== String(razorpay_order_id)) {
         throw new ApiError(400, 'Payment does not belong to this order.');
@@ -165,8 +163,7 @@ export const handleWebhook = asyncHandler(async (req, res) => {
 
     if (event === 'payment.captured' || event === 'order.paid') {
         // Legacy orders may carry a down payment; new orders always charge the full total.
-        const expectedCharge =
-            Number(order.downPaymentAmount) > 0 ? Number(order.downPaymentAmount) : Number(order.total || 0);
+        const expectedCharge = amountDueOnline(order);
         const expectedPaise = Math.round(expectedCharge * 100);
         const capturedPaise = Number(payment.amount);
         const currency = String(payment.currency || 'INR').toUpperCase();

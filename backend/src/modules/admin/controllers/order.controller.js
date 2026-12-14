@@ -483,12 +483,19 @@ export const getOrdersNeedingAttention = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, { queues: results }, 'Orders needing attention fetched.'));
 });
 
-// POST /api/admin/orders/:id/refunds/:refundId   body: { action: 'retry' | 'mark_processed', note }
+// POST /api/admin/orders/:id/refunds/:refundId
+// body: { action: 'retry' | 'approve_wallet' | 'mark_processed', note }
+//   approve_wallet: credit a COD refund to the customer's wallet · mark_processed: paid by hand (bank/UPI/cash)
+const REFUND_ACTION_MESSAGES = {
+    retry: 'Refund retried.',
+    approve_wallet: 'Refund credited to the customer’s wallet.',
+    mark_processed: 'Refund marked as paid.',
+};
 export const actOnRefund = asyncHandler(async (req, res) => {
     const { action, note } = req.body || {};
-    if (!['retry', 'mark_processed'].includes(action)) throw new ApiError(400, 'action must be retry or mark_processed.');
+    if (!REFUND_ACTION_MESSAGES[action]) throw new ApiError(400, 'action must be retry, approve_wallet or mark_processed.');
 
-    const order = await Order.findOne(orderLookup(req.params.id));
+    let order = await Order.findOne(orderLookup(req.params.id));
     if (!order) throw new ApiError(404, 'Order not found.');
     const refund = order.refunds.id(req.params.refundId);
     if (!refund) throw new ApiError(404, 'Refund not found.');
@@ -498,11 +505,23 @@ export const actOnRefund = asyncHandler(async (req, res) => {
         await order.save();
         emitOrderRealtime(order, { event: 'refund_updated' });
     } else {
-        if (!order.razorpayPaymentId) throw new ApiError(409, 'No online payment to refund against. Settle it manually and mark it as paid.');
+        const method = refund.method || 'gateway';
+        if (action === 'approve_wallet' && !(method === 'wallet' && refund.needsApproval)) {
+            throw new ApiError(409, 'Only COD refunds waiting for approval can be credited to the wallet.');
+        }
+        if (method === 'manual' || (method === 'wallet' && !order.userId) || (method === 'gateway' && !order.razorpayPaymentId)) {
+            throw new ApiError(409, 'This refund cannot be sent automatically. Settle it manually and mark it as paid.');
+        }
         if (!isRefundActionable(refund)) throw new ApiError(409, 'This refund is currently in progress or already processed.');
-        await processRefunds(order, { only: refund._id });
+        if (action === 'approve_wallet') {
+            recordHistory(order, {
+                scope: 'payment', to: 'refund_approved', role: 'admin', actorId: req.user?.id,
+                note: note || `Approved ₹${refund.amount} wallet credit`,
+            });
+        }
+        order = (await processRefunds(order, { only: refund._id })) || order;
     }
-    res.status(200).json(new ApiResponse(200, order, action === 'retry' ? 'Refund retried.' : 'Refund marked as paid.'));
+    res.status(200).json(new ApiResponse(200, order, REFUND_ACTION_MESSAGES[action]));
 });
 
 // POST /api/admin/orders/:id/settle-emi  body: { note? }

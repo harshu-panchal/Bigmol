@@ -68,7 +68,7 @@ export const payForOrder = async ({ order, user, description = 'Order payment' }
     const orderId = order.orderId || order.id;
     const rzp = new window.Razorpay({
       key,
-      amount: Math.round((order.downPaymentAmount || order.total) * 100),
+      amount: Math.round((order.downPaymentAmount || (Number(order.total || 0) - Number(order.walletUsed || 0))) * 100),
       currency: 'INR',
       name: 'BigMol',
       description,

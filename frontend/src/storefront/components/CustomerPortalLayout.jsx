@@ -11,6 +11,7 @@ import {
   FiLogOut,
   FiChevronRight,
   FiShield,
+  FiCreditCard,
 } from 'react-icons/fi';
 import { useAuthStore } from '../../shared/store/authStore';
 import { useWishlistStore } from '../../shared/store/wishlistStore';
@@ -65,6 +66,15 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
       path: '/wishlist',
       icon: FiHeart,
       badge: wishCount || null,
+    },
+    {
+      key: 'wallet',
+      label: 'Wallet',
+      shortLabel: 'Wallet',
+      subtitle: 'Balance & refund credits',
+      path: '/wallet',
+      icon: FiCreditCard,
+      badge: null,
     },
     {
       key: 'addresses',

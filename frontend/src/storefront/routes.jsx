@@ -42,6 +42,7 @@ const AddressesPage = lazyNamed(loadAccount, 'AddressesPage');
 const NotificationsPage = lazyNamed(loadAccount, 'NotificationsPage');
 const SecurityPage = lazyNamed(loadAccount, 'SecurityPage');
 const WishlistPage = lazyNamed(loadAccount, 'WishlistPage');
+const WalletPage = lazyNamed(loadAccount, 'WalletPage');
 const PolicyPage = lazy(loadPolicy);
 const HelpPage = lazy(loadHelp);
 const ForgotPasswordPage = lazyNamed(loadAuthPages, 'ForgotPasswordPage');
@@ -117,6 +118,7 @@ const storefrontRoutes = (
       <Route path="/profile" element={guard(<AccountPage />)} />
       <Route path="/security" element={guard(<SecurityPage />)} />
       <Route path="/addresses" element={guard(<AddressesPage />)} />
+      <Route path="/wallet" element={guard(<WalletPage />)} />
       <Route path="/notifications" element={guard(<NotificationsPage />)} />
     </Route>
     <Route element={<AuthLayout />}>

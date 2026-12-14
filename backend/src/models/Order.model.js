@@ -122,6 +122,11 @@ const refundSchema = new mongoose.Schema({
     amount: { type: Number, required: true },
     reason: String,
     vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
+    // gateway: back through Razorpay · wallet: credited to the customer's wallet · manual: admin pays by bank/UPI.
+    // Entries saved before wallets existed have no method and are treated as gateway.
+    method: { type: String, enum: ['gateway', 'wallet', 'manual'] },
+    // Wallet credit for COD cash: waits for an admin to approve it (or pay by hand instead).
+    needsApproval: { type: Boolean, default: undefined },
     // pending: needs manual action · processing: gateway request in flight · processed: refund created · failed: retryable
     status: { type: String, enum: ['pending', 'processing', 'processed', 'failed'], default: 'pending' },
     processingStartedAt: Date,
@@ -165,7 +170,9 @@ const orderSchema = new mongoose.Schema(
         tax: { type: Number, default: 0 },
         discount: { type: Number, default: 0 },
         total: { type: Number, default: 0 },
-        
+        // Part of `total` paid from the customer's wallet; the rest is charged online.
+        walletUsed: { type: Number, default: 0 },
+
         // Razorpay & EMI Specific
         razorpayOrderId: { type: String, index: true },
         razorpayPaymentId: { type: String },

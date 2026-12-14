@@ -170,7 +170,7 @@ const OrderDetail = () => {
     try {
       await actOnOrderRefund(id, refundId, action);
       await loadOrder();
-      toast.success(action === 'retry' ? 'Refund retried' : 'Refund marked paid');
+      toast.success({ retry: 'Refund retried', approve_wallet: 'Credited to customer wallet' }[action] || 'Refund marked paid');
     } catch {
       // api.js shows the error
     } finally {
@@ -488,40 +488,65 @@ const OrderDetail = () => {
             <div className="bg-white rounded-lg p-4 shadow-sm border border-gray-200">
               <h2 className="text-sm font-bold text-gray-800 mb-3">Refunds</h2>
               <div className="divide-y divide-gray-100">
-                {refunds.map((r) => (
-                  <div key={r._id} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-gray-800">
-                        {formatCurrency(r.amount)} <Badge variant={r.status === 'processed' ? 'delivered' : r.status === 'failed' ? 'cancelled' : 'pending'}>{r.status}</Badge>
-                      </p>
-                      <p className="text-xs text-gray-500">{r.reason}{r.razorpayRefundId ? ` · ${r.razorpayRefundId}` : ''}</p>
-                      {r.error && <p className="text-xs text-red-600">{r.error}</p>}
-                      {r.status === 'pending' && !order.razorpayPaymentId && (
-                        <p className="text-xs text-gray-500">No gateway payment on file. Pay it back by hand, then mark it paid.</p>
+                {refunds.map((r) => {
+                  const method = r.method || 'gateway';
+                  const awaitingApproval = method === 'wallet' && r.needsApproval && r.status !== 'processed';
+                  const canRetry = (method === 'gateway' && order.razorpayPaymentId) || (method === 'wallet' && !r.needsApproval);
+                  return (
+                    <div key={r._id} className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-800">
+                          {formatCurrency(r.amount)}{' '}
+                          <Badge variant={r.status === 'processed' ? 'delivered' : r.status === 'failed' ? 'cancelled' : 'pending'}>
+                            {awaitingApproval && r.status === 'pending' ? 'awaiting approval' : r.status}
+                          </Badge>{' '}
+                          <span className="text-xs font-normal text-gray-500">
+                            {{ gateway: 'to original payment', wallet: 'to customer wallet', manual: 'paid by hand' }[method]}
+                          </span>
+                        </p>
+                        <p className="text-xs text-gray-500">{r.reason}{r.razorpayRefundId ? ` · ${r.razorpayRefundId}` : ''}</p>
+                        {r.error && <p className="text-xs text-red-600">{r.error}</p>}
+                        {awaitingApproval && (
+                          <p className="text-xs text-gray-500">Cash on delivery refund. Credit it to the customer’s wallet, or pay it back by hand and mark it paid.</p>
+                        )}
+                        {r.status === 'pending' && ((method === 'gateway' && !order.razorpayPaymentId) || method === 'manual') && (
+                          <p className="text-xs text-gray-500">No gateway payment on file. Pay it back by hand, then mark it paid.</p>
+                        )}
+                      </div>
+                      {r.status !== 'processed' && (
+                        <div className="flex gap-2 flex-shrink-0">
+                          {awaitingApproval && (
+                            <button
+                              onClick={() => handleRefund(r._id, 'approve_wallet')}
+                              disabled={!!refundBusy}
+                              className="px-3 py-1.5 rounded-lg bg-primary-600 text-white text-xs font-semibold disabled:opacity-50"
+                            >
+                              Credit to wallet
+                            </button>
+                          )}
+                          {canRetry && (
+                            <button
+                              onClick={() => handleRefund(r._id, 'retry')}
+                              disabled={!!refundBusy}
+                              className="px-3 py-1.5 rounded-lg bg-primary-600 text-white text-xs font-semibold disabled:opacity-50"
+                            >
+                              Retry refund
+                            </button>
+                          )}
+                          {(method !== 'wallet' || awaitingApproval) && (
+                            <button
+                              onClick={() => handleRefund(r._id, 'mark_processed')}
+                              disabled={!!refundBusy}
+                              className="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 text-xs font-semibold disabled:opacity-50"
+                            >
+                              {awaitingApproval ? 'Paid by hand' : 'Mark as paid'}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
-                    {r.status !== 'processed' && (
-                      <div className="flex gap-2 flex-shrink-0">
-                        {order.razorpayPaymentId && (
-                          <button
-                            onClick={() => handleRefund(r._id, 'retry')}
-                            disabled={!!refundBusy}
-                            className="px-3 py-1.5 rounded-lg bg-primary-600 text-white text-xs font-semibold disabled:opacity-50"
-                          >
-                            Retry refund
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleRefund(r._id, 'mark_processed')}
-                          disabled={!!refundBusy}
-                          className="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 text-xs font-semibold disabled:opacity-50"
-                        >
-                          Mark as paid
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -661,6 +686,12 @@ const OrderDetail = () => {
                 <span className="font-bold text-gray-800">Total</span>
                 <span className="font-bold text-lg text-gray-800">{formatCurrency(order.total)}</span>
               </div>
+              {order.walletUsed > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600">Paid from wallet</span>
+                  <span className="font-semibold">{formatCurrency(order.walletUsed)}</span>
+                </div>
+              )}
             </div>
           </div>
 

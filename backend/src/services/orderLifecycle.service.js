@@ -22,6 +22,7 @@ import { sendEmail } from './email.service.js';
 import { createNotification } from './notification.service.js';
 import { shiprocket } from './shiprocket.service.js';
 import { getSettings } from './settings.service.js';
+import { creditWallet } from './wallet.service.js';
 import { resolveOrderItemVariantKey, getActualStockKey } from '../utils/variantStock.js';
 import { clearResponseCache } from '../middlewares/responseCache.js';
 import { emitOrderRealtime } from './realtime.service.js';
@@ -245,14 +246,39 @@ export const adjustCommissionsForReturn = async (order, request, session = null)
 
 /* ---------------- Refunds ---------------- */
 
-/** Money actually collected online for this order. */
-const capturedAmount = (order) => {
+/** What Razorpay should charge: the order total less any wallet spend (legacy EMI orders: the down payment). */
+export const amountDueOnline = (order) => (
+    Number(order.downPaymentAmount) > 0
+        ? round2(order.downPaymentAmount)
+        : round2(Math.max(0, Number(order.total || 0) - Number(order.walletUsed || 0)))
+);
+
+/** Money actually collected through Razorpay for this order. */
+const gatewayCaptured = (order) => {
     if (!['paid', 'partially_paid', 'partially_refunded', 'refunded'].includes(order.paymentStatus)) return 0;
-    if (!isOnlinePayment(order)) return 0; // COD cash is handled through the returns flow
-    return round2(order.downPaymentAmount > 0 ? order.downPaymentAmount : order.total);
+    if (!isOnlinePayment(order) || order.paymentMethod === 'wallet') return 0;
+    return amountDueOnline(order);
 };
 
-const refundedSoFar = (order) => round2((order.refunds || []).reduce((sum, r) => sum + Number(r.amount || 0), 0));
+/** Cash a rider has collected so far on a COD order (only delivered parts are paid). */
+const codCashCollected = (order) => {
+    if (!isCodOrder(order)) return 0;
+    const groups = order.vendorItems || [];
+    if (!groups.length) return ['delivered', 'returned'].includes(order.status) ? round2(order.total) : 0;
+    const amounts = computeVendorCodAmounts(order);
+    return round2(groups.filter((g) => g.status === 'delivered').reduce((s, g) => s + Number(amounts.get(String(g.vendorId)) || 0), 0));
+};
+
+/** Paid before delivery (online + wallet): this is spread across every seller's part. */
+const prepaidAmount = (order) => round2(gatewayCaptured(order) + Number(order.walletUsed || 0));
+
+/** Everything the customer has paid so far, however they paid it. */
+const paidAmount = (order) => round2(prepaidAmount(order) + codCashCollected(order));
+
+const refundMethod = (r) => r.method || 'gateway';
+const refundedSoFar = (order, method) => round2(
+    (order.refunds || []).filter((r) => !method || refundMethod(r) === method).reduce((sum, r) => sum + Number(r.amount || 0), 0),
+);
 
 /** True when GST was added on top of prices (total exceeds subtotal − discount + fees). */
 const taxAddedOnTop = (order) => {
@@ -281,19 +307,49 @@ export const vendorGroupValue = (order, group) => {
     return Math.max(0, sub - discountShare + Number(group.shipping || 0) + Number(group.codCharge || 0) + taxShare);
 };
 
-/** What one seller's part is worth out of what the customer paid. */
+/** What one seller's part is worth out of what the customer paid up front (cash on delivery isn't paid yet). */
 const vendorGroupShare = (order, group) => {
     const whole = Number(order.total || 0);
-    return round2(whole > 0 ? (vendorGroupValue(order, group) * capturedAmount(order)) / whole : 0);
+    return round2(whole > 0 ? (vendorGroupValue(order, group) * prepaidAmount(order)) / whole : 0);
 };
 
-/** Adds a refund entry (capped at what is still refundable). Caller saves. */
+/**
+ * Adds refund entries (capped at what is still refundable). Caller saves. In order:
+ *  1. online money goes back to the card/UPI (automatic);
+ *  2. money spent from the wallet goes back to the wallet (automatic);
+ *  3. COD cash becomes wallet credit that an admin approves, or pays by hand instead
+ *     (guest orders have no wallet, so it is a manual refund).
+ * Returns the entries added.
+ */
 export const queueRefund = (order, { amount, reason, vendorId, role } = {}) => {
-    const remaining = round2(capturedAmount(order) - refundedSoFar(order));
-    const value = round2(Math.min(amount ?? remaining, remaining));
-    if (value <= 0) return null;
-    order.refunds.push({ amount: value, reason, vendorId: toObjectId(vendorId), initiatedBy: role, status: 'pending' });
-    return order.refunds[order.refunds.length - 1];
+    const remaining = round2(paidAmount(order) - refundedSoFar(order));
+    let value = round2(Math.min(amount ?? remaining, remaining));
+    if (value <= 0) return [];
+    const added = [];
+    const push = (method, amt, extra = {}) => {
+        order.refunds.push({ amount: amt, method, reason, vendorId: toObjectId(vendorId), initiatedBy: role, status: 'pending', ...extra });
+        added.push(order.refunds[order.refunds.length - 1]);
+    };
+    const take = (left) => {
+        const amt = round2(Math.min(value, Math.max(0, left)));
+        value = round2(value - amt);
+        return amt;
+    };
+
+    const toGateway = take(gatewayCaptured(order) - refundedSoFar(order, 'gateway'));
+    if (toGateway > 0) push('gateway', toGateway);
+
+    const walletSpendReturned = (order.refunds || [])
+        .filter((r) => refundMethod(r) === 'wallet' && !r.needsApproval)
+        .reduce((s, r) => s + Number(r.amount || 0), 0);
+    const toWallet = take(Number(order.walletUsed || 0) - walletSpendReturned);
+    if (toWallet > 0) push('wallet', toWallet);
+
+    if (value > 0) {
+        if (order.userId) push('wallet', value, { needsApproval: true });
+        else push('manual', value);
+    }
+    return added;
 };
 
 export const syncRefundPaymentStatus = (order) => {
@@ -301,7 +357,7 @@ export const syncRefundPaymentStatus = (order) => {
         (order.refunds || []).filter((r) => r.status === 'processed').reduce((s, r) => s + Number(r.amount || 0), 0),
     );
     if (processed <= 0) return;
-    const next = processed >= capturedAmount(order) ? 'refunded' : 'partially_refunded';
+    const next = processed >= paidAmount(order) ? 'refunded' : 'partially_refunded';
     if (order.paymentStatus !== next) {
         recordHistory(order, { scope: 'payment', from: order.paymentStatus, to: next, role: 'system', note: `Refunded ₹${processed}` });
         order.paymentStatus = next;
@@ -316,8 +372,10 @@ const findGatewayRefund = async (paymentId, refundId) => {
 };
 
 /**
- * Sends pending/stale-processing refunds (and, when an admin asks, a failed one) to Razorpay and saves the order.
- * Refunds with no gateway payment id stay `pending` for an admin to settle by hand.
+ * Sends pending/stale-processing refunds (and, when an admin asks, a failed one) to Razorpay
+ * or the customer's wallet, and saves the order.
+ * Manual refunds, gateway refunds with no payment id, and COD wallet credit awaiting approval
+ * stay `pending` for an admin.
  */
 export const processRefunds = async (order, { only } = {}) => {
     // Save any newly pushed subdocuments or order status changes first so refund _ids exist in MongoDB.
@@ -330,9 +388,13 @@ export const processRefunds = async (order, { only } = {}) => {
         (r) =>
             isRefundActionable(r, nowMs) &&
             (!only || String(r._id) === String(only)) &&
-            (only || String(r.status || 'pending') !== 'failed'),
+            (only || String(r.status || 'pending') !== 'failed') &&
+            (refundMethod(r) === 'wallet'
+                // Wallet credit for COD cash only goes out when an admin approves that entry (`only`).
+                ? Boolean(order.userId) && (!r.needsApproval || Boolean(only))
+                : refundMethod(r) === 'gateway' && Boolean(order.razorpayPaymentId)),
     );
-    if (targets.length && order.razorpayPaymentId) {
+    if (targets.length) {
         const staleBefore = new Date(nowMs - STALE_REFUND_PROCESSING_MS);
         for (const refund of targets) {
             // Atomically claim the refund slot so concurrent webhooks/admins never trigger two gateway refunds.
@@ -363,20 +425,34 @@ export const processRefunds = async (order, { only } = {}) => {
             if (!claimed) continue;
 
             try {
-                // Retrying (failed / stale processing)? Ask Razorpay first whether this refund
-                // already went through, so a timed-out call is never refunded twice.
-                const isRetry = String(refund.status || 'pending') !== 'pending';
-                const existing = isRetry ? await findGatewayRefund(order.razorpayPaymentId, refund._id) : null;
-                const result =
-                    existing ||
-                    (await razorpayInstance.payments.refund(order.razorpayPaymentId, {
-                        amount: Math.round(Number(refund.amount) * 100),
-                        notes: {
-                            orderId: String(order.orderId),
-                            refundRef: String(refund._id),
-                            reason: String(refund.reason || '').slice(0, 250),
-                        },
-                    }));
+                let result;
+                if (refundMethod(refund) === 'wallet') {
+                    // Keyed by the refund entry, so a retry never credits twice.
+                    await creditWallet({
+                        userId: order.userId,
+                        amount: refund.amount,
+                        reason: `Refund for order ${order.orderId}${refund.reason ? ` · ${refund.reason}` : ''}`.slice(0, 300),
+                        orderId: order._id,
+                        orderNumber: order.orderId,
+                        ref: `refund:${refund._id}`,
+                    });
+                    result = {};
+                } else {
+                    // Retrying (failed / stale processing)? Ask Razorpay first whether this refund
+                    // already went through, so a timed-out call is never refunded twice.
+                    const isRetry = String(refund.status || 'pending') !== 'pending';
+                    const existing = isRetry ? await findGatewayRefund(order.razorpayPaymentId, refund._id) : null;
+                    result =
+                        existing ||
+                        (await razorpayInstance.payments.refund(order.razorpayPaymentId, {
+                            amount: Math.round(Number(refund.amount) * 100),
+                            notes: {
+                                orderId: String(order.orderId),
+                                refundRef: String(refund._id),
+                                reason: String(refund.reason || '').slice(0, 250),
+                            },
+                        }));
+                }
                 refund.status = 'processed';
                 refund.razorpayRefundId = result?.id;
                 refund.processedAt = new Date();
@@ -432,6 +508,12 @@ export const markRefundProcessed = (order, refundId, { actorId, note } = {}) => 
     const refund = order.refunds.id(refundId);
     if (!refund) throw new ApiError(404, 'Refund not found.');
     if (refund.status === 'processed') return refund;
+    // Paid by hand instead of as wallet credit: record it as a manual refund.
+    if (refundMethod(refund) === 'wallet') {
+        if (!refund.needsApproval) throw new ApiError(409, 'This refund goes back to the customer’s wallet. Retry it instead.');
+        refund.method = 'manual';
+        refund.needsApproval = undefined;
+    }
     refund.status = 'processed';
     refund.processedAt = new Date();
     refund.processingStartedAt = undefined;
@@ -567,10 +649,10 @@ export const noteReturnApproved = async (request, { role, actorId, note } = {}) 
 export const completeReturn = async (request, { role, actorId, claim } = {}) => {
     // The status claim, restock, commission change, refund entry and order update all
     // commit together, so a crash part-way never leaves a "completed" return without a refund.
-    let refund = null;
+    let refunds = [];
     let claimed = null;
     const order = await runInTransaction(async (session) => {
-        refund = null;
+        refunds = [];
         claimed = null;
         if (claim) {
             const ReturnRequestModel = mongoose.model('ReturnRequest');
@@ -579,17 +661,20 @@ export const completeReturn = async (request, { role, actorId, claim } = {}) => 
         }
         const doc = await Order.findById(request.orderId?._id || request.orderId).session(session);
         if (!doc || doc.isDeleted) return null;
-        await applyReturnToOrder(doc, request, { role, actorId, session, onRefund: (r) => { refund = r; } });
+        await applyReturnToOrder(doc, request, { role, actorId, session, onRefund: (r) => { refunds = r; } });
         await doc.save({ session });
         return doc;
     });
     if (!order) return { refundStatus: request.refundStatus, claimed };
 
-    const savedOrder = await processRefunds(order); // online refunds go to Razorpay here, after the commit
+    // Online refunds go to Razorpay and wallet refunds are credited here, after the commit.
+    const savedOrder = await processRefunds(order);
     emitOrderRealtime(savedOrder || order, { event: 'return_completed', vendorId: String(request.vendorId || '') });
-    if (!refund) return { refundStatus: request.refundStatus || 'pending', claimed };
-    const saved = savedOrder?.refunds?.id(refund._id);
-    const refundStatus = saved?.status === 'processed' ? 'processed' : saved?.status === 'failed' ? 'failed' : 'pending';
+    if (!refunds.length) return { refundStatus: request.refundStatus || 'pending', claimed };
+    const statuses = refunds.map((r) => savedOrder?.refunds?.id(r._id)?.status);
+    const refundStatus = statuses.some((s) => s === 'failed')
+        ? 'failed'
+        : statuses.every((s) => s === 'processed') ? 'processed' : 'pending';
     return { refundStatus, claimed };
 };
 
@@ -610,20 +695,23 @@ const applyReturnToOrder = async (order, request, { role, actorId, session, onRe
     await restockItems(restock, session);
     await adjustCommissionsForReturn(order, request, session);
 
-    const refund = queueRefund(order, {
+    const refunds = queueRefund(order, {
         amount: Number(request.refundAmount || 0) || undefined,
         reason: `Return ${String(request._id).slice(-6)}`,
         vendorId,
         role,
     });
-    onRefund(refund);
+    onRefund(refunds);
+    const refundNote = refunds
+        .map((r) => `₹${r.amount} ${r.needsApproval ? 'to wallet (awaiting admin approval)' : r.method === 'wallet' ? 'to wallet' : r.method === 'manual' ? 'to pay by bank/UPI' : 'to original payment'}`)
+        .join(' + ');
     recordHistory(order, {
         scope: 'vendor',
         to: 'return_completed',
         vendorId,
         role,
         actorId,
-        note: refund ? `Return received — refund of ₹${refund.amount} started` : 'Return received',
+        note: refundNote ? `Return received — refund of ${refundNote} started` : 'Return received',
     });
 
     const ReturnRequest = mongoose.model('ReturnRequest');
@@ -667,11 +755,7 @@ const applyReturnToOrder = async (order, request, { role, actorId, session, onRe
     if (allVendorsReturned && !['cancelled', 'returned'].includes(order.status)) {
         recordHistory(order, { from: order.status, to: 'returned', role, actorId, note: 'All items returned' });
         order.status = 'returned';
-        if (!isOnlinePayment(order) && order.paymentStatus === 'paid') {
-            // COD cash goes back outside the gateway; mark it so admin settles it.
-            recordHistory(order, { scope: 'payment', from: 'paid', to: 'refunded', role, actorId, note: 'COD return — refund the customer by bank/UPI' });
-            order.paymentStatus = 'refunded';
-        }
+        // COD cash comes back as wallet credit (or a manual refund on guest orders) through the refund entries above.
     }
 
 };
@@ -839,7 +923,8 @@ const enterOrderStatus = (order, next) => {
     }
     if (next === 'delivered') {
         order.deliveredAt = new Date();
-        if (['cod', 'cash'].includes(order.paymentMethod) && order.paymentStatus !== 'paid') {
+        // Only from pending: an earlier part's return may already have it at partially_refunded.
+        if (['cod', 'cash'].includes(order.paymentMethod) && ['pending', 'failed'].includes(order.paymentStatus || 'pending')) {
             recordHistory(order, { scope: 'payment', from: order.paymentStatus, to: 'paid', role: 'system', note: 'Cash collected on delivery' });
             order.paymentStatus = 'paid';
         }

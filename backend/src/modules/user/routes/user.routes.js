@@ -8,6 +8,7 @@ import * as notificationController from '../controllers/notification.controller.
 import * as paymentController from '../controllers/payment.controller.js';
 import * as chatController from '../controllers/chat.controller.js';
 import * as supportController from '../controllers/support.controller.js';
+import * as walletController from '../controllers/wallet.controller.js';
 import { authenticate } from '../../../middlewares/authenticate.js';
 import { authorize, enforceAccountStatus } from '../../../middlewares/authorize.js';
 import { authLimiter, orderLimiter, otpLimiter, paymentLimiter } from '../../../middlewares/rateLimiter.js';
@@ -70,6 +71,7 @@ router.get('/reviews/eligibility/:productId', ...customerAuth, reviewController.
 router.post('/reviews/:id/helpful', ...customerAuth, reviewController.voteHelpful);
 
 // Order routes
+router.get('/wallet', ...customerAuth, walletController.getWallet);
 router.post('/orders', ...customerAuth, orderLimiter, validate(placeOrderSchema), orderController.placeOrder);
 router.get('/orders', ...customerAuth, orderController.getUserOrders);
 router.get('/orders/:id', ...customerAuth, orderController.getOrderDetail);

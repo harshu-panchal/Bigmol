@@ -51,6 +51,7 @@ const buildIdempotencyKey = (payload, userId = null) => {
     shippingOption: payload?.shippingOption || "standard",
     emiDetails: payload?.emiDetails || null,
     downPaymentAmount: payload?.downPaymentAmount ?? null,
+    useWallet: Boolean(payload?.useWallet),
   });
 
   if (
@@ -135,6 +136,7 @@ export const useOrderStore = create(
               installment: Number(orderData.emiDetails.installment || 0),
             } : undefined,
             downPaymentAmount: Number(orderData.downPaymentAmount || 0),
+            useWallet: Boolean(orderData.useWallet),
           };
 
           const idempotencyKey = buildIdempotencyKey(payload, orderData.userId);

@@ -134,9 +134,21 @@ const Checkout = () => {
   const [applying, setApplying] = useState(false);
 
   const { payment, orders: orderRules, features, tax: taxSettings } = useStoreSettings((st) => st.settings);
+  const [useWallet, setUseWallet] = useState(false);
+  const { data: wallet } = useQuery({
+    queryKey: ['wallet'],
+    enabled: isAuthenticated,
+    queryFn: async () => unwrap(await api.get('/user/wallet', { params: { limit: 1 }, silent: true })),
+    staleTime: 30 * 1000,
+  });
+  const walletBalance = Number(wallet?.balance || 0);
+  const onlineOn = payment.onlineEnabled !== false;
+  // Wallet balance is spent first and the rest is paid online, so it needs online payments switched on.
+  const walletUsable = walletBalance > 0 && onlineOn;
   const methods = useMemo(
-    () => PAYMENT_METHODS.filter((m) => payment[{ online: 'onlineEnabled', cod: 'codEnabled', emi: 'emiEnabled' }[m.id]] !== false),
-    [payment],
+    () => PAYMENT_METHODS.filter((m) => payment[{ online: 'onlineEnabled', cod: 'codEnabled', emi: 'emiEnabled' }[m.id]] !== false)
+      .filter((m) => !useWallet || m.id === 'online'),
+    [payment, useWallet],
   );
   const couponsOn = features.couponCodesEnabled !== false;
   const [paymentMethod, setPaymentMethod] = useState('online');
@@ -175,6 +187,11 @@ const Checkout = () => {
   const shipping = Number(quote?.shipping || 0);
   const codCharge = paymentMethod === 'cod' ? Number(quote?.codChargeIfCod || 0) : 0;
   const total = Math.round((subtotal + shipping + codCharge + taxAdded - discount) * 100) / 100;
+  // Same rule as the server: Razorpay can't charge under ₹1, so leave at least that much to pay online.
+  const walletRaw = useWallet && walletUsable ? Math.floor(Math.min(walletBalance, total) * 100) / 100 : 0;
+  const walletApplied = total - walletRaw > 0 && total - walletRaw < 1 ? Math.max(0, Math.floor((total - 1) * 100) / 100) : walletRaw;
+  const payNow = Math.round((total - walletApplied) * 100) / 100;
+  const walletCoversAll = walletApplied > 0 && payNow <= 0;
   const undeliverable = quote && quote.deliverable === false ? quote.undeliverable || [] : [];
   const codBlocked = paymentMethod === 'cod' && quote && quote.codAllowed === false;
   const minimumOrder = Number(orderRules.minimumOrderValue || 0);
@@ -318,6 +335,7 @@ const Checkout = () => {
         totalAmount: Number(total || 0),
         shippingOption,
         couponCode: appliedCoupon?.code,
+        useWallet: walletApplied > 0,
         emiDetails:
           paymentMethod === 'emi'
             ? { provider: String(emiProvider || '').toLowerCase(), tenure: Number(emiTenure || 0), installment: Number(installment || 0) }
@@ -325,7 +343,7 @@ const Checkout = () => {
       });
 
       const orderId = order.orderId || order.id;
-      if (paymentMethod === 'cod') {
+      if (paymentMethod === 'cod' || order.paymentStatus === 'paid') {
         clearCart();
         navigate(`/order-confirmation/${orderId}`);
         return;
@@ -371,7 +389,9 @@ const Checkout = () => {
   }
 
   const payLabel =
-    paymentMethod === 'cod' ? 'Place order' : paymentMethod === 'emi' && downPayment ? `Pay ${formatPrice(downPayment)} now` : `Pay ${formatPrice(total)}`;
+    paymentMethod === 'cod' || walletCoversAll
+      ? 'Place order'
+      : paymentMethod === 'emi' && downPayment ? `Pay ${formatPrice(downPayment)} now` : `Pay ${formatPrice(payNow)}`;
 
   const blockReason = !shippingAddress?.address
     ? 'Select or add a delivery address to place your order.'
@@ -407,6 +427,12 @@ const Checkout = () => {
           <dt className="font-semibold text-gray-900">Total</dt>
           <dd className="font-semibold text-gray-900">{formatPrice(total)}</dd>
         </div>
+        {walletApplied > 0 && (
+          <>
+            <div className="flex justify-between gap-2"><dt className="text-gray-600">From wallet</dt><dd className="text-success-600">−{formatPrice(walletApplied)}</dd></div>
+            <div className="flex justify-between gap-2 font-semibold"><dt className="text-gray-900">To pay</dt><dd className="text-gray-900">{formatPrice(payNow)}</dd></div>
+          </>
+        )}
         {paymentMethod === 'emi' && (
           <p className="text-[13px] text-gray-500 pt-1">
             {downPayment ? `${formatPrice(downPayment)} now, then ` : ''}
@@ -531,6 +557,31 @@ const Checkout = () => {
             </Step>
 
             <Step n={3} title="Payment" done={Boolean(paymentMethod)}>
+              {walletUsable && (
+                <label
+                  className={cx(
+                    'flex items-center gap-3 sm:gap-4 p-3.5 sm:p-4 mb-3 rounded-xl border cursor-pointer transition-colors min-w-0 focus-within:ring-2 focus-within:ring-primary-600 focus-within:ring-offset-1',
+                    useWallet ? 'border-gray-900 bg-gray-50' : 'border-gray-200 hover:border-gray-300',
+                  )}
+                >
+                  <input type="checkbox" className="sr-only" checked={useWallet} onChange={(e) => setUseWallet(e.target.checked)} />
+                  <span className={cx('w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0', useWallet ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-400')}>
+                    {useWallet && <FiCheck className="w-3.5 h-3.5" aria-hidden />}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm sm:text-[15px] font-medium text-gray-900">Use wallet balance</span>
+                    <span className="block text-xs sm:text-[13px] text-gray-600 mt-0.5">
+                      {formatPrice(walletBalance)} available
+                      {useWallet && !walletCoversAll ? ` · pay the remaining ${formatPrice(payNow)} online` : ''}
+                      {useWallet && walletCoversAll ? ' · covers this whole order' : ''}
+                    </span>
+                  </span>
+                </label>
+              )}
+              {walletCoversAll ? (
+                <p className="text-sm text-gray-600">Nothing more to pay. Your wallet covers this order.</p>
+              ) : (
+              <>
               <div className="space-y-2" role="radiogroup" aria-label="Payment method">
                 {methods.length === 0 && <p className="text-sm text-gray-500">No payment methods are available right now.</p>}
                 {methods.map((m) => (
@@ -546,6 +597,9 @@ const Checkout = () => {
                   />
                 ))}
               </div>
+              {useWallet && (
+                <p className="mt-2 text-xs text-gray-500">Wallet balance can be combined with Pay now only.</p>
+              )}
               {codBlocked && (
                 <p className="mt-3 text-[13px] text-discount-600 break-words">{quote.codReasons?.[0] || 'Cash on delivery is not available for this order.'} Choose another payment method.</p>
               )}
@@ -576,6 +630,8 @@ const Checkout = () => {
                     </div>
                   </div>
                 </div>
+              )}
+              </>
               )}
             </Step>
 
@@ -636,8 +692,8 @@ const Checkout = () => {
       {/* Mobile & tablet pay bar */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-gray-200 px-4 sm:px-6 pt-2.5 flex items-center gap-3" style={{ paddingBottom: 'calc(10px + env(safe-area-inset-bottom, 0px))' }}>
         <div className="flex-shrink-0">
-          <p className="text-[11px] text-gray-500">Total</p>
-          <p className="text-lg font-bold text-gray-900 tabular-nums">{formatPrice(total)}</p>
+          <p className="text-[11px] text-gray-500">{walletApplied > 0 ? 'To pay' : 'Total'}</p>
+          <p className="text-lg font-bold text-gray-900 tabular-nums">{formatPrice(walletApplied > 0 ? payNow : total)}</p>
         </div>
         <Button
           size="lg"

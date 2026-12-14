@@ -42,6 +42,9 @@ import { AddressForm, AddressSummary, EMPTY_ADDRESS, OrderStamp, validateAddress
 import { Button, EmptyState, IconButton, Input, PortalHeading, Sheet, Skeleton, cx } from '../ui';
 import { useFeature } from '../lib/storeSettings';
 import CustomerPortalLayout from '../components/CustomerPortalLayout';
+import { useQuery } from '@tanstack/react-query';
+import api from '../../shared/utils/api';
+import { unwrap } from '../lib/catalog';
 
 const copyText = (text, label) => {
   if (!text) return false;
@@ -195,6 +198,13 @@ export const AccountPage = () => {
       icon: FiRotateCcw,
       to: '/orders?tab=returned',
       badge: returnedCount > 0 ? returnedCount : null,
+    },
+    {
+      key: 'wallet',
+      label: 'Wallet',
+      subtitle: 'Balance & refund credits',
+      icon: FiCreditCard,
+      to: '/wallet',
     },
     {
       key: 'edit-profile',
@@ -976,6 +986,80 @@ export const AddressesPage = () => {
 };
 
 /* ---------------- Wishlist Page ---------------- */
+
+/* ---------------- Wallet ---------------- */
+
+export const WalletPage = () => {
+  const [page, setPage] = useState(1);
+  const { data, isLoading } = useQuery({
+    queryKey: ['wallet', page],
+    queryFn: async () => unwrap(await api.get('/user/wallet', { params: { page, limit: 20 } })),
+    placeholderData: (prev) => prev,
+  });
+  const transactions = data?.transactions || [];
+  const pages = Number(data?.pagination?.pages || 1);
+
+  return (
+    <CustomerPortalLayout activeKey="wallet" pageTitle="Wallet">
+      <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-gray-200/90 space-y-5">
+        <div className="pb-4 border-b border-gray-100">
+          <PortalHeading className="text-lg sm:text-xl font-bold text-gray-900">Wallet</PortalHeading>
+          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">Refunds for cash on delivery orders are added here. Use it at checkout.</p>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="rounded-2xl border border-gray-200 p-4">
+            <p className="text-xs text-gray-500">Available balance</p>
+            {isLoading && !data ? (
+              <Skeleton className="h-8 w-32 mt-1 rounded-lg" />
+            ) : (
+              <p className="text-2xl font-bold text-gray-900 tabular-nums mt-0.5">{formatPrice(data?.balance || 0)}</p>
+            )}
+          </div>
+          {Number(data?.pendingCredit || 0) > 0 && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+              <p className="text-xs text-amber-800">Refund being reviewed</p>
+              <p className="text-2xl font-bold text-amber-900 tabular-nums mt-0.5">{formatPrice(data.pendingCredit)}</p>
+              <p className="text-xs text-amber-800 mt-1">Added to your wallet once approved.</p>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900 mb-2">History</h3>
+          {isLoading && !data ? (
+            <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
+          ) : !transactions.length ? (
+            <p className="text-sm text-gray-500 py-6 text-center">No wallet activity yet.</p>
+          ) : (
+            <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200">
+              {transactions.map((t) => (
+                <li key={t.id} className="px-4 py-3 flex items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-sm text-gray-900 break-words">{t.reason || (t.type === 'credit' ? 'Credit' : 'Payment')}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      {formatDate(t.date)}
+                      {t.orderId ? <> · <Link to={`/orders/${t.orderId}`} className="hover:text-primary-700 hover:underline">{t.orderId}</Link></> : null}
+                    </p>
+                  </div>
+                  <span className={cx('text-sm font-semibold tabular-nums flex-shrink-0', t.type === 'credit' ? 'text-success-600' : 'text-gray-900')}>
+                    {t.type === 'credit' ? '+' : '−'}{formatPrice(t.amount)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {pages > 1 && (
+            <div className="flex justify-center gap-2 mt-4">
+              <Button variant="outlined" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+              <Button variant="outlined" size="sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</Button>
+            </div>
+          )}
+        </div>
+      </div>
+    </CustomerPortalLayout>
+  );
+};
 
 export const WishlistPage = () => {
   const navigate = useNavigate();
