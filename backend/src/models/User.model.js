@@ -11,8 +11,10 @@ const userSchema = new mongoose.Schema(
         }],
         name: { type: String, required: true, trim: true },
         email: { type: String, required: true, unique: true, lowercase: true, index: true },
-        password: { type: String, required: true, select: false },
+        // Customers who signed up with a mobile code have no password.
+        password: { type: String, required() { return !this.isPhoneVerified; }, select: false },
         phone: { type: String, trim: true },
+        isPhoneVerified: { type: Boolean, default: false },
         avatar: { type: String }, // Cloudinary URL
         role: { type: String, enum: ['customer', 'delivery'], default: 'customer', index: true },
         isVerified: { type: Boolean, default: false },
@@ -40,10 +42,15 @@ const userSchema = new mongoose.Schema(
 
 userSchema.index({ role: 1, isActive: 1, createdAt: -1 });
 userSchema.index({ phone: 1 });
+// One account per confirmed mobile number (older accounts may share an unconfirmed one).
+userSchema.index(
+    { phone: 1 },
+    { name: 'verified_phone_unique', unique: true, partialFilterExpression: { isPhoneVerified: true } }
+);
 
 // Hash password before saving
 userSchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
+    if (!this.isModified('password') || !this.password) return next();
     this.password = await bcrypt.hash(this.password, 12);
     if (!this.isNew && !this.isModified('passwordChangedAt')) {
         this.passwordChangedAt = new Date(Date.now() - 1000);
@@ -53,6 +60,7 @@ userSchema.pre('save', async function (next) {
 
 // Compare password
 userSchema.methods.comparePassword = async function (candidatePassword) {
+    if (!this.password) return false;
     return bcrypt.compare(candidatePassword, this.password);
 };
 

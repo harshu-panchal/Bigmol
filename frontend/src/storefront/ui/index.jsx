@@ -263,12 +263,18 @@ export const OtpInput = ({ value, onChange, length = 6, autoFocus = true }) => {
           ref={(el) => (refs.current[i] = el)}
           inputMode="numeric"
           autoComplete={i === 0 ? 'one-time-code' : 'off'}
-          maxLength={1}
           aria-label={`Digit ${i + 1}`}
           value={value[i] || ''}
           onChange={(e) => {
-            const v = e.target.value;
-            if (v && !/^\d$/.test(v)) return;
+            const digits = e.target.value.replace(/\D/g, '');
+            // Phones autofill the whole SMS code into one box
+            if (digits.length >= length) {
+              onChange(digits.slice(0, length).split(''));
+              refs.current[length - 1]?.focus();
+              return;
+            }
+            if (e.target.value && !digits) return;
+            const v = digits.slice(-1);
             set(i, v);
             if (v && i < length - 1) refs.current[i + 1]?.focus();
           }}

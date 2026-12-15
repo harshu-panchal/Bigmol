@@ -16,7 +16,8 @@ import { authLimiter, orderLimiter, otpLimiter, paymentLimiter } from '../../../
 import { validate } from '../../../middlewares/validate.js';
 import { uploadSingle, uploadMultiple } from '../../../middlewares/upload.js';
 import {
-    registerSchema,
+    sendPhoneCodeSchema,
+    verifyPhoneCodeSchema,
     loginSchema,
     otpSchema,
     resendOtpSchema,
@@ -38,7 +39,8 @@ const router = Router();
 const customerAuth = [authenticate, authorize('customer'), enforceAccountStatus];
 
 // Auth routes
-router.post('/auth/register', authLimiter, validate(registerSchema), authController.register);
+router.post('/auth/phone/send-otp', otpLimiter, validate(sendPhoneCodeSchema), authController.sendPhoneCode);
+router.post('/auth/phone/verify-otp', authLimiter, validate(verifyPhoneCodeSchema), authController.verifyPhoneCode);
 router.post('/auth/verify-otp', authLimiter, validate(otpSchema), authController.verifyOTP);
 router.post('/auth/resend-otp', otpLimiter, validate(resendOtpSchema), authController.resendOTP);
 router.post('/auth/forgot-password', authLimiter, validate(forgotPasswordSchema), authController.forgotPassword);

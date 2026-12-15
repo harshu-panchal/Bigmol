@@ -1,10 +1,17 @@
 import Joi from 'joi';
 
-export const registerSchema = Joi.object({
-    name: Joi.string().trim().min(2).max(50).required(),
-    email: Joi.string().email().lowercase().required(),
-    password: Joi.string().min(6).required(),
-    phone: Joi.string().pattern(/^[0-9]{10}$/).optional(),
+const whenRegistering = (schema) =>
+    Joi.when('mode', { is: 'register', then: schema.required(), otherwise: Joi.any().strip() });
+
+export const sendPhoneCodeSchema = Joi.object({
+    mode: Joi.string().valid('login', 'register').required(),
+    phone: Joi.string().pattern(/^[6-9]\d{9}$/).required().messages({ 'string.pattern.base': 'Enter a valid 10-digit mobile number.' }),
+    name: whenRegistering(Joi.string().trim().min(2).max(50)),
+    email: whenRegistering(Joi.string().trim().email().lowercase()),
+});
+
+export const verifyPhoneCodeSchema = sendPhoneCodeSchema.keys({
+    otp: Joi.string().pattern(/^\d{6}$/).required().messages({ 'string.pattern.base': 'Enter the 6-digit code.' }),
 });
 
 export const loginSchema = Joi.object({

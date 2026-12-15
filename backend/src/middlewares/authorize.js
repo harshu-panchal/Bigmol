@@ -59,7 +59,7 @@ const loadAccountRecord = async (roleKey, id) => {
 
     let queryPromise;
     if (roleKey === 'customer') {
-        queryPromise = User.findById(id).select('isActive isVerified passwordChangedAt').lean();
+        queryPromise = User.findById(id).select('isActive isVerified isPhoneVerified passwordChangedAt').lean();
     } else if (roleKey === 'vendor') {
         queryPromise = Vendor.findById(id).select('status isVerified passwordChangedAt').lean();
     } else if (roleKey === 'delivery') {
@@ -112,7 +112,7 @@ export const enforceAccountStatus = async (req, res, next) => {
 
         if (roleKey === 'customer') {
             if (!record.isActive) return next(new ApiError(403, 'Account is deactivated. Contact support.'));
-            if (!record.isVerified) return next(new ApiError(403, 'Please verify your email first.'));
+            if (!record.isVerified && !record.isPhoneVerified) return next(new ApiError(403, 'Please verify your email first.'));
             if (isTokenIssuedBeforePasswordChange(record, req.user)) {
                 return next(new ApiError(401, 'Session expired due to password change. Please login again.'));
             }

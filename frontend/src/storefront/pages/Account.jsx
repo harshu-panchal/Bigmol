@@ -1197,6 +1197,7 @@ export const SecurityPage = () => {
   const [savingPw, setSavingPw] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
 
+  const hasPassword = user?.hasPassword !== false;
   const strength = passwordStrength(pw.next);
   const pwMatches = Boolean(pw.next && pw.confirm && pw.next === pw.confirm);
 
@@ -1233,7 +1234,7 @@ export const SecurityPage = () => {
               Password &amp; Security
             </PortalHeading>
             <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-              Manage your password and sign-in session
+              {hasPassword ? 'Manage your password and sign-in session' : 'Manage your sign-in session'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-xs font-semibold">
@@ -1258,8 +1259,8 @@ export const SecurityPage = () => {
               <FiLock className="w-4 h-4" aria-hidden />
             </span>
             <div className="min-w-0">
-              <p className="text-[11px] uppercase tracking-wider font-semibold text-gray-500">Password</p>
-              <p className="text-xs sm:text-sm font-semibold text-gray-900 mt-0.5">Active &amp; Encrypted</p>
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-gray-500">{hasPassword ? 'Password' : 'Login method'}</p>
+              <p className="text-xs sm:text-sm font-semibold text-gray-900 mt-0.5">{hasPassword ? 'Active & Encrypted' : 'Mobile number and SMS code'}</p>
             </div>
           </div>
           <div className="flex items-start gap-3 min-w-0">
@@ -1291,8 +1292,8 @@ export const SecurityPage = () => {
 
         {/* Change Password + Session */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-          {/* Change Password Card */}
-          <form onSubmit={savePassword} className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 space-y-4">
+          {/* Change Password Card (accounts made with a mobile code have no password) */}
+          {hasPassword && <form onSubmit={savePassword} className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 space-y-4">
             <div className="pb-3 border-b border-gray-100">
               <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
                 <FiLock className="text-gray-700" aria-hidden />
@@ -1393,7 +1394,7 @@ export const SecurityPage = () => {
                 Update Password
               </Button>
             </div>
-          </form>
+          </form>}
 
           {/* Contact Details & Session Card */}
           <div className="space-y-5">

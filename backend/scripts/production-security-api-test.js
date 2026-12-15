@@ -204,21 +204,13 @@ async function runSecurityAndApiTests() {
 
     // 6. OTP Hashing & Brute-Force Lockout
     const tempEmail = `otptest_${Date.now()}@example.com`;
-    const regRes = await request('/api/user/auth/register', {
-      method: 'POST',
-      body: {
-        name: 'OTP Security Test',
-        email: tempEmail,
-        phone: '9876501234',
-        password: 'Password@123',
-      },
-    });
+    await User.create({ name: 'OTP Security Test', email: tempEmail, password: 'Password@123' });
+    await request('/api/user/auth/resend-otp', { method: 'POST', body: { email: tempEmail } });
     const userInDb = await User.findOne({ email: tempEmail }).select('+otp +otpAttempts').lean();
     if (userInDb?._id) cleanup.users.push(userInDb._id);
     assert(
-      regRes.status === 201 && Boolean(userInDb?._id),
-      'Registered temporary user for OTP lockout test',
-      regRes.text
+      Boolean(userInDb?._id),
+      'Created temporary user for OTP lockout test'
     );
 
     assert(

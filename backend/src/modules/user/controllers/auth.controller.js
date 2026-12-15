@@ -4,6 +4,7 @@ import ApiError from '../../../utils/ApiError.js';
 import User from '../../../models/User.model.js';
 import { generateTokens } from '../../../utils/generateToken.js';
 import { sendOTP, generateOtpCode, hashOtp, isValidOtpHash, OTP_MAX_ATTEMPTS } from '../../../services/otp.service.js';
+import { consumePhoneOtp, sendPhoneOtp } from '../../../services/phoneOtp.service.js';
 import { sendEmail } from '../../../services/email.service.js';
 import {
     optimizeLocalFileToMediaAndCleanup,
@@ -18,24 +19,64 @@ import {
 } from '../../../services/refreshToken.service.js';
 import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
-// POST /api/user/auth/register
-export const register = asyncHandler(async (req, res) => {
-    const { name, email, password, phone } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    const normalizedPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+const openSession = async (user) => {
+    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email });
+    await persistRefreshSession(user, refreshToken);
+    return {
+        accessToken,
+        refreshToken,
+        user: {
+            id: user._id,
+            name: user.name,
+            email: user.email,
+            phone: user.phone,
+            avatar: user.avatar,
+            hasPassword: Boolean(user.password),
+        },
+    };
+};
 
-    const existing = await User.findOne({ email: normalizedEmail });
-    if (existing) throw new ApiError(409, 'Email already registered.');
+// Older accounts can share a number: prefer the confirmed one, then the one with a verified email.
+const findByPhone = (phone) =>
+    User.findOne({ phone }).sort({ isPhoneVerified: -1, isVerified: -1, createdAt: 1 }).select('+password');
 
-    const user = await User.create({
-        name: String(name || '').trim(),
-        email: normalizedEmail,
-        password,
-        ...(normalizedPhone ? { phone: normalizedPhone } : {}),
-    });
-    await sendOTP(user, 'email_verification');
+const assertCanUsePhone = async ({ mode, phone, email }) => {
+    const user = await findByPhone(phone);
+    if (mode === 'login') {
+        if (!user) throw new ApiError(404, 'No account found with this mobile number. Please create one.');
+        if (!user.isActive) throw new ApiError(403, 'Your account has been deactivated.');
+        return user;
+    }
+    if (user) throw new ApiError(409, 'This mobile number already has an account. Please log in.');
+    if (await User.exists({ email })) throw new ApiError(409, 'This email already has an account. Please log in.');
+    return null;
+};
 
-    res.status(201).json(new ApiResponse(201, { email: user.email }, 'Registration successful. Please verify your email.'));
+// POST /api/user/auth/phone/send-otp
+export const sendPhoneCode = asyncHandler(async (req, res) => {
+    await assertCanUsePhone(req.body);
+    await sendPhoneOtp(req.body.phone);
+    res.status(200).json(new ApiResponse(200, null, 'A 6-digit code has been sent to your mobile number.'));
+});
+
+// POST /api/user/auth/phone/verify-otp
+export const verifyPhoneCode = asyncHandler(async (req, res) => {
+    const { mode, phone, otp, name, email } = req.body;
+    await consumePhoneOtp(phone, otp);
+
+    let user = await assertCanUsePhone(req.body);
+    if (!user) {
+        user = await User.create({ name, email, phone, isPhoneVerified: true });
+    } else if (!user.isPhoneVerified) {
+        user.isPhoneVerified = true; // saved with the session below
+        invalidateAccountStatusCache('customer', user._id);
+    }
+
+    const session = await openSession(user);
+    const created = mode === 'register';
+    res.status(created ? 201 : 200).json(
+        new ApiResponse(created ? 201 : 200, session, created ? 'Account created.' : 'Login successful.')
+    );
 });
 
 // POST /api/user/auth/verify-otp
@@ -43,7 +84,7 @@ export const verifyOTP = asyncHandler(async (req, res) => {
     const { email, otp } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
 
-    const user = await User.findOne({ email: normalizedEmail }).select('+otp +otpExpiry +otpAttempts');
+    const user = await User.findOne({ email: normalizedEmail }).select('+password +otp +otpExpiry +otpAttempts');
     if (!user || !user.otp || !user.otpExpiry) {
         throw new ApiError(400, 'Invalid or expired OTP.');
     }
@@ -72,9 +113,7 @@ export const verifyOTP = asyncHandler(async (req, res) => {
     user.otpAttempts = 0;
     await user.save();
 
-    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email });
-    await persistRefreshSession(user, refreshToken);
-    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, user: { id: user._id, name: user.name, email: user.email } }, 'Email verified successfully.'));
+    res.status(200).json(new ApiResponse(200, await openSession(user), 'Email verified successfully.'));
 });
 
 // POST /api/user/auth/login
@@ -94,20 +133,18 @@ export const login = asyncHandler(async (req, res) => {
         throw new ApiError(403, 'Email not verified. A new OTP has been sent to your email.');
     }
 
-    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email });
-    await persistRefreshSession(user, refreshToken);
-    res.status(200).json(new ApiResponse(200, { accessToken, refreshToken, user: { id: user._id, name: user.name, email: user.email, avatar: user.avatar } }, 'Login successful.'));
+    res.status(200).json(new ApiResponse(200, await openSession(user), 'Login successful.'));
 });
 
 // POST /api/user/auth/refresh
 export const refresh = asyncHandler(async (req, res) => {
     const { refreshToken } = req.body;
     const decoded = decodeRefreshTokenOrThrow(refreshToken);
-    const user = await User.findById(decoded.id).select('+refreshTokenHash +refreshTokenExpiresAt isActive isVerified');
+    const user = await User.findById(decoded.id).select('+refreshTokenHash +refreshTokenExpiresAt');
 
     if (!user) throw new ApiError(401, 'Invalid refresh token.');
     if (!user.isActive) throw new ApiError(403, 'Your account has been deactivated.');
-    if (!user.isVerified) throw new ApiError(403, 'Please verify your email first.');
+    if (!user.isVerified && !user.isPhoneVerified) throw new ApiError(403, 'Please verify your email first.');
 
     const tokens = await rotateRefreshSession(
         user,
@@ -141,8 +178,9 @@ export const logout = asyncHandler(async (req, res) => {
 export const resendOTP = asyncHandler(async (req, res) => {
     const { email } = req.body;
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail });
-    if (user && !user.isVerified) {
+    const user = await User.findOne({ email: normalizedEmail }).select('+password');
+    // Mobile sign-ups never confirmed this email, so it must not be able to open the account.
+    if (user?.password && !user.isVerified) {
         await sendOTP(user, 'email_verification');
     }
     res.status(200).json(new ApiResponse(200, null, 'If the account is eligible, an OTP has been sent.'));

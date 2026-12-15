@@ -2,6 +2,23 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import api from '../utils/api';
 
+// Saves a login response from the server as the signed-in session.
+const startSession = (set, payload) => {
+  const { accessToken, refreshToken, user } = payload || {};
+  if (!accessToken || !refreshToken || !user) {
+    throw new Error('Invalid login response from server.');
+  }
+
+  set({ user, token: accessToken, refreshToken, isAuthenticated: true, pendingEmail: null, isLoading: false });
+  localStorage.setItem('token', accessToken);
+  localStorage.setItem('refresh-token', refreshToken);
+  import('../firebase/messaging')
+    .then(({ ensureFcmToken }) => ensureFcmToken({ forcePrompt: false }))
+    .catch(() => {});
+  window.dispatchEvent(new Event('fcm:prompt'));
+  return user;
+};
+
 export const useAuthStore = create(
   persist(
     (set, get) => ({
@@ -19,29 +36,7 @@ export const useAuthStore = create(
           const normalizedEmail = String(email || '').trim().toLowerCase();
           const response = await api.post('/user/auth/login', { email: normalizedEmail, password });
           const payload = response?.data ?? response;
-          const accessToken = payload?.accessToken;
-          const refreshToken = payload?.refreshToken;
-          const user = payload?.user;
-
-          if (!accessToken || !refreshToken || !user) {
-            throw new Error('Invalid login response from server.');
-          }
-
-          set({
-            user,
-            token: accessToken,
-            refreshToken,
-            isAuthenticated: true,
-            pendingEmail: null,
-            isLoading: false,
-          });
-
-          localStorage.setItem('token', accessToken);
-          localStorage.setItem('refresh-token', refreshToken);
-          import('../firebase/messaging')
-            .then(({ ensureFcmToken }) => ensureFcmToken({ forcePrompt: false }))
-            .catch(() => {});
-          window.dispatchEvent(new Event('fcm:prompt'));
+          const user = startSession(set, payload);
 
           return { success: true, user };
         } catch (error) {
@@ -63,35 +58,21 @@ export const useAuthStore = create(
         }
       },
 
-      // Register action
-      register: async (name, email, password, phone) => {
+      // Mobile number login and sign-up. details: { mode: 'login' | 'register', phone, name?, email? }
+      sendPhoneCode: async (details) => {
         set({ isLoading: true });
         try {
-          const normalizedPhone = String(phone || '').replace(/\D/g, '').slice(-15);
-          const payload = {
-            name,
-            email,
-            password,
-            ...(normalizedPhone ? { phone: normalizedPhone } : {}),
-          };
+          await api.post('/user/auth/phone/send-otp', details);
+        } finally {
+          set({ isLoading: false });
+        }
+      },
 
-          await api.post('/user/auth/register', payload);
-
-          set({
-            user: null,
-            token: null,
-            refreshToken: null,
-            isAuthenticated: false,
-            pendingEmail: email,
-            isLoading: false,
-          });
-
-          localStorage.removeItem('token');
-          localStorage.removeItem('refresh-token');
-
-          return { success: true, email };
-        } catch (error) {
-          throw error;
+      verifyPhoneCode: async (details, otp) => {
+        set({ isLoading: true });
+        try {
+          const response = await api.post('/user/auth/phone/verify-otp', { ...details, otp });
+          startSession(set, response?.data ?? response);
         } finally {
           set({ isLoading: false });
         }
@@ -104,29 +85,7 @@ export const useAuthStore = create(
           const normalizedEmail = String(email || '').trim().toLowerCase();
           const response = await api.post('/user/auth/verify-otp', { email: normalizedEmail, otp });
           const payload = response?.data ?? response;
-          const accessToken = payload?.accessToken;
-          const refreshToken = payload?.refreshToken;
-          const user = payload?.user;
-
-          if (!accessToken || !refreshToken || !user) {
-            throw new Error('Invalid OTP verification response from server.');
-          }
-
-          set({
-            user,
-            token: accessToken,
-            refreshToken,
-            isAuthenticated: true,
-            pendingEmail: null,
-            isLoading: false,
-          });
-
-          localStorage.setItem('token', accessToken);
-          localStorage.setItem('refresh-token', refreshToken);
-          import('../firebase/messaging')
-            .then(({ ensureFcmToken }) => ensureFcmToken({ forcePrompt: false }))
-            .catch(() => {});
-          window.dispatchEvent(new Event('fcm:prompt'));
+          const user = startSession(set, payload);
           return { success: true, user };
         } catch (error) {
           set({ isLoading: false });

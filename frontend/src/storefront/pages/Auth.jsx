@@ -6,7 +6,7 @@ import { useAuthStore } from '../../shared/store/authStore';
 import { useCartStore } from '../../shared/store/useStore';
 import { useWishlistStore } from '../../shared/store/wishlistStore';
 import { clearPostLoginRedirect, consumePostLoginAction, getPostLoginRedirect } from '../../shared/utils/postLoginAction';
-import { isValidEmail, isValidPhone } from '../../shared/utils/helpers';
+import { isValidEmail } from '../../shared/utils/helpers';
 import { AuthHeading } from '../layout/AuthLayout';
 import { Button, IconButton, Input, OtpInput } from '../ui';
 
@@ -25,29 +25,168 @@ const PasswordInput = ({ label = 'Password', ...rest }) => {
   );
 };
 
-const FootLink = ({ children, to, label }) => (
+const FootLink = ({ children, to, label, state }) => (
   <p className="mt-8 text-center text-sm text-gray-500">
     {children}{' '}
-    <Link to={to} className="font-medium text-primary-700 hover:text-primary-800">{label}</Link>
+    <Link to={to} state={state} className="font-medium text-primary-700 hover:text-primary-800">{label}</Link>
   </p>
 );
+
+const isMobileNumber = (value) => /^[6-9]\d{9}$/.test(value);
+
+const PhoneInput = ({ onChange, ...rest }) => (
+  <Input
+    label="Mobile number"
+    type="tel"
+    inputMode="numeric"
+    autoComplete="tel-national"
+    // Autofill and paste may include +91 or a leading 0
+    onChange={(e) => {
+      const digits = e.target.value.replace(/\D/g, '');
+      onChange(digits.replace(/^(91(?=\d{10}$)|0+)/, '').slice(0, 10));
+    }}
+    {...rest}
+  />
+);
+
+/** Finishes what the customer was doing before login, then sends them back there. */
+const useFinishLogin = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return (message) => {
+    const from = location.state?.from?.pathname || getPostLoginRedirect() || '/home';
+    const action = consumePostLoginAction();
+    if (action?.type === 'cart:add' && action.payload) useCartStore.getState().addItem(action.payload);
+    if (action?.type === 'wishlist:add' && action.payload) useWishlistStore.getState().addItem(action.payload);
+    toast.success(message);
+    clearPostLoginRedirect();
+    navigate(from === '/login' || from === '/register' ? '/home' : from, { replace: true });
+  };
+};
+
+const useResendTimer = () => {
+  const [timer, setTimer] = useState(30);
+  useEffect(() => {
+    if (timer <= 0) return undefined;
+    const t = setTimeout(() => setTimer((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [timer]);
+  return [timer, setTimer];
+};
+
+const ResendCode = ({ timer, onResend }) => (
+  <p className="mt-6 text-center text-sm text-gray-500 tabular-nums">
+    {timer > 0 ? (
+      `Resend code in 0:${String(timer).padStart(2, '0')}`
+    ) : (
+      <button type="button" onClick={onResend} className="font-medium text-primary-700 hover:text-primary-800">Resend code</button>
+    )}
+  </p>
+);
+
+/** Second step of login and sign-up: the SMS code. API errors are shown by the api interceptor. */
+const PhoneCodeStep = ({ details, onBack, onDone }) => {
+  const { sendPhoneCode, verifyPhoneCode, isLoading } = useAuthStore();
+  const [code, setCode] = useState(Array(6).fill(''));
+  const [timer, setTimer] = useResendTimer();
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const otp = code.join('');
+    if (otp.length !== 6) return toast.error('Enter all 6 digits');
+    try {
+      await verifyPhoneCode(details, otp);
+    } catch {
+      return undefined;
+    }
+    return onDone();
+  };
+
+  const resend = async () => {
+    try {
+      await sendPhoneCode(details);
+      setCode(Array(6).fill(''));
+      setTimer(30);
+      toast.success('New code sent');
+    } catch {
+      // shown by the interceptor
+    }
+  };
+
+  return (
+    <>
+      <AuthHeading title="Enter the code" body={<>We sent a 6-digit code by SMS to <span className="text-gray-900 font-medium">+91 {details.phone}</span>.</>} />
+      <form onSubmit={submit} className="space-y-6">
+        <OtpInput value={code} onChange={setCode} />
+        <Button type="submit" size="lg" block loading={isLoading}>Verify</Button>
+      </form>
+      <ResendCode timer={timer} onResend={resend} />
+      <p className="mt-3 text-center text-sm">
+        <button type="button" onClick={onBack} className="font-medium text-primary-700 hover:text-primary-800">Change mobile number</button>
+      </p>
+    </>
+  );
+};
 
 /* ---------------- Login ---------------- */
 
 export const LoginPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, isLoading } = useAuthStore();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [remember, setRemember] = useState(true);
-  const [errors, setErrors] = useState({});
+  const { sendPhoneCode, isLoading } = useAuthStore();
+  const finishLogin = useFinishLogin();
+  const [method, setMethod] = useState(location.state?.method === 'email' ? 'email' : 'phone');
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
 
   useEffect(() => {
     useAuthStore.setState({ isLoading: false });
   }, []);
 
-  const from = location.state?.from?.pathname || getPostLoginRedirect() || '/home';
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!isMobileNumber(phone)) return setError('Enter a valid 10-digit mobile number');
+    setError('');
+    try {
+      await sendPhoneCode({ mode: 'login', phone });
+      setCodeSent(true);
+    } catch (err) {
+      // New number: carry it over to sign-up
+      if (err?.response?.status === 404) navigate('/register', { state: { ...location.state, phone } });
+    }
+    return undefined;
+  };
+
+  if (method === 'email') return <EmailLogin onUsePhone={() => setMethod('phone')} />;
+  if (codeSent) {
+    return <PhoneCodeStep details={{ mode: 'login', phone }} onBack={() => setCodeSent(false)} onDone={() => finishLogin('Logged in')} />;
+  }
+
+  return (
+    <>
+      <AuthHeading title="Log in" body="Enter your mobile number and we’ll text you a code." />
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        <PhoneInput value={phone} onChange={setPhone} error={error} autoFocus />
+        <Button type="submit" size="lg" block loading={isLoading} className="!mt-6">Send code</Button>
+      </form>
+      <p className="mt-5 text-center text-sm">
+        <button type="button" onClick={() => setMethod('email')} className="font-medium text-primary-700 hover:text-primary-800">Use email and password instead</button>
+      </p>
+      <FootLink to="/register" label="Create an account" state={location.state}>New to BigMol?</FootLink>
+    </>
+  );
+};
+
+/** For accounts made before mobile login. */
+const EmailLogin = ({ onUsePhone }) => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { login, isLoading } = useAuthStore();
+  const finishLogin = useFinishLogin();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errors, setErrors] = useState({});
 
   const submit = async (e) => {
     e.preventDefault();
@@ -58,13 +197,7 @@ export const LoginPage = () => {
     if (Object.keys(errs).length) return;
 
     try {
-      await login(email.trim(), password, remember);
-      const action = consumePostLoginAction();
-      if (action?.type === 'cart:add' && action.payload) useCartStore.getState().addItem(action.payload);
-      if (action?.type === 'wishlist:add' && action.payload) useWishlistStore.getState().addItem(action.payload);
-      toast.success('Logged in');
-      clearPostLoginRedirect();
-      navigate(from === '/login' ? '/home' : from, { replace: true });
+      await login(email.trim(), password);
     } catch (err) {
       const msg = errorMessage(err, 'Login failed');
       if (/email not verified|verify your email/i.test(msg)) {
@@ -73,25 +206,26 @@ export const LoginPage = () => {
         return;
       }
       toast.error(msg);
+      return;
     }
+    finishLogin('Logged in');
   };
 
   return (
     <>
-      <AuthHeading title="Log in" body="Use the email you shop with on BigMol." />
+      <AuthHeading title="Log in with email" body="For accounts that already have a password." />
       <form onSubmit={submit} className="space-y-4" noValidate>
         <Input label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} error={errors.email} />
         <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} error={errors.password} />
-        <div className="flex items-center justify-between">
-          <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="w-4 h-4 rounded" />
-            Keep me logged in
-          </label>
+        <div className="text-right">
           <Link to="/forgot-password" className="text-sm font-medium text-primary-700 hover:text-primary-800">Forgot password?</Link>
         </div>
         <Button type="submit" size="lg" block loading={isLoading} className="!mt-6">Log in</Button>
       </form>
-      <FootLink to="/register" label="Create an account">New to BigMol?</FootLink>
+      <p className="mt-5 text-center text-sm">
+        <button type="button" onClick={onUsePhone} className="font-medium text-primary-700 hover:text-primary-800">Use mobile number instead</button>
+      </p>
+      <FootLink to="/register" label="Create an account" state={location.state}>New to BigMol?</FootLink>
     </>
   );
 };
@@ -99,11 +233,14 @@ export const LoginPage = () => {
 /* ---------------- Register ---------------- */
 
 export const RegisterPage = () => {
-  const navigate = useNavigate();
-  const { register: registerUser, isLoading } = useAuthStore();
-  const [f, setF] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '' });
+  const location = useLocation();
+  const { sendPhoneCode, isLoading } = useAuthStore();
+  const finishLogin = useFinishLogin();
+  const [f, setF] = useState({ name: '', email: '', phone: location.state?.phone || '' });
   const [errors, setErrors] = useState({});
+  const [codeSent, setCodeSent] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const details = { mode: 'register', phone: f.phone, name: f.name.trim(), email: f.email.trim().toLowerCase() };
 
   useEffect(() => {
     useAuthStore.setState({ isLoading: false });
@@ -112,48 +249,34 @@ export const RegisterPage = () => {
   const submit = async (e) => {
     e.preventDefault();
     const errs = {};
-    if (!f.firstName.trim()) errs.firstName = 'Required';
-    if (!f.lastName.trim()) errs.lastName = 'Required';
-    if (!isValidEmail(f.email)) errs.email = 'Enter a valid email';
-    if (!isValidPhone(f.phone)) errs.phone = 'Enter a 10-digit mobile number';
-    if (f.password.length < 6) errs.password = 'Use at least 6 characters';
+    if (details.name.length < 2) errs.name = 'Enter your name';
+    if (!isMobileNumber(f.phone)) errs.phone = 'Enter a valid 10-digit mobile number';
+    if (!isValidEmail(details.email)) errs.email = 'Enter a valid email';
     setErrors(errs);
     if (Object.keys(errs).length) return;
 
     try {
-      const email = f.email.trim().toLowerCase();
-      await registerUser(`${f.firstName.trim()} ${f.lastName.trim()}`, email, f.password, f.phone.trim());
-      toast.success('Account created. Check your email for a code.');
-      navigate('/verification', { state: { email } });
-    } catch (err) {
-      toast.error(errorMessage(err, 'Could not create the account'));
+      await sendPhoneCode(details);
+      setCodeSent(true);
+    } catch {
+      // shown by the interceptor
     }
   };
 
+  if (codeSent) {
+    return <PhoneCodeStep details={details} onBack={() => setCodeSent(false)} onDone={() => finishLogin('Account created')} />;
+  }
+
   return (
     <>
-      <AuthHeading title="Create an account" body="Takes a minute. We’ll email you a code to confirm it’s you." />
+      <AuthHeading title="Create an account" body="We’ll text you a code to confirm your mobile number." />
       <form onSubmit={submit} className="space-y-4" noValidate>
-        <div className="grid grid-cols-1 xs:grid-cols-2 gap-3">
-          <Input label="First name" autoComplete="given-name" value={f.firstName} onChange={set('firstName')} error={errors.firstName} />
-          <Input label="Last name" autoComplete="family-name" value={f.lastName} onChange={set('lastName')} error={errors.lastName} />
-        </div>
-        <Input label="Email" type="email" autoComplete="email" value={f.email} onChange={set('email')} error={errors.email} />
-        <Input
-          label="Mobile number"
-          type="tel"
-          inputMode="numeric"
-          autoComplete="tel-national"
-          maxLength={10}
-          value={f.phone}
-          onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })}
-          error={errors.phone}
-          hint="Riders call this number on delivery"
-        />
-        <PasswordInput autoComplete="new-password" value={f.password} onChange={set('password')} error={errors.password} hint="At least 6 characters" />
-        <Button type="submit" size="lg" block loading={isLoading} className="!mt-6">Create account</Button>
+        <Input label="Full name" autoComplete="name" maxLength={50} value={f.name} onChange={set('name')} error={errors.name} />
+        <PhoneInput value={f.phone} onChange={(phone) => setF({ ...f, phone })} error={errors.phone} hint="Riders call this number on delivery" />
+        <Input label="Email" type="email" autoComplete="email" value={f.email} onChange={set('email')} error={errors.email} hint="For order confirmations" />
+        <Button type="submit" size="lg" block loading={isLoading} className="!mt-6">Send code</Button>
       </form>
-      <FootLink to="/login" label="Log in">Already have an account?</FootLink>
+      <FootLink to="/login" label="Log in" state={location.state}>Already have an account?</FootLink>
     </>
   );
 };
@@ -166,18 +289,12 @@ export const VerificationPage = () => {
   const [params] = useSearchParams();
   const { verifyOTP, resendOTP, pendingEmail, isLoading } = useAuthStore();
   const [code, setCode] = useState(Array(6).fill(''));
-  const [timer, setTimer] = useState(30);
+  const [timer, setTimer] = useResendTimer();
   const email = String(location.state?.email || pendingEmail || params.get('email') || '').trim().toLowerCase();
 
   useEffect(() => {
-    if (!email) navigate('/register', { replace: true });
+    if (!email) navigate('/login', { replace: true });
   }, [email, navigate]);
-
-  useEffect(() => {
-    if (timer <= 0) return undefined;
-    const t = setTimeout(() => setTimer((s) => s - 1), 1000);
-    return () => clearTimeout(t);
-  }, [timer]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -209,13 +326,7 @@ export const VerificationPage = () => {
         <OtpInput value={code} onChange={setCode} />
         <Button type="submit" size="lg" block loading={isLoading}>Verify</Button>
       </form>
-      <p className="mt-6 text-center text-sm text-gray-500 tabular-nums">
-        {timer > 0 ? (
-          `Resend code in 0:${String(timer).padStart(2, '0')}`
-        ) : (
-          <button type="button" onClick={resend} className="font-medium text-primary-700 hover:text-primary-800">Resend code</button>
-        )}
-      </p>
+      <ResendCode timer={timer} onResend={resend} />
     </>
   );
 };
@@ -278,7 +389,7 @@ export const ForgotPasswordPage = () => {
         <Input label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Button type="submit" size="lg" block loading={isLoading} className="!mt-6">Send code</Button>
       </form>
-      <FootLink to="/login" label="Log in">Remembered it?</FootLink>
+      <FootLink to="/login" label="Log in" state={{ method: 'email' }}>Remembered it?</FootLink>
     </>
   );
 };
@@ -306,7 +417,7 @@ export const ResetPasswordPage = () => {
     try {
       await resetPassword(email, pw, confirm);
       toast.success('Password updated. Log in with the new one.');
-      navigate('/login', { replace: true });
+      navigate('/login', { replace: true, state: { method: 'email' } });
     } catch {
       // API interceptor shows the error
     }

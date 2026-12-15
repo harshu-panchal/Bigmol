@@ -42,6 +42,7 @@ const EXCLUDED_AUTH_SUFFIXES = [
   '/auth/login',
   '/auth/register',
   '/auth/verify-otp',
+  '/auth/phone/',
   '/auth/resend-otp',
   '/auth/forgot-password',
   '/auth/verify-reset-otp',
