@@ -51,7 +51,7 @@ const VendorResetPassword = () => {
   };
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#FAFAF8] flex flex-col justify-center items-center p-4 sm:p-6 font-sans text-slate-800">
+    <div className="relative min-h-[100dvh] overflow-hidden bg-[#FAFAF8] flex flex-col justify-center items-center p-4 sm:p-6 font-sans text-slate-800">
       <AbstractWaveBg variant="vendor" />
 
       <motion.div

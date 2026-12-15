@@ -41,7 +41,7 @@ const DeliveryAuthShell = ({
     <motion.div
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className={`relative z-10 w-full ${maxWidthClass} mx-auto my-5 sm:my-6`}
+      className={`relative z-10 w-full ${maxWidthClass} mx-auto my-auto py-5 sm:py-6`}
     >
       {(title || subtitle) && (
         <div className="text-center mb-5 sm:mb-6">
