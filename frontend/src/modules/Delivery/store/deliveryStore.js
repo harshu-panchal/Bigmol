@@ -150,23 +150,10 @@ export const useDeliveryAuthStore = create(
         }
       },
 
-      verifyResetOtp: async (email, otp) => {
+      resetPassword: async (email, otp, password, confirmPassword) => {
         set({ isLoading: true });
         try {
-          const response = await api.post('/delivery/auth/verify-reset-otp', { email, otp });
-          const payload = response?.data ?? response;
-          set({ isLoading: false });
-          return { success: true, message: payload?.message };
-        } catch (error) {
-          set({ isLoading: false });
-          throw error;
-        }
-      },
-
-      resetPassword: async (email, password, confirmPassword) => {
-        set({ isLoading: true });
-        try {
-          const response = await api.post('/delivery/auth/reset-password', { email, password, confirmPassword });
+          const response = await api.post('/delivery/auth/reset-password', { email, otp, password, confirmPassword });
           const payload = response?.data ?? response;
           set({ isLoading: false });
           return { success: true, message: payload?.message };

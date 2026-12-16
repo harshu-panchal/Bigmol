@@ -101,7 +101,7 @@ const EXCLUSIVE_SALE_CAMPAIGN_TYPES = ['flash_sale', 'daily_deal', 'special_offe
 
 // Allowlist: anything not listed here (email, phone, address, documents,
 // shipping settings, earnings...) never leaves the server on public routes.
-const PUBLIC_VENDOR_SELECT = 'storeName storeLogo storeDescription rating reviewCount isVerified address.city';
+const PUBLIC_VENDOR_SELECT = 'storeName storeLogo storeDescription rating reviewCount isVerified documentsVerifiedAt address.city';
 
 const toPublicVendor = (vendor) => ({
     _id: vendor._id,
@@ -110,7 +110,8 @@ const toPublicVendor = (vendor) => ({
     storeDescription: vendor.storeDescription,
     rating: vendor.rating,
     reviewCount: vendor.reviewCount,
-    isVerified: vendor.isVerified,
+    // Older sellers confirmed their email; newer ones get the badge once an admin checks their PAN / GSTIN.
+    isVerified: Boolean(vendor.isVerified || vendor.documentsVerifiedAt),
     city: vendor.address?.city,
 });
 

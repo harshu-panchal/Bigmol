@@ -772,7 +772,7 @@ export const hashDeliveryOtp = (otp) => {
     return crypto.createHash('sha256').update(`${String(otp)}:${secret}`).digest('hex');
 };
 
-/** New one-time code for this order. Caller saves, then calls sendDeliveryCodeEmail. */
+/** New one-time code for this order. Caller saves, then calls notifyDeliveryCode. */
 export const issueDeliveryCode = (order) => {
     const code = String(crypto.randomInt(100000, 1000000));
     order.deliveryOtpHash = hashDeliveryOtp(code);
@@ -831,21 +831,18 @@ export const usesPerGroupDeliveryOtp = (order) => {
     return hasVendorScopedManual && !allShareSingleRider;
 };
 
-export const sendDeliveryCodeEmail = async (order, code) => {
-    const to = String(order?.shippingAddress?.email || order?.guestInfo?.email || '').trim().toLowerCase();
-    if (!to || !code) return false;
-    try {
-        await sendEmail({
-            to,
-            subject: `Delivery code for order ${order.orderId}`,
-            text: `Your order ${order.orderId} is on its way. Give this code to the delivery partner only after you receive your parcel: ${code}`,
-            html: `<p>Your order <strong>${order.orderId}</strong> is on its way.</p><p>Give this code to the delivery partner only after you receive your parcel:</p><p style="font-size:22px;letter-spacing:4px"><strong>${code}</strong></p>`,
-        });
-        return true;
-    } catch (err) {
-        console.warn(`[delivery-code] email failed for ${order.orderId}: ${err.message}`);
-        return false;
-    }
+/** Shows the customer their handover code in the app. It is also on their order page. */
+export const notifyDeliveryCode = async (order, code) => {
+    const recipientId = order?.userId?._id || order?.userId;
+    if (!recipientId || !code) return;
+    await createNotification({
+        recipientId,
+        recipientType: 'user',
+        title: 'Your delivery code',
+        message: `Code for order ${order.orderId}: ${code}. Give it to the delivery partner only after you receive your parcel.`,
+        type: 'order',
+        data: { orderId: String(order.orderId), deliveryCode: code },
+    }).catch((err) => console.warn(`[delivery-code] notification failed for ${order.orderId}: ${err.message}`));
 };
 
 /* ---------------- Seller pickup code & rider acceptance ---------------- */
@@ -868,23 +865,6 @@ export const clearSellerPickupCode = (group) => {
     group.sellerPickupOtpExpiry = undefined;
     group.sellerPickupOtpSentAt = undefined;
     group.sellerPickupOtpAttempts = 0;
-};
-
-export const sendSellerPickupCodeEmail = async (vendorEmail, order, code) => {
-    const to = String(vendorEmail || '').trim().toLowerCase();
-    if (!to || !code) return false;
-    try {
-        await sendEmail({
-            to,
-            subject: `Pickup code for order ${order.orderId}`,
-            text: `The delivery partner accepted order ${order.orderId}. Give this 6-digit pickup code to the delivery partner only when handing over the parcel: ${code}`,
-            html: `<p>The delivery partner accepted order <strong>${order.orderId}</strong>.</p><p>Give this pickup code to the delivery partner when handing over the parcel:</p><p style="font-size:22px;letter-spacing:4px"><strong>${code}</strong></p>`,
-        });
-        return true;
-    } catch (err) {
-        console.warn(`[seller-pickup-code] email failed for ${order.orderId}: ${err.message}`);
-        return false;
-    }
 };
 
 /* ---------------- Status changes ---------------- */
@@ -933,14 +913,13 @@ const enterOrderStatus = (order, next) => {
             order.paymentStatus = 'paid';
         }
     }
-    // Rider orders already get the delivery-code email when they ship.
-    if (next === 'delivered' || (next === 'shipped' && !deliveryCode)) emailStatusChange(order, next);
+    if (next === 'delivered' || next === 'shipped') emailStatusChange(order, next);
     return deliveryCode;
 };
 
 /**
  * Admin / rider / system move of the whole order (not for cancellation; use cancelOrder).
- * Mutates the order; caller saves and emails `deliveryCode` if returned.
+ * Mutates the order; caller saves and sends `deliveryCode` if returned.
  */
 export const applyOrderStatus = (order, next, { role, actorId, reason } = {}) => {
     const from = String(order.status || 'pending');
@@ -969,7 +948,7 @@ export const applyOrderStatus = (order, next, { role, actorId, reason } = {}) =>
 
 /**
  * Seller moves their own part forward (accept → processing, hand over → shipped).
- * Mutates the order; caller saves and emails `deliveryCode` if returned.
+ * Mutates the order; caller saves and sends `deliveryCode` if returned.
  */
 export const applyVendorStatus = (order, vendorId, next, { actorId, note } = {}) => {
     const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(vendorId));
@@ -1717,7 +1696,7 @@ export const cancelVendorPart = async (orderId, vendorId, { actorId, reason, rol
 
     const { doc: cancelledDoc, cancelDeliveryCode, alreadyCancelled } = result;
     if (alreadyCancelled) return cancelledDoc;
-    if (cancelDeliveryCode) await sendDeliveryCodeEmail(cancelledDoc, cancelDeliveryCode);
+    if (cancelDeliveryCode) await notifyDeliveryCode(cancelledDoc, cancelDeliveryCode);
     await processRefunds(cancelledDoc);
     await cancelBookedShipments(cancelledDoc, vendorId);
     emitOrderRealtime(cancelledDoc, { event: 'vendor_cancelled', vendorId });

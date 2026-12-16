@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import { getSettings } from '../../../services/settings.service.js';
 import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
@@ -6,9 +5,9 @@ import ApiError from '../../../utils/ApiError.js';
 import Vendor from '../../../models/Vendor.model.js';
 import Admin from '../../../models/Admin.model.js';
 import { generateTokens } from '../../../utils/generateToken.js';
-import { sendOTP, generateOtpCode, isValidOtpHash, hashOtp as hashVendorOtp, OTP_MAX_ATTEMPTS } from '../../../services/otp.service.js';
 import { createNotification } from '../../../services/notification.service.js';
 import { sendEmail } from '../../../services/email.service.js';
+import { resetPasswordWithCode, sendPasswordResetCode } from '../../../services/passwordReset.service.js';
 import { encryptField, BANK_SELECT, BANK_CHANGE_HOLD_HOURS, bankSummary } from '../../../utils/fieldCrypto.js';
 import { validateTaxIds, taxIdsForStorage, readTaxIds, maskPan, documentsStatus } from '../../../utils/taxIds.js';
 import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
@@ -55,7 +54,6 @@ export const register = asyncHandler(async (req, res) => {
         status: general.vendorApprovalRequired === false ? 'approved' : 'pending',
         commissionRate: Number(general.defaultCommissionRate ?? 10),
     });
-    await sendOTP(vendor, 'vendor_verification');
 
     // Notify all active admins about a new vendor registration request.
     const admins = await Admin.find({ isActive: true }).select('_id');
@@ -78,153 +76,23 @@ export const register = asyncHandler(async (req, res) => {
         )
     );
 
-    res.status(201).json(new ApiResponse(201, { email: vendor.email }, vendor.status === 'approved' ? 'Registration submitted. Please verify your email to start selling.' : 'Registration submitted. Please verify your email and await admin approval.'));
+    res.status(201).json(new ApiResponse(201, { email: vendor.email }, vendor.status === 'approved' ? 'Account created. You can log in now.' : 'Registration submitted. You can log in once an admin approves it.'));
 });
 
-// POST /api/vendor/auth/verify-otp
-export const verifyOTP = asyncHandler(async (req, res) => {
-    const { email, otp } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const vendor = await Vendor.findOne({ email: normalizedEmail }).select('+otp +otpExpiry +otpAttempts');
-    if (!vendor || !vendor.otp || !vendor.otpExpiry) {
-        throw new ApiError(400, 'Invalid or expired OTP.');
-    }
-    if (vendor.otpExpiry < new Date()) throw new ApiError(400, 'OTP has expired.');
-    if ((vendor.otpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
-        vendor.otp = undefined;
-        vendor.otpExpiry = undefined;
-        await vendor.save({ validateBeforeSave: false });
-        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new OTP.');
-    }
-    if (!isValidOtpHash('verify', vendor._id, otp, vendor.otp)) {
-        vendor.otpAttempts = (vendor.otpAttempts || 0) + 1;
-        if (vendor.otpAttempts >= OTP_MAX_ATTEMPTS) {
-            vendor.otp = undefined;
-            vendor.otpExpiry = undefined;
-        }
-        await vendor.save({ validateBeforeSave: false });
-        throw new ApiError(400, 'Invalid or expired OTP.');
-    }
-
-    vendor.isVerified = true;
-    vendor.otp = undefined;
-    vendor.otpExpiry = undefined;
-    vendor.otpAttempts = 0;
-    await vendor.save();
-
-    res.status(200).json(new ApiResponse(200, null, 'Email verified. Awaiting admin approval.'));
-});
-
-// POST /api/vendor/auth/resend-otp
-export const resendOTP = asyncHandler(async (req, res) => {
-    const { email } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    if (!normalizedEmail) throw new ApiError(400, 'Email is required.');
-
-    const vendor = await Vendor.findOne({ email: normalizedEmail });
-    if (vendor && !vendor.isVerified) {
-        await sendOTP(vendor, 'vendor_verification');
-    }
-
-    res.status(200).json(new ApiResponse(200, null, 'If the account is eligible, an OTP has been sent.'));
-});
-
-// POST /api/vendor/auth/forgot-password
+// POST /api/vendor/auth/forgot-password: texts a code to the registered mobile number
 export const forgotPassword = asyncHandler(async (req, res) => {
-    const { email } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const vendor = await Vendor.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-
-    // Keep response generic to avoid account enumeration.
-    if (!vendor) {
-        return res.status(200).json(
-            new ApiResponse(200, null, 'If the email exists, a reset OTP has been sent.')
-        );
-    }
-
-    const otp = generateOtpCode();
-    vendor.resetOtp = hashVendorOtp('reset', vendor._id, otp);
-    vendor.resetOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-    vendor.resetOtpVerified = false;
-    vendor.resetOtpAttempts = 0;
-    await vendor.save({ validateBeforeSave: false });
-
-    try {
-        await sendEmail({
-            to: vendor.email,
-            subject: 'Vendor password reset OTP',
-            text: `Your password reset OTP is ${otp}. It expires in 10 minutes.`,
-            html: `<p>Your password reset OTP is <strong>${otp}</strong>. It expires in 10 minutes.</p>`,
-        });
-    } catch (err) {
-        console.warn(`[Vendor Forgot Password] Email send failed for ${vendor.email}: ${err.message}`);
-        if (process.env.NODE_ENV !== 'production') {
-            console.log(`[Vendor Forgot Password] Reset OTP generated for ${vendor.email}`);
-        }
-    }
-
-    return res.status(200).json(
-        new ApiResponse(200, null, 'If the email exists, a reset OTP has been sent.')
-    );
-});
-
-// POST /api/vendor/auth/verify-reset-otp
-export const verifyResetOTP = asyncHandler(async (req, res) => {
-    const { email, otp } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const vendor = await Vendor.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-    if (!vendor || !vendor.resetOtp || !vendor.resetOtpExpiry) throw new ApiError(400, 'Invalid or expired reset OTP.');
-    if (vendor.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-    if ((vendor.resetOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
-        vendor.resetOtp = undefined;
-        vendor.resetOtpExpiry = undefined;
-        vendor.resetOtpVerified = false;
-        await vendor.save({ validateBeforeSave: false });
-        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new reset OTP.');
-    }
-    if (!isValidOtpHash('reset', vendor._id, otp, vendor.resetOtp)) {
-        vendor.resetOtpAttempts = (vendor.resetOtpAttempts || 0) + 1;
-        if (vendor.resetOtpAttempts >= OTP_MAX_ATTEMPTS) {
-            vendor.resetOtp = undefined;
-            vendor.resetOtpExpiry = undefined;
-        }
-        await vendor.save({ validateBeforeSave: false });
-        throw new ApiError(400, 'Invalid or expired reset OTP.');
-    }
-
-    vendor.resetOtpVerified = true;
-    vendor.resetOtpAttempts = 0;
-    await vendor.save({ validateBeforeSave: false });
-
-    return res.status(200).json(new ApiResponse(200, null, 'Reset OTP verified.'));
+    const vendor = await Vendor.findOne({ email: req.body.email.trim().toLowerCase() });
+    await sendPasswordResetCode(vendor);
+    res.status(200).json(new ApiResponse(200, null, 'If the account exists, a code has been sent to its registered mobile number.'));
 });
 
 // POST /api/vendor/auth/reset-password
 export const resetPassword = asyncHandler(async (req, res) => {
-    const { email, password } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const vendor = await Vendor.findOne({ email: normalizedEmail }).select('+password +resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-    if (!vendor) throw new ApiError(400, 'Please verify reset OTP first.');
-    if (!vendor.resetOtpVerified) throw new ApiError(400, 'Please verify reset OTP first.');
-    if (!vendor.resetOtp || !vendor.resetOtpExpiry) throw new ApiError(400, 'No reset OTP requested.');
-    if (vendor.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-
-    vendor.password = password;
-    vendor.passwordChangedAt = new Date(Date.now() - 1000);
-    vendor.resetOtp = undefined;
-    vendor.resetOtpExpiry = undefined;
-    vendor.resetOtpVerified = false;
-    vendor.resetOtpAttempts = 0;
-    vendor.refreshTokenHash = undefined;
-    vendor.refreshTokenExpiresAt = undefined;
-    await vendor.save();
+    const { email, otp, password } = req.body;
+    const vendor = await Vendor.findOne({ email: email.trim().toLowerCase() });
+    await resetPasswordWithCode(vendor, otp, password);
     invalidateAccountStatusCache('vendor', vendor._id);
-
-    return res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
+    res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
 });
 
 // POST /api/vendor/auth/login
@@ -238,7 +106,6 @@ export const login = asyncHandler(async (req, res) => {
     const isMatch = await vendor.comparePassword(password);
     if (!isMatch) throw new ApiError(401, 'Invalid credentials.');
 
-    if (!vendor.isVerified) throw new ApiError(403, 'Please verify your email first.');
     if (vendor.status === 'pending') throw new ApiError(403, 'Your account is pending admin approval.');
     if (vendor.status === 'suspended') throw new ApiError(403, `Your account has been suspended. Reason: ${vendor.suspensionReason || 'Contact support.'}`);
     if (vendor.status === 'rejected') throw new ApiError(403, 'Your vendor application was rejected.');
@@ -252,10 +119,9 @@ export const login = asyncHandler(async (req, res) => {
 export const refresh = asyncHandler(async (req, res) => {
     const { refreshToken } = req.body;
     const decoded = decodeRefreshTokenOrThrow(refreshToken);
-    const vendor = await Vendor.findById(decoded.id).select('+refreshTokenHash +refreshTokenExpiresAt status isVerified suspensionReason');
+    const vendor = await Vendor.findById(decoded.id).select('+refreshTokenHash +refreshTokenExpiresAt status suspensionReason');
 
     if (!vendor) throw new ApiError(401, 'Invalid refresh token.');
-    if (!vendor.isVerified) throw new ApiError(403, 'Please verify your email first.');
     if (vendor.status === 'pending') throw new ApiError(403, 'Your account is pending admin approval.');
     if (vendor.status === 'suspended') throw new ApiError(403, `Your account has been suspended. Reason: ${vendor.suspensionReason || 'Contact support.'}`);
     if (vendor.status === 'rejected') throw new ApiError(403, 'Your vendor application was rejected.');
@@ -403,19 +269,16 @@ export const changePassword = asyncHandler(async (req, res) => {
 });
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const EMAIL_OTP_MINUTES = 10;
-const EMAIL_OTP_MAX_ATTEMPTS = 5;
-const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
 
-// POST /api/vendor/auth/change-email/request { currentPassword, newEmail }
-// Sends a 6-digit code to the NEW address, proving the seller owns it.
-export const requestEmailChange = asyncHandler(async (req, res) => {
+// POST /api/vendor/auth/change-email { currentPassword, newEmail }
+// Switches the login email, signs out other devices, returns fresh tokens.
+export const changeEmail = asyncHandler(async (req, res) => {
     const { currentPassword } = req.body || {};
     const newEmail = String(req.body?.newEmail || '').trim().toLowerCase();
     if (!currentPassword) throw new ApiError(400, 'Enter your password to change your login email.');
     if (!EMAIL_RE.test(newEmail) || newEmail.length > 254) throw new ApiError(400, 'Enter a valid email address.');
 
-    const vendor = await Vendor.findById(req.user.id).select('+password +pendingEmail +emailChangeOtpHash +emailChangeOtpExpiry +emailChangeAttempts');
+    const vendor = await Vendor.findById(req.user.id).select('+password');
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
     // 400, not 401: 401 makes the app log the seller out.
     if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Incorrect password. Enter the password you use to log in to the seller panel.');
@@ -424,77 +287,8 @@ export const requestEmailChange = asyncHandler(async (req, res) => {
         throw new ApiError(409, 'This email is already used by another seller account.');
     }
 
-    const otp = crypto.randomInt(100000, 1000000).toString();
-    vendor.pendingEmail = newEmail;
-    vendor.emailChangeOtpHash = hashOtp(otp);
-    vendor.emailChangeOtpExpiry = new Date(Date.now() + EMAIL_OTP_MINUTES * 60 * 1000);
-    vendor.emailChangeAttempts = 0;
-    await vendor.save({ validateBeforeSave: false });
-
-    try {
-        await sendEmail({
-            to: newEmail,
-            subject: 'Confirm your new login email',
-            text: `Your code is ${otp}. It expires in ${EMAIL_OTP_MINUTES} minutes.`,
-            html: `<p>Use this code to make <strong>${newEmail}</strong> the login email for your seller account <strong>${vendor.storeName}</strong>:</p>
-<p style="font-size:24px;letter-spacing:4px"><strong>${otp}</strong></p>
-<p>It expires in ${EMAIL_OTP_MINUTES} minutes. If you didn't ask for this, ignore this email.</p>`,
-        });
-    } catch (err) {
-        console.error('Email change code failed to send:', err.message);
-        if (process.env.NODE_ENV === 'production') {
-            throw new ApiError(502, 'We could not send the code to that address. Check it and try again.');
-        }
-        // Local dev without SMTP: print the code so the flow can still be tested.
-        console.log(`[DEV] Email change code for ${newEmail}: ${otp}`);
-    }
-    // Heads-up to the current address too.
-    sendEmail({
-        to: vendor.email,
-        subject: 'Someone asked to change your login email',
-        html: `<p>A request was made to change your seller login email to ${newEmail}. Nothing changes unless the code sent there is entered.</p>
-<p>If this wasn't you, change your password now.</p>`,
-    }).catch(() => {});
-
-    res.status(200).json(new ApiResponse(200, { pendingEmail: newEmail, expiresInMinutes: EMAIL_OTP_MINUTES }, `Code sent to ${newEmail}.`));
-});
-
-// POST /api/vendor/auth/change-email/confirm { otp }
-// Switches the login email, signs out other devices, returns fresh tokens.
-export const confirmEmailChange = asyncHandler(async (req, res) => {
-    const otp = String(req.body?.otp || '').trim();
-    if (!/^\d{6}$/.test(otp)) throw new ApiError(400, 'Enter the 6-digit code.');
-
-    const vendor = await Vendor.findById(req.user.id).select('+pendingEmail +emailChangeOtpHash +emailChangeOtpExpiry +emailChangeAttempts');
-    if (!vendor) throw new ApiError(404, 'Vendor not found.');
-    if (!vendor.pendingEmail || !vendor.emailChangeOtpHash) throw new ApiError(400, 'No email change in progress. Start again.');
-
-    const clearPending = () => {
-        vendor.pendingEmail = undefined;
-        vendor.emailChangeOtpHash = undefined;
-        vendor.emailChangeOtpExpiry = undefined;
-        vendor.emailChangeAttempts = 0;
-    };
-    if (!vendor.emailChangeOtpExpiry || vendor.emailChangeOtpExpiry < new Date()) {
-        clearPending();
-        await vendor.save({ validateBeforeSave: false });
-        throw new ApiError(400, 'The code has expired. Request a new one.');
-    }
-    const expectedHash = Buffer.from(String(vendor.emailChangeOtpHash || ''), 'hex');
-    const actualHash = Buffer.from(hashOtp(otp), 'hex');
-    const ok = expectedHash.length === actualHash.length && crypto.timingSafeEqual(actualHash, expectedHash);
-    if (!ok) {
-        vendor.emailChangeAttempts = (vendor.emailChangeAttempts || 0) + 1;
-        const left = EMAIL_OTP_MAX_ATTEMPTS - vendor.emailChangeAttempts;
-        if (left <= 0) clearPending();
-        await vendor.save({ validateBeforeSave: false });
-        throw new ApiError(400, left > 0 ? `Wrong code. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'Too many wrong codes. Request a new one.');
-    }
-
     const oldEmail = vendor.email;
-    const newEmail = vendor.pendingEmail;
     vendor.email = newEmail;
-    clearPending();
     try {
         await vendor.save({ validateBeforeSave: false });
     } catch (err) {

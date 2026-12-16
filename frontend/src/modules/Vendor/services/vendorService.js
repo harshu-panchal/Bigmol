@@ -3,49 +3,27 @@ import api from '../../../shared/utils/api';
 // ─── AUTH ──────────────────────────────────────────────────────────────────────
 
 /**
- * Register a new vendor (pending approval + OTP email sent)
+ * Register a new vendor (pending approval)
  * @param {{ name, email, password, phone, storeName, storeDescription }} data
  */
 export const registerVendor = (data) => api.post('/vendor/auth/register', data);
 
 /**
- * Verify email OTP after registration
- * @param {string} email
- * @param {string} otp
- */
-export const verifyVendorOTP = (email, otp) =>
-    api.post('/vendor/auth/verify-otp', { email, otp });
-
-/**
- * Resend OTP to vendor email (vendor must still be unverified)
- * @param {string} email
- */
-export const resendVendorOTP = (email) =>
-    api.post('/vendor/auth/resend-otp', { email });
-
-/**
- * Request reset OTP for vendor forgot password flow
+ * Text a reset code to the vendor's registered mobile number
  * @param {string} email
  */
 export const forgotVendorPassword = (email) =>
     api.post('/vendor/auth/forgot-password', { email });
 
 /**
- * Verify reset OTP
+ * Set a new vendor password with the SMS code
  * @param {string} email
  * @param {string} otp
- */
-export const verifyVendorResetOTP = (email, otp) =>
-    api.post('/vendor/auth/verify-reset-otp', { email, otp });
-
-/**
- * Reset vendor password after reset OTP verification
- * @param {string} email
  * @param {string} password
  * @param {string} confirmPassword
  */
-export const resetVendorPassword = (email, password, confirmPassword) =>
-    api.post('/vendor/auth/reset-password', { email, password, confirmPassword });
+export const resetVendorPassword = (email, otp, password, confirmPassword) =>
+    api.post('/vendor/auth/reset-password', { email, otp, password, confirmPassword });
 
 /**
  * Login vendor — returns { accessToken, refreshToken, vendor }
@@ -70,13 +48,9 @@ export const updateVendorProfile = (data) => api.put('/vendor/auth/profile', dat
 export const changeVendorPassword = (currentPassword, newPassword) =>
     api.post('/vendor/auth/change-password', { currentPassword, newPassword });
 
-/** Sends a 6-digit code to the new address. */
-export const requestVendorEmailChange = (newEmail, currentPassword) =>
-    api.post('/vendor/auth/change-email/request', { newEmail, currentPassword });
-
 /** Returns { email, accessToken, refreshToken }: other devices are signed out. */
-export const confirmVendorEmailChange = (otp) =>
-    api.post('/vendor/auth/change-email/confirm', { otp });
+export const changeVendorEmail = (newEmail, currentPassword) =>
+    api.post('/vendor/auth/change-email', { newEmail, currentPassword });
 
 
 // ─── PRODUCTS ──────────────────────────────────────────────────────────────────

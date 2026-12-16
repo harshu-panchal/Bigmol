@@ -11,10 +11,12 @@ const OTP_LENGTH = 6;
 
 const VendorForgotPassword = () => {
   const navigate = useNavigate();
-  const { forgotPassword, verifyResetOtp, isLoading } = useVendorAuthStore();
+  const { forgotPassword, resetPassword, isLoading } = useVendorAuthStore();
   const [email, setEmail] = useState("");
   const [step, setStep] = useState("request");
   const [codes, setCodes] = useState(Array(OTP_LENGTH).fill(""));
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const inputRefs = useRef([]);
 
   useEffect(() => {
@@ -32,7 +34,8 @@ const VendorForgotPassword = () => {
 
     try {
       await forgotPassword(email.trim().toLowerCase());
-      toast.success("Reset OTP sent to your email");
+      toast.success("If the account exists, a code was sent by SMS");
+      setCodes(Array(OTP_LENGTH).fill(""));
       setStep("verify");
     } catch {
       // Global api interceptor shows toast
@@ -61,7 +64,7 @@ const VendorForgotPassword = () => {
     inputRefs.current[OTP_LENGTH - 1]?.focus();
   };
 
-  const handleVerifyOtp = async (e) => {
+  const handleResetPassword = async (e) => {
     e.preventDefault();
     const otp = codes.join("");
     if (otp.length !== OTP_LENGTH) {
@@ -69,10 +72,19 @@ const VendorForgotPassword = () => {
       return;
     }
 
+    if (password.length < 8) {
+      toast.error("Password must be at least 8 characters");
+      return;
+    }
+    if (password !== confirmPassword) {
+      toast.error("Passwords do not match");
+      return;
+    }
+
     try {
-      await verifyResetOtp(email.trim().toLowerCase(), otp);
-      toast.success("OTP verified");
-      navigate(`/vendor/reset-password?email=${encodeURIComponent(email.trim().toLowerCase())}`);
+      await resetPassword(email.trim().toLowerCase(), otp, password, confirmPassword);
+      toast.success("Password reset. Please log in.");
+      navigate("/vendor/login", { replace: true });
     } catch {
       // Global api interceptor shows toast
     }
@@ -102,12 +114,12 @@ const VendorForgotPassword = () => {
             </span>
           </Link>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            {step === "request" ? "Forgot Password" : "Enter Verification Code"}
+            {step === "request" ? "Forgot Password" : "Set a New Password"}
           </h1>
           <p className="text-sm text-slate-500 mt-1">
             {step === "request"
-              ? "Enter your registered email to receive a reset OTP"
-              : `Enter the 6-digit code sent to ${email}`}
+              ? "Enter your email and we'll send a code by SMS to your registered mobile number"
+              : `Enter the code sent by SMS to the mobile number registered for ${email}`}
           </p>
         </div>
 
@@ -141,7 +153,7 @@ const VendorForgotPassword = () => {
               </button>
             </form>
           ) : (
-            <form onSubmit={handleVerifyOtp} className="space-y-5">
+            <form onSubmit={handleResetPassword} className="space-y-5">
               <div className="flex justify-center gap-2">
                 {codes.map((code, index) => (
                   <input
@@ -158,6 +170,23 @@ const VendorForgotPassword = () => {
                   />
                 ))}
               </div>
+
+              {[
+                ["New password", password, setPassword],
+                ["Confirm new password", confirmPassword, setConfirmPassword],
+              ].map(([label, value, setValue]) => (
+                <input
+                  key={label}
+                  type="password"
+                  autoComplete="new-password"
+                  aria-label={label}
+                  placeholder={label}
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 transition-all"
+                  required
+                />
+              ))}
 
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <button
@@ -183,7 +212,7 @@ const VendorForgotPassword = () => {
                 disabled={isLoading || codes.some((c) => !c)}
                 className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm shadow-sm transition-colors duration-150 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {isLoading ? "Verifying..." : "Verify Code"}
+                {isLoading ? "Saving..." : "Save Password"}
               </button>
             </form>
           )}

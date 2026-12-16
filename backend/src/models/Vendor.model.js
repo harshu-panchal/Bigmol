@@ -87,22 +87,10 @@ const vendorSchema = new mongoose.Schema(
         },
         documentsVerifiedAt: { type: Date }, // when an admin checked PAN / GSTIN
         documentsVerifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' },
-        otp: { type: String, select: false },
-        otpExpiry: { type: Date, select: false },
-        otpAttempts: { type: Number, default: 0, select: false },
-        resetOtp: { type: String, select: false },
-        resetOtpExpiry: { type: Date, select: false },
-        resetOtpVerified: { type: Boolean, default: false, select: false },
-        resetOtpAttempts: { type: Number, default: 0, select: false },
         refreshTokenHash: { type: String, select: false },
         refreshTokenExpiresAt: { type: Date, select: false },
         joinDate: { type: Date, default: Date.now },
         passwordChangedAt: { type: Date },
-        // Login email change: a code goes to the new address; only its hash is kept.
-        pendingEmail: { type: String, lowercase: true, trim: true, select: false },
-        emailChangeOtpHash: { type: String, select: false },
-        emailChangeOtpExpiry: { type: Date, select: false },
-        emailChangeAttempts: { type: Number, default: 0, select: false },
     },
     { timestamps: true }
 );

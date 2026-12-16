@@ -107,7 +107,7 @@ const VendorRegister = () => {
       });
 
       toast.success(result.message || 'Registration submitted');
-      navigate('/vendor/verification', { state: { email: formData.email.trim().toLowerCase() } });
+      navigate('/vendor/login');
     } catch (error) {
       toast.error(error.message || 'Registration failed');
     }

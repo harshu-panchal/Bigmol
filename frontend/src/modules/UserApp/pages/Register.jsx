@@ -45,8 +45,7 @@ const MobileRegister = () => {
 
       await registerUser(fullName, normalizedEmail, data.password, phone);
       toast.success('Account created! Please verify your email.');
-      // Navigate to verification page
-      navigate('/verification', { state: { email: normalizedEmail } });
+      navigate('/login');
     } catch (error) {
       const message = error?.response?.data?.message || error?.message || 'Registration failed';
       toast.error(message);

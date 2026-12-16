@@ -7,9 +7,8 @@ import DeliveryBoy from '../../../models/DeliveryBoy.model.js';
 import Admin from '../../../models/Admin.model.js';
 import { generateTokens } from '../../../utils/generateToken.js';
 import { createNotification } from '../../../services/notification.service.js';
-import { sendEmail } from '../../../services/email.service.js';
+import { resetPasswordWithCode, sendPasswordResetCode } from '../../../services/passwordReset.service.js';
 import { cleanupLocalFiles } from '../../../services/upload.service.js';
-import { generateOtpCode, hashOtp, isValidOtpHash, OTP_MAX_ATTEMPTS } from '../../../services/otp.service.js';
 import {
     decodeRefreshTokenOrThrow,
     persistRefreshSession,
@@ -96,103 +95,20 @@ export const register = asyncHandler(async (req, res) => {
     }
 });
 
-// POST /api/delivery/auth/forgot-password
+// POST /api/delivery/auth/forgot-password: texts a code to the registered mobile number
 export const forgotPassword = asyncHandler(async (req, res) => {
-    const { email } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-
-    // Generic response to prevent account enumeration
-    if (!deliveryBoy) {
-        return res.status(200).json(
-            new ApiResponse(200, null, 'If the email exists, a reset OTP has been sent.')
-        );
-    }
-
-    const otp = generateOtpCode();
-    deliveryBoy.resetOtp = hashOtp('reset', deliveryBoy._id, otp);
-    deliveryBoy.resetOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-    deliveryBoy.resetOtpVerified = false;
-    deliveryBoy.resetOtpAttempts = 0;
-    await deliveryBoy.save({ validateBeforeSave: false });
-
-    try {
-        await sendEmail({
-            to: deliveryBoy.email,
-            subject: 'Delivery password reset OTP',
-            text: `Your password reset OTP is ${otp}. It expires in 10 minutes.`,
-            html: `<p>Your password reset OTP is <strong>${otp}</strong>. It expires in 10 minutes.</p>`,
-        });
-    } catch (err) {
-        console.warn(`[Delivery Forgot Password] Email send failed for ${deliveryBoy.email}: ${err.message}`);
-        if (process.env.NODE_ENV !== 'production') {
-            console.log(`[Delivery Forgot Password] Reset OTP generated for ${deliveryBoy.email}`);
-        }
-    }
-
-    return res.status(200).json(
-        new ApiResponse(200, null, 'If the email exists, a reset OTP has been sent.')
-    );
-});
-
-// POST /api/delivery/auth/verify-reset-otp
-export const verifyResetOTP = asyncHandler(async (req, res) => {
-    const { email, otp } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-    if (!deliveryBoy || !deliveryBoy.resetOtp || !deliveryBoy.resetOtpExpiry) {
-        throw new ApiError(400, 'Invalid or expired reset OTP.');
-    }
-    if (deliveryBoy.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-    if ((deliveryBoy.resetOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
-        deliveryBoy.resetOtp = undefined;
-        deliveryBoy.resetOtpExpiry = undefined;
-        deliveryBoy.resetOtpVerified = false;
-        await deliveryBoy.save({ validateBeforeSave: false });
-        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new reset OTP.');
-    }
-    if (!isValidOtpHash('reset', deliveryBoy._id, otp, deliveryBoy.resetOtp)) {
-        deliveryBoy.resetOtpAttempts = (deliveryBoy.resetOtpAttempts || 0) + 1;
-        if (deliveryBoy.resetOtpAttempts >= OTP_MAX_ATTEMPTS) {
-            deliveryBoy.resetOtp = undefined;
-            deliveryBoy.resetOtpExpiry = undefined;
-        }
-        await deliveryBoy.save({ validateBeforeSave: false });
-        throw new ApiError(400, 'Invalid or expired reset OTP.');
-    }
-
-    deliveryBoy.resetOtpVerified = true;
-    deliveryBoy.resetOtpAttempts = 0;
-    await deliveryBoy.save({ validateBeforeSave: false });
-
-    return res.status(200).json(new ApiResponse(200, null, 'Reset OTP verified.'));
+    const deliveryBoy = await DeliveryBoy.findOne({ email: req.body.email.trim().toLowerCase() });
+    await sendPasswordResetCode(deliveryBoy);
+    res.status(200).json(new ApiResponse(200, null, 'If the account exists, a code has been sent to its registered mobile number.'));
 });
 
 // POST /api/delivery/auth/reset-password
 export const resetPassword = asyncHandler(async (req, res) => {
-    const { email, password } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const deliveryBoy = await DeliveryBoy.findOne({ email: normalizedEmail }).select('+password +resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-    if (!deliveryBoy || !deliveryBoy.resetOtpVerified || !deliveryBoy.resetOtp || !deliveryBoy.resetOtpExpiry) {
-        throw new ApiError(400, 'Invalid or unverified password reset request.');
-    }
-    if (deliveryBoy.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-
-    deliveryBoy.password = password;
-    deliveryBoy.passwordChangedAt = new Date(Date.now() - 1000);
-    deliveryBoy.resetOtp = undefined;
-    deliveryBoy.resetOtpExpiry = undefined;
-    deliveryBoy.resetOtpVerified = false;
-    deliveryBoy.resetOtpAttempts = 0;
-    deliveryBoy.refreshTokenHash = undefined;
-    deliveryBoy.refreshTokenExpiresAt = undefined;
-    await deliveryBoy.save();
+    const { email, otp, password } = req.body;
+    const deliveryBoy = await DeliveryBoy.findOne({ email: email.trim().toLowerCase() });
+    await resetPasswordWithCode(deliveryBoy, otp, password);
     invalidateAccountStatusCache('delivery', deliveryBoy._id);
-
-    return res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
+    res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
 });
 
 // POST /api/delivery/auth/login

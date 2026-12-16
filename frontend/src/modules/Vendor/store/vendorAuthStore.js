@@ -5,7 +5,6 @@ import {
   registerVendor,
   updateVendorProfile,
   forgotVendorPassword,
-  verifyVendorResetOTP,
   resetVendorPassword,
 } from "../services/vendorService";
 
@@ -59,7 +58,7 @@ export const useVendorAuthStore = create(
       },
 
       // Vendor registration action — calls real POST /vendor/auth/register
-      // Backend sends an OTP email; vendor is NOT authenticated until OTP verified.
+      // The vendor is not signed in here; they log in (after admin approval, when that is on).
       register: async (vendorData) => {
         set({ isLoading: true });
         try {
@@ -73,7 +72,7 @@ export const useVendorAuthStore = create(
             success: true,
             message:
               data?.message ||
-              "Registration successful! Please check your email for the OTP.",
+              "Registration submitted.",
           };
         } catch (error) {
           set({ isLoading: false });
@@ -94,23 +93,10 @@ export const useVendorAuthStore = create(
         }
       },
 
-      verifyResetOtp: async (email, otp) => {
+      resetPassword: async (email, otp, password, confirmPassword) => {
         set({ isLoading: true });
         try {
-          const response = await verifyVendorResetOTP(email, otp);
-          const data = response?.data ?? response;
-          set({ isLoading: false });
-          return { success: true, message: data?.message };
-        } catch (error) {
-          set({ isLoading: false });
-          throw error;
-        }
-      },
-
-      resetPassword: async (email, password, confirmPassword) => {
-        set({ isLoading: true });
-        try {
-          const response = await resetVendorPassword(email, password, confirmPassword);
+          const response = await resetVendorPassword(email, otp, password, confirmPassword);
           const data = response?.data ?? response;
           set({ isLoading: false });
           return { success: true, message: data?.message };

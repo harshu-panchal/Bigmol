@@ -12,10 +12,9 @@ const MobileLayout = ({ children, showBottomNav = true, showCartBar = true }) =>
   const location = useLocation();
   const headerHeight = useMobileHeaderHeight();
   const cartCount = useCartStore((state) => state.getItemCount());
-  // Hide header and bottom nav on login, register, and verification pages
+  // Hide header and bottom nav on login and register pages
   const isAuthPage = location.pathname === '/login' ||
-    location.pathname === '/register' ||
-    location.pathname === '/verification';
+    location.pathname === '/register';
 
   const isCheckoutPage = location.pathname === '/checkout';
 

@@ -66,19 +66,6 @@ const MobileLogin = () => {
         'Login failed'
       );
       
-      const normalized = backendMessage.toLowerCase();
-
-      if (
-        normalized.includes('email not verified') ||
-        normalized.includes('verify your email')
-      ) {
-        toast.error('Email not verified. Redirecting to verification...');
-        navigate('/verification', {
-          state: { email: String(data.email || '').trim().toLowerCase() },
-          replace: true,
-        });
-        return;
-      }
       toast.error(backendMessage);
     }
   };

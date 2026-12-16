@@ -6,9 +6,7 @@ import { isPublicPolicyPath } from '../utils/panelAuth';
 const AUTH_PATHS = [
   '/login',
   '/register',
-  '/verification',
   '/forgot-password',
-  '/reset-password',
 ];
 
 const hasSessionForPath = (pathname = '/') => {

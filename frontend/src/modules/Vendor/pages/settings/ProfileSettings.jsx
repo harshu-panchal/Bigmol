@@ -5,8 +5,7 @@ import { useVendorAuthStore } from '../../store/vendorAuthStore';
 import {
   getVendorProfile,
   changeVendorPassword,
-  requestVendorEmailChange,
-  confirmVendorEmailChange,
+  changeVendorEmail,
 } from '../../services/vendorService';
 
 // Keep this device signed in with the fresh session the server returns.
@@ -22,26 +21,27 @@ const adoptSession = (data, vendorPatch = {}) => {
 };
 
 const EmailChange = ({ currentEmail, onChanged }) => {
-  const [step, setStep] = useState('idle'); // idle | form | code
+  const [editing, setEditing] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const reset = () => { setStep('idle'); setNewEmail(''); setPassword(''); setOtp(''); };
+  const reset = () => { setEditing(false); setNewEmail(''); setPassword(''); };
 
-  const sendCode = async (e) => {
-    e?.preventDefault();
+  const save = async (e) => {
+    e.preventDefault();
     const email = newEmail.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return toast.error('Enter a valid email address');
     if (email === currentEmail) return toast.error('That is already your login email');
     if (!password) return toast.error('Enter your password');
     setBusy(true);
     try {
-      await requestVendorEmailChange(email, password);
-      setStep('code');
-      setOtp('');
-      toast.success(`Code sent to ${email}`);
+      const res = await changeVendorEmail(email, password);
+      const data = res?.data ?? res;
+      adoptSession(data, { email: data.email });
+      onChanged(data.email);
+      reset();
+      toast.success('Login email changed. Other devices were signed out.');
     } catch {
       // api.js shows the error
     } finally {
@@ -49,61 +49,27 @@ const EmailChange = ({ currentEmail, onChanged }) => {
     }
   };
 
-  const confirm = async (e) => {
-    e.preventDefault();
-    if (!/^\d{6}$/.test(otp)) return toast.error('Enter the 6-digit code');
-    setBusy(true);
-    try {
-      const res = await confirmVendorEmailChange(otp);
-      const data = res?.data ?? res;
-      adoptSession(data, { email: data.email });
-      onChanged(data.email);
-      reset();
-      toast.success('Login email changed. Other devices were signed out.');
-    } catch {
-      setOtp('');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (step === 'idle') {
+  if (!editing) {
     return (
       <div className="flex gap-2">
         <input value={currentEmail} readOnly className={`${inputCls} bg-gray-50 text-gray-600`} />
-        <button type="button" onClick={() => setStep('form')} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-gray-50 shrink-0">Change</button>
+        <button type="button" onClick={() => setEditing(true)} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-gray-50 shrink-0">Change</button>
       </div>
     );
   }
 
   return (
-    <div className="border border-purple-200 bg-purple-50/40 rounded-lg p-4 space-y-3">
-      {step === 'form' ? (
-        <form onSubmit={sendCode} className="space-y-3">
-          <p className="text-sm text-gray-600">We&apos;ll send a 6-digit code to the new address. Your email only changes after you enter it.</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="New email address" autoComplete="email" className={inputCls} />
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" autoComplete="current-password" className={inputCls} />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={reset} disabled={busy} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-white">Cancel</button>
-            <button type="submit" disabled={busy} className="px-4 py-2 rounded-lg bg-purple-600 text-white font-semibold text-sm hover:bg-purple-700 disabled:opacity-60">{busy ? 'Sending…' : 'Send code'}</button>
-          </div>
-        </form>
-      ) : (
-        <form onSubmit={confirm} className="space-y-3">
-          <p className="text-sm text-gray-600">Enter the code we sent to <strong>{newEmail.trim().toLowerCase()}</strong>. It expires in 10 minutes.</p>
-          <input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" className={`${inputCls} max-w-[12rem] tracking-[0.3em] text-center`} autoFocus />
-          <div className="flex flex-wrap justify-between gap-2">
-            <button type="button" onClick={() => sendCode()} disabled={busy} className="text-sm font-semibold text-purple-700 hover:underline disabled:opacity-50">Send a new code</button>
-            <div className="flex gap-2">
-              <button type="button" onClick={reset} disabled={busy} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-white">Cancel</button>
-              <button type="submit" disabled={busy || otp.length !== 6} className="px-4 py-2 rounded-lg bg-purple-600 text-white font-semibold text-sm hover:bg-purple-700 disabled:opacity-60">{busy ? 'Checking…' : 'Confirm'}</button>
-            </div>
-          </div>
-        </form>
-      )}
-    </div>
+    <form onSubmit={save} className="border border-purple-200 bg-purple-50/40 rounded-lg p-4 space-y-3">
+      <p className="text-sm text-gray-600">Check the new address carefully. You&apos;ll use it to log in from now on.</p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="New email address" autoComplete="email" className={inputCls} />
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" autoComplete="current-password" className={inputCls} />
+      </div>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={reset} disabled={busy} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-sm hover:bg-white">Cancel</button>
+        <button type="submit" disabled={busy} className="px-4 py-2 rounded-lg bg-purple-600 text-white font-semibold text-sm hover:bg-purple-700 disabled:opacity-60">{busy ? 'Saving…' : 'Change email'}</button>
+      </div>
+    </form>
   );
 };
 
@@ -290,8 +256,6 @@ const ProfileSettings = () => {
         <dl className="grid grid-cols-2 gap-y-2 text-sm max-w-md">
           <dt className="text-gray-500">Status</dt>
           <dd><span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${statusCls}`}>{statusLabel}</span></dd>
-          <dt className="text-gray-500">Email verified</dt>
-          <dd className="font-medium text-gray-800">{profile.isVerified ? 'Yes' : 'No'}</dd>
           <dt className="text-gray-500">Seller since</dt>
           <dd className="font-medium text-gray-800">{fmtDate(profile.joinDate || profile.createdAt)}</dd>
         </dl>

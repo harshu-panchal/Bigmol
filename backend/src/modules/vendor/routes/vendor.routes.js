@@ -23,12 +23,9 @@ import { validate } from '../../../middlewares/validate.js';
 import {
     registerSchema,
     loginSchema,
-    verifyOtpSchema,
-    resendOtpSchema,
     refreshTokenSchema,
     logoutSchema,
     forgotPasswordSchema,
-    verifyResetOtpSchema,
     resetPasswordSchema
 } from '../validators/auth.validator.js';
 import {
@@ -52,10 +49,7 @@ const vendorAuth = [authenticate, authorize('vendor'), enforceAccountStatus];
 
 // Auth
 router.post('/auth/register', authLimiter, validate(registerSchema), authController.register);
-router.post('/auth/verify-otp', authLimiter, validate(verifyOtpSchema), authController.verifyOTP);
-router.post('/auth/resend-otp', otpLimiter, validate(resendOtpSchema), authController.resendOTP);
-router.post('/auth/forgot-password', authLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
-router.post('/auth/verify-reset-otp', authLimiter, validate(verifyResetOtpSchema), authController.verifyResetOTP);
+router.post('/auth/forgot-password', otpLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
 router.post('/auth/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
 router.post('/auth/login', authLimiter, validate(loginSchema), authController.login);
 router.post('/auth/refresh', validate(refreshTokenSchema), authController.refresh);
@@ -63,8 +57,7 @@ router.post('/auth/logout', validate(logoutSchema), authController.logout);
 router.get('/auth/profile', ...vendorAuth, authController.getProfile);
 router.put('/auth/profile', ...vendorAuth, authController.updateProfile);
 router.post('/auth/change-password', ...vendorAuth, authLimiter, authController.changePassword);
-router.post('/auth/change-email/request', ...vendorAuth, authLimiter, authController.requestEmailChange);
-router.post('/auth/change-email/confirm', ...vendorAuth, authLimiter, authController.confirmEmailChange);
+router.post('/auth/change-email', ...vendorAuth, authLimiter, authController.changeEmail);
 router.get('/auth/bank-details', ...vendorAuth, authController.getBankDetails);
 router.put('/auth/bank-details', ...vendorAuth, authLimiter, authController.updateBankDetails);
 router.get('/auth/tax-details', ...vendorAuth, authController.getTaxDetails);

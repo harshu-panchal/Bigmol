@@ -29,8 +29,8 @@ const resolveAuthorizedChannels = async (token) => {
         return ['admin'];
     }
     if (role === 'vendor') {
-        const vendor = await Vendor.findById(id).select('_id status isVerified').lean();
-        if (!vendor || !vendor.isVerified || vendor.status !== 'approved') return null;
+        const vendor = await Vendor.findById(id).select('_id status').lean();
+        if (!vendor || vendor.status !== 'approved') return null;
         return [`vendor:${id}`];
     }
     if (role === 'delivery') {

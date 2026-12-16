@@ -10,10 +10,12 @@ const OTP_LENGTH = 6;
 
 const DeliveryForgotPassword = () => {
   const navigate = useNavigate();
-  const { forgotPassword, verifyResetOtp, isLoading } = useDeliveryAuthStore();
+  const { forgotPassword, resetPassword, isLoading } = useDeliveryAuthStore();
   const [email, setEmail] = useState('');
   const [step, setStep] = useState('request');
   const [codes, setCodes] = useState(Array(OTP_LENGTH).fill(''));
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const inputRefs = useRef([]);
 
   useEffect(() => {
@@ -31,7 +33,8 @@ const DeliveryForgotPassword = () => {
 
     try {
       await forgotPassword(email.trim().toLowerCase());
-      toast.success('If the email exists, reset OTP has been sent.');
+      toast.success('If the account exists, a code was sent by SMS.');
+      setCodes(Array(OTP_LENGTH).fill(''));
       setStep('verify');
     } catch {
       // Global API interceptor shows toast
@@ -60,7 +63,7 @@ const DeliveryForgotPassword = () => {
     inputRefs.current[OTP_LENGTH - 1]?.focus();
   };
 
-  const handleVerifyOtp = async (e) => {
+  const handleResetPassword = async (e) => {
     e.preventDefault();
     const otp = codes.join('');
     if (otp.length !== OTP_LENGTH) {
@@ -68,10 +71,19 @@ const DeliveryForgotPassword = () => {
       return;
     }
 
+    if (password.length < 6) {
+      toast.error('Password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      toast.error('Passwords do not match.');
+      return;
+    }
+
     try {
-      await verifyResetOtp(email.trim().toLowerCase(), otp);
-      toast.success('OTP verified. Please set your new password.');
-      navigate(`/delivery/reset-password?email=${encodeURIComponent(email.trim().toLowerCase())}`);
+      await resetPassword(email.trim().toLowerCase(), otp, password, confirmPassword);
+      toast.success('Password reset. Please log in.');
+      navigate('/delivery/login', { replace: true });
     } catch {
       // Global API interceptor shows toast
     }
@@ -84,8 +96,8 @@ const DeliveryForgotPassword = () => {
         title="Forgot Password"
         subtitle={
           step === 'request'
-            ? 'Enter your delivery partner email to receive a 6-digit OTP.'
-            : `Enter the 6-digit OTP sent to ${email}`
+            ? 'Enter your email and we\'ll send a 6-digit OTP by SMS to your registered mobile number.'
+            : `Enter the OTP sent by SMS to the mobile number registered for ${email}`
         }
       >
         {step === 'request' ? (
@@ -114,7 +126,7 @@ const DeliveryForgotPassword = () => {
             </button>
           </form>
         ) : (
-          <form onSubmit={handleVerifyOtp} className="space-y-5">
+          <form onSubmit={handleResetPassword} className="space-y-5">
             <div className="grid grid-cols-6 gap-2">
               {codes.map((code, index) => (
                 <input
@@ -134,6 +146,23 @@ const DeliveryForgotPassword = () => {
                 />
               ))}
             </div>
+
+            {[
+              ['New password', password, setPassword],
+              ['Confirm new password', confirmPassword, setConfirmPassword],
+            ].map(([label, value, setValue]) => (
+              <input
+                key={label}
+                type="password"
+                autoComplete="new-password"
+                aria-label={label}
+                placeholder={label}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                className="w-full h-12 px-3.5 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:border-primary-600"
+                required
+              />
+            ))}
 
             <div className="flex items-center justify-between text-xs">
               <button
@@ -160,11 +189,11 @@ const DeliveryForgotPassword = () => {
               className="w-full h-12 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-semibold text-sm shadow-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
             >
               {isLoading ? (
-                'Verifying...'
+                'Saving...'
               ) : (
                 <>
                   <FiCheck />
-                  <span>Verify OTP</span>
+                  <span>Save Password</span>
                 </>
               )}
             </button>

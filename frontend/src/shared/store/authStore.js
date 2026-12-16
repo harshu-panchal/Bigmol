@@ -9,7 +9,7 @@ const startSession = (set, payload) => {
     throw new Error('Invalid login response from server.');
   }
 
-  set({ user, token: accessToken, refreshToken, isAuthenticated: true, pendingEmail: null, isLoading: false });
+  set({ user, token: accessToken, refreshToken, isAuthenticated: true, isLoading: false });
   localStorage.setItem('token', accessToken);
   localStorage.setItem('refresh-token', refreshToken);
   import('../firebase/messaging')
@@ -27,7 +27,6 @@ export const useAuthStore = create(
       refreshToken: null,
       isAuthenticated: false,
       isLoading: false,
-      pendingEmail: null,
 
       // Login action
       login: async (email, password, rememberMe = false) => {
@@ -39,20 +38,6 @@ export const useAuthStore = create(
           const user = startSession(set, payload);
 
           return { success: true, user };
-        } catch (error) {
-          const backendMessage = String(
-            error?.response?.data?.message ||
-            error?.response?.data?.error ||
-            error?.message ||
-            ''
-          ).toLowerCase();
-          if (
-            backendMessage.includes('email not verified') ||
-            backendMessage.includes('verify your email')
-          ) {
-            set({ pendingEmail: String(email || '').trim().toLowerCase(), isLoading: false });
-          }
-          throw error;
         } finally {
           set({ isLoading: false });
         }
@@ -78,35 +63,6 @@ export const useAuthStore = create(
         }
       },
 
-      // Verify OTP and complete login
-      verifyOTP: async (email, otp) => {
-        set({ isLoading: true });
-        try {
-          const normalizedEmail = String(email || '').trim().toLowerCase();
-          const response = await api.post('/user/auth/verify-otp', { email: normalizedEmail, otp });
-          const payload = response?.data ?? response;
-          const user = startSession(set, payload);
-          return { success: true, user };
-        } catch (error) {
-          set({ isLoading: false });
-          throw error;
-        }
-      },
-
-      // Resend OTP
-      resendOTP: async (email) => {
-        set({ isLoading: true });
-        try {
-          const normalizedEmail = String(email || '').trim().toLowerCase();
-          await api.post('/user/auth/resend-otp', { email: normalizedEmail });
-          set({ isLoading: false });
-          return { success: true };
-        } catch (error) {
-          set({ isLoading: false });
-          throw error;
-        }
-      },
-
       forgotPassword: async (email) => {
         set({ isLoading: true });
         try {
@@ -120,24 +76,11 @@ export const useAuthStore = create(
         }
       },
 
-      verifyResetOtp: async (email, otp) => {
+      resetPassword: async (email, otp, password, confirmPassword) => {
         set({ isLoading: true });
         try {
           const normalizedEmail = String(email || '').trim().toLowerCase();
-          await api.post('/user/auth/verify-reset-otp', { email: normalizedEmail, otp });
-          set({ isLoading: false });
-          return { success: true };
-        } catch (error) {
-          set({ isLoading: false });
-          throw error;
-        }
-      },
-
-      resetPassword: async (email, password, confirmPassword) => {
-        set({ isLoading: true });
-        try {
-          const normalizedEmail = String(email || '').trim().toLowerCase();
-          await api.post('/user/auth/reset-password', { email: normalizedEmail, password, confirmPassword });
+          await api.post('/user/auth/reset-password', { email: normalizedEmail, otp, password, confirmPassword });
           set({ isLoading: false });
           return { success: true };
         } catch (error) {
@@ -170,7 +113,6 @@ export const useAuthStore = create(
           token: null,
           refreshToken: null,
           isAuthenticated: false,
-          pendingEmail: null,
         });
         localStorage.removeItem('token');
         localStorage.removeItem('refresh-token');
@@ -283,7 +225,6 @@ export const useAuthStore = create(
         token: state.token,
         refreshToken: state.refreshToken,
         isAuthenticated: state.isAuthenticated,
-        pendingEmail: state.pendingEmail,
       }),
     }
   )

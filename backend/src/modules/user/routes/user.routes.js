@@ -19,12 +19,9 @@ import {
     sendPhoneCodeSchema,
     verifyPhoneCodeSchema,
     loginSchema,
-    otpSchema,
-    resendOtpSchema,
     refreshTokenSchema,
     logoutSchema,
     forgotPasswordSchema,
-    verifyResetOtpSchema,
     resetPasswordSchema,
     updateProfileSchema,
     changePasswordSchema,
@@ -41,10 +38,7 @@ const customerAuth = [authenticate, authorize('customer'), enforceAccountStatus]
 // Auth routes
 router.post('/auth/phone/send-otp', otpLimiter, validate(sendPhoneCodeSchema), authController.sendPhoneCode);
 router.post('/auth/phone/verify-otp', authLimiter, validate(verifyPhoneCodeSchema), authController.verifyPhoneCode);
-router.post('/auth/verify-otp', authLimiter, validate(otpSchema), authController.verifyOTP);
-router.post('/auth/resend-otp', otpLimiter, validate(resendOtpSchema), authController.resendOTP);
-router.post('/auth/forgot-password', authLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
-router.post('/auth/verify-reset-otp', authLimiter, validate(verifyResetOtpSchema), authController.verifyResetOTP);
+router.post('/auth/forgot-password', otpLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
 router.post('/auth/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
 router.post('/auth/login', authLimiter, validate(loginSchema), authController.login);
 router.post('/auth/refresh', validate(refreshTokenSchema), authController.refresh);

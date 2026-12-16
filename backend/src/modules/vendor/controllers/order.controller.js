@@ -14,7 +14,7 @@ import { createNotification } from '../../../services/notification.service.js';
 import {
     PAYMENT_CLEARED_FILTER, applyVendorStatus, applyManualVendorDeliveryCompletion, cancelVendorPart,
     deriveOrderStatus, hashDeliveryOtp, issueDeliveryCode, issueGroupDeliveryCode, issueSellerPickupCode,
-    recordHistory, sendDeliveryCodeEmail, sendSellerPickupCodeEmail, usesPerGroupDeliveryOtp,
+    recordHistory, notifyDeliveryCode, usesPerGroupDeliveryOtp,
 } from '../../../services/orderLifecycle.service.js';
 import { bookShipment, syncOrderShipments } from '../../../services/shipment.service.js';
 import { emitOrderRealtime } from '../../../services/realtime.service.js';
@@ -229,7 +229,7 @@ export const sendManualDelivery = asyncHandler(async (req, res) => {
         vendorId: req.user.id,
         extraRiderIds: isReassigned ? [previousRiderId] : [],
     });
-    if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
+    if (deliveryCode) await notifyDeliveryCode(order, deliveryCode);
 
     const tasks = [
         createNotification({
@@ -296,8 +296,6 @@ export const resendSellerPickupOtpForVendor = asyncHandler(async (req, res) => {
     const code = issueSellerPickupCode(group);
     await order.save();
     emitOrderRealtime(order, { event: 'seller_pickup_otp_resent', vendorId: req.user.id });
-    const vendor = await Vendor.findById(req.user.id).select('email').lean();
-    if (vendor?.email) await sendSellerPickupCodeEmail(vendor.email, order, code);
 
     res.status(200).json(new ApiResponse(200, { sellerPickupCode: code }, 'New seller pickup OTP generated.'));
 });
@@ -325,8 +323,8 @@ export const resendManualDeliveryOtp = asyncHandler(async (req, res) => {
     const code = useGroupOtp ? issueGroupDeliveryCode(group) : issueDeliveryCode(order);
     await order.save();
     emitOrderRealtime(order, { event: 'delivery_otp_resent', vendorId: req.user.id });
-    const sent = await sendDeliveryCodeEmail(order, code);
-    res.status(200).json(new ApiResponse(200, { emailSent: sent }, sent ? 'Delivery code resent to customer.' : 'New delivery code generated. Customer can view it on their order page.'));
+    await notifyDeliveryCode(order, code);
+    res.status(200).json(new ApiResponse(200, null, 'New delivery code sent to the customer in the app.'));
 });
 
 // POST /api/vendor/orders/:id/manual-delivery/complete
@@ -452,7 +450,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     if (!changed) return res.status(200).json(new ApiResponse(200, sanitizeOrderForVendor(order, req.user.id), `Already ${status}.`));
     await order.save();
     emitOrderRealtime(order, { event: 'vendor_status_updated', vendorId: req.user.id });
-    if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
+    if (deliveryCode) await notifyDeliveryCode(order, deliveryCode);
 
     const notificationTasks = [];
     if (order.userId) {

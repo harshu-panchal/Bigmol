@@ -24,15 +24,6 @@ export const loginSchema = Joi.object({
     password: Joi.string().required(),
 });
 
-export const verifyOtpSchema = Joi.object({
-    email: Joi.string().email().lowercase().required(),
-    otp: Joi.string().pattern(/^\d{6}$/).required(),
-});
-
-export const resendOtpSchema = Joi.object({
-    email: Joi.string().email().lowercase().required(),
-});
-
 export const refreshTokenSchema = Joi.object({
     refreshToken: Joi.string().required(),
 });
@@ -45,13 +36,9 @@ export const forgotPasswordSchema = Joi.object({
     email: Joi.string().email().lowercase().required(),
 });
 
-export const verifyResetOtpSchema = Joi.object({
-    email: Joi.string().email().lowercase().required(),
-    otp: Joi.string().pattern(/^\d{6}$/).required(),
-});
-
 export const resetPasswordSchema = Joi.object({
     email: Joi.string().email().lowercase().required(),
+    otp: Joi.string().pattern(/^\d{6}$/).required().messages({ 'string.pattern.base': 'Enter the 6-digit code.' }),
     password: Joi.string().min(8).max(128).required(),
     confirmPassword: Joi.string().valid(Joi.ref('password')).required().messages({
         'any.only': 'Confirm password must match password.',

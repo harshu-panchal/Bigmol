@@ -48,8 +48,6 @@ const HelpPage = lazy(loadHelp);
 const ForgotPasswordPage = lazyNamed(loadAuthPages, 'ForgotPasswordPage');
 const LoginPage = lazyNamed(loadAuthPages, 'LoginPage');
 const RegisterPage = lazyNamed(loadAuthPages, 'RegisterPage');
-const ResetPasswordPage = lazyNamed(loadAuthPages, 'ResetPasswordPage');
-const VerificationPage = lazyNamed(loadAuthPages, 'VerificationPage');
 
 /** Pages an admin can switch off in Settings → Content & Features. */
 const FeatureGate = ({ feature, children }) =>
@@ -124,9 +122,7 @@ const storefrontRoutes = (
     <Route element={<AuthLayout />}>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
-      <Route path="/verification" element={<VerificationPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
     </Route>
   </>
 );

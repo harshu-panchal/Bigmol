@@ -41,11 +41,8 @@ const AUTH_SCOPES = {
 const EXCLUDED_AUTH_SUFFIXES = [
   '/auth/login',
   '/auth/register',
-  '/auth/verify-otp',
   '/auth/phone/',
-  '/auth/resend-otp',
   '/auth/forgot-password',
-  '/auth/verify-reset-otp',
   '/auth/reset-password',
   '/auth/refresh',
   '/auth/logout',
@@ -297,9 +294,7 @@ api.interceptors.response.use(
           const isAuthPage =
             currentPath === '/login' ||
             currentPath === '/register' ||
-            currentPath === '/verification' ||
-            currentPath === '/forgot-password' ||
-            currentPath === '/reset-password';
+            currentPath === '/forgot-password';
           if (!isAuthPage) {
             toast.error('Your session has expired. Please sign in again.', { id: 'session-expired' });
             redirectTo(routeConfig.loginPath);

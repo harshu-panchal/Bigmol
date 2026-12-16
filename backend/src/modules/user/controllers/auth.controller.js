@@ -3,9 +3,8 @@ import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import User from '../../../models/User.model.js';
 import { generateTokens } from '../../../utils/generateToken.js';
-import { sendOTP, generateOtpCode, hashOtp, isValidOtpHash, OTP_MAX_ATTEMPTS } from '../../../services/otp.service.js';
 import { consumePhoneOtp, sendPhoneOtp } from '../../../services/phoneOtp.service.js';
-import { sendEmail } from '../../../services/email.service.js';
+import { resetPasswordWithCode, sendPasswordResetCode } from '../../../services/passwordReset.service.js';
 import {
     optimizeLocalFileToMediaAndCleanup,
     deleteStoredAsset,
@@ -79,43 +78,6 @@ export const verifyPhoneCode = asyncHandler(async (req, res) => {
     );
 });
 
-// POST /api/user/auth/verify-otp
-export const verifyOTP = asyncHandler(async (req, res) => {
-    const { email, otp } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const user = await User.findOne({ email: normalizedEmail }).select('+password +otp +otpExpiry +otpAttempts');
-    if (!user || !user.otp || !user.otpExpiry) {
-        throw new ApiError(400, 'Invalid or expired OTP.');
-    }
-    if (user.otpExpiry < new Date()) {
-        throw new ApiError(400, 'OTP has expired. Please request a new one.');
-    }
-    if ((user.otpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
-        user.otp = undefined;
-        user.otpExpiry = undefined;
-        await user.save({ validateBeforeSave: false });
-        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new OTP.');
-    }
-    if (!isValidOtpHash('verify', user._id, otp, user.otp)) {
-        user.otpAttempts = (user.otpAttempts || 0) + 1;
-        if (user.otpAttempts >= OTP_MAX_ATTEMPTS) {
-            user.otp = undefined;
-            user.otpExpiry = undefined;
-        }
-        await user.save({ validateBeforeSave: false });
-        throw new ApiError(400, 'Invalid or expired OTP.');
-    }
-
-    user.isVerified = true;
-    user.otp = undefined;
-    user.otpExpiry = undefined;
-    user.otpAttempts = 0;
-    await user.save();
-
-    res.status(200).json(new ApiResponse(200, await openSession(user), 'Email verified successfully.'));
-});
-
 // POST /api/user/auth/login
 export const login = asyncHandler(async (req, res) => {
     const { email, password } = req.body;
@@ -128,10 +90,6 @@ export const login = asyncHandler(async (req, res) => {
     if (!isMatch) throw new ApiError(401, 'Invalid email or password.');
 
     if (!user.isActive) throw new ApiError(403, 'Your account has been deactivated.');
-    if (!user.isVerified) {
-        await sendOTP(user, 'email_verification');
-        throw new ApiError(403, 'Email not verified. A new OTP has been sent to your email.');
-    }
 
     res.status(200).json(new ApiResponse(200, await openSession(user), 'Login successful.'));
 });
@@ -144,7 +102,6 @@ export const refresh = asyncHandler(async (req, res) => {
 
     if (!user) throw new ApiError(401, 'Invalid refresh token.');
     if (!user.isActive) throw new ApiError(403, 'Your account has been deactivated.');
-    if (!user.isVerified && !user.isPhoneVerified) throw new ApiError(403, 'Please verify your email first.');
 
     const tokens = await rotateRefreshSession(
         user,
@@ -174,111 +131,20 @@ export const logout = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, null, 'Logged out successfully.'));
 });
 
-// POST /api/user/auth/resend-otp
-export const resendOTP = asyncHandler(async (req, res) => {
-    const { email } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail }).select('+password');
-    // Mobile sign-ups never confirmed this email, so it must not be able to open the account.
-    if (user?.password && !user.isVerified) {
-        await sendOTP(user, 'email_verification');
-    }
-    res.status(200).json(new ApiResponse(200, null, 'If the account is eligible, an OTP has been sent.'));
-});
-
-// POST /api/user/auth/forgot-password
+// POST /api/user/auth/forgot-password: texts a code to the registered mobile number
 export const forgotPassword = asyncHandler(async (req, res) => {
-    const { email } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const user = await User.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-
-    // Generic response to avoid account enumeration.
-    if (!user || !user.isVerified || !user.isActive) {
-        return res.status(200).json(new ApiResponse(200, null, 'If the email exists, a reset OTP has been sent.'));
-    }
-
-    const otp = generateOtpCode();
-    user.resetOtp = hashOtp('reset', user._id, otp);
-    user.resetOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-    user.resetOtpVerified = false;
-    user.resetOtpAttempts = 0;
-    await user.save({ validateBeforeSave: false });
-
-    try {
-        await sendEmail({
-            to: user.email,
-            subject: 'Password reset OTP',
-            text: `Your password reset OTP is ${otp}. It expires in 10 minutes.`,
-            html: `<p>Your password reset OTP is <strong>${otp}</strong>. It expires in 10 minutes.</p>`,
-        });
-    } catch (err) {
-        console.warn(`[User Forgot Password] Email send failed for ${user.email}: ${err.message}`);
-        if (process.env.NODE_ENV !== 'production') {
-            console.log(`[User Forgot Password] Reset OTP generated for ${user.email}`);
-        }
-    }
-
-    return res.status(200).json(new ApiResponse(200, null, 'If the email exists, a reset OTP has been sent.'));
-});
-
-// POST /api/user/auth/verify-reset-otp
-export const verifyResetOTP = asyncHandler(async (req, res) => {
-    const { email, otp } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const user = await User.findOne({ email: normalizedEmail }).select('+resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-    if (!user || !user.resetOtp || !user.resetOtpExpiry) {
-        throw new ApiError(400, 'Invalid or expired reset OTP.');
-    }
-    if (user.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-    if ((user.resetOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
-        user.resetOtp = undefined;
-        user.resetOtpExpiry = undefined;
-        user.resetOtpVerified = false;
-        await user.save({ validateBeforeSave: false });
-        throw new ApiError(429, 'Too many failed OTP attempts. Please request a new reset OTP.');
-    }
-    if (!isValidOtpHash('reset', user._id, otp, user.resetOtp)) {
-        user.resetOtpAttempts = (user.resetOtpAttempts || 0) + 1;
-        if (user.resetOtpAttempts >= OTP_MAX_ATTEMPTS) {
-            user.resetOtp = undefined;
-            user.resetOtpExpiry = undefined;
-        }
-        await user.save({ validateBeforeSave: false });
-        throw new ApiError(400, 'Invalid or expired reset OTP.');
-    }
-
-    user.resetOtpVerified = true;
-    user.resetOtpAttempts = 0;
-    await user.save({ validateBeforeSave: false });
-
-    return res.status(200).json(new ApiResponse(200, null, 'Reset OTP verified.'));
+    const user = await User.findOne({ email: req.body.email.trim().toLowerCase() });
+    await sendPasswordResetCode(user?.isActive ? user : null);
+    res.status(200).json(new ApiResponse(200, null, 'If the account exists, a code has been sent to its registered mobile number.'));
 });
 
 // POST /api/user/auth/reset-password
 export const resetPassword = asyncHandler(async (req, res) => {
-    const { email, password } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    const user = await User.findOne({ email: normalizedEmail }).select('+password +resetOtp +resetOtpExpiry +resetOtpVerified +resetOtpAttempts');
-    if (!user || !user.resetOtpVerified || !user.resetOtp || !user.resetOtpExpiry) {
-        throw new ApiError(400, 'Invalid or unverified password reset request.');
-    }
-    if (user.resetOtpExpiry < new Date()) throw new ApiError(400, 'Reset OTP has expired.');
-
-    user.password = password;
-    user.passwordChangedAt = new Date(Date.now() - 1000);
-    user.resetOtp = undefined;
-    user.resetOtpExpiry = undefined;
-    user.resetOtpVerified = false;
-    user.resetOtpAttempts = 0;
-    user.refreshTokenHash = undefined;
-    user.refreshTokenExpiresAt = undefined;
-    await user.save();
+    const { email, otp, password } = req.body;
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
+    await resetPasswordWithCode(user?.isActive ? user : null, otp, password);
     invalidateAccountStatusCache('customer', user._id);
-
-    return res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
+    res.status(200).json(new ApiResponse(200, null, 'Password reset successful. Please login.'));
 });
 
 // GET /api/user/auth/profile

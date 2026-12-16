@@ -5,6 +5,8 @@ import mongoose from 'mongoose';
 import connectDB from '../src/config/db.js';
 import app from '../src/app.js';
 import User from '../src/models/User.model.js';
+import PhoneOtp from '../src/models/PhoneOtp.model.js';
+import { hashOtp } from '../src/services/otp.service.js';
 import Product from '../src/models/Product.model.js';
 import Category from '../src/models/Category.model.js';
 import Vendor from '../src/models/Vendor.model.js';
@@ -203,34 +205,39 @@ async function runSecurityAndApiTests() {
     );
 
     // 6. OTP Hashing & Brute-Force Lockout
+    // The code is written straight to the database, so no SMS is sent.
     const tempEmail = `otptest_${Date.now()}@example.com`;
-    await User.create({ name: 'OTP Security Test', email: tempEmail, password: 'Password@123' });
-    await request('/api/user/auth/resend-otp', { method: 'POST', body: { email: tempEmail } });
-    const userInDb = await User.findOne({ email: tempEmail }).select('+otp +otpAttempts').lean();
-    if (userInDb?._id) cleanup.users.push(userInDb._id);
-    assert(
-      Boolean(userInDb?._id),
-      'Created temporary user for OTP lockout test'
+    const tempPhone = `6${String(Date.now()).slice(-9)}`;
+    const tempUser = await User.create({ name: 'OTP Security Test', email: tempEmail, password: 'Password@123', phone: tempPhone });
+    cleanup.users.push(tempUser._id);
+    const putCode = (otp) => PhoneOtp.updateOne(
+      { phone: tempPhone },
+      { $set: { otpHash: hashOtp('phone', tempPhone, otp), otpExpiry: new Date(Date.now() + 600000), attempts: 0, purgeAt: new Date(Date.now() + 600000) } },
+      { upsert: true }
     );
+    const resetWith = (otp) => request('/api/user/auth/reset-password', {
+      method: 'POST',
+      body: { email: tempEmail, otp, password: 'NewPass@123', confirmPassword: 'NewPass@123' },
+    });
+    const loginWith = (password) => request('/api/user/auth/login', { method: 'POST', body: { email: tempEmail, password } });
 
-    assert(
-      Boolean(userInDb?.otp && !/^\d{6}$/.test(userInDb.otp) && userInDb.otp.length === 64),
-      'Stored user verification OTP is HMAC-SHA256 hashed (never plaintext 6 digits)',
-      `otpLen=${userInDb?.otp?.length}`
-    );
+    assert((await loginWith('Password@123')).status === 200, 'Password login works without email verification');
 
-    for (let i = 0; i < 5; i++) {
-      await request('/api/user/auth/verify-otp', {
-        method: 'POST',
-        body: { email: tempEmail, otp: '000000' },
-      });
-    }
-    const lockedUser = await User.findById(userInDb._id).select('+otp +otpAttempts').lean();
+    await putCode('123456');
+    for (let i = 0; i < 5; i++) await resetWith('000000');
+    assert((await resetWith('123456')).status === 400, '5 wrong reset codes lock out even the right code');
+
+    await putCode('123456');
+    const resetRes = await resetWith('123456');
+    assert(resetRes.status === 200, 'The right SMS code resets the password', `status=${resetRes.status}`);
+    assert((await resetWith('123456')).status === 400, 'A reset code works only once');
     assert(
-      Number(lockedUser?.otpAttempts || 0) >= 5 && !lockedUser?.otp,
-      '5 wrong OTP attempts invalidate active OTP and lock verification until resend',
-      `attempts=${lockedUser?.otpAttempts}, hasOtp=${Boolean(lockedUser?.otp)}`
+      (await loginWith('Password@123')).status === 401 && (await loginWith('NewPass@123')).status === 200,
+      'Only the new password logs in after a reset'
     );
+    const unknownRes = await request('/api/user/auth/forgot-password', { method: 'POST', body: { email: `otptest_none_${Date.now()}@example.com` } });
+    assert(unknownRes.status === 200, 'Forgot password does not reveal unknown emails');
+    await PhoneOtp.deleteOne({ phone: tempPhone });
 
     // 7. Fixed Coupon Subtotal Cap Validation
     const couponCode = `SECCAP${Date.now()}`;

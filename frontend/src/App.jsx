@@ -100,7 +100,6 @@ const Authentication = lazy(() => import("./modules/Admin/pages/firebase/Authent
 const DeliveryLogin = lazy(() => import("./modules/Delivery/pages/Login"));
 const DeliveryRegister = lazy(() => import("./modules/Delivery/pages/Register"));
 const DeliveryForgotPassword = lazy(() => import("./modules/Delivery/pages/ForgotPassword"));
-const DeliveryResetPassword = lazy(() => import("./modules/Delivery/pages/ResetPassword"));
 const DeliveryProtectedRoute = lazy(() => import("./modules/Delivery/components/DeliveryProtectedRoute"));
 const DeliveryLayout = lazy(() => import("./modules/Delivery/components/Layout/DeliveryLayout"));
 const DeliveryDashboard = lazy(() => import("./modules/Delivery/pages/Dashboard"));
@@ -113,9 +112,7 @@ const DeliveryEarnings = lazy(() => import("./modules/Delivery/pages/Earnings"))
 // Vendor (lazy loaded only when visiting /vendor/*)
 const VendorLogin = lazy(() => import("./modules/Vendor/pages/Login"));
 const VendorRegister = lazy(() => import("./modules/Vendor/pages/Register"));
-const VendorVerification = lazy(() => import("./modules/Vendor/pages/Verification"));
 const VendorForgotPassword = lazy(() => import("./modules/Vendor/pages/ForgotPassword"));
-const VendorResetPassword = lazy(() => import("./modules/Vendor/pages/ResetPassword"));
 const VendorProtectedRoute = lazy(() => import("./modules/Vendor/components/VendorProtectedRoute"));
 const VendorLayout = lazy(() => import("./modules/Vendor/components/Layout/VendorLayout"));
 const VendorDashboard = lazy(() => import("./modules/Vendor/pages/Dashboard"));
@@ -341,10 +338,6 @@ const AppRoutes = () => {
         path="/delivery/forgot-password"
         element={<DeliveryForgotPassword />}
       />
-      <Route
-        path="/delivery/reset-password"
-        element={<DeliveryResetPassword />}
-      />
       {renderPublicPanelPolicyRoutes('delivery', { includePoliciesRoot: true })}
       <Route
         path="/delivery/policies"
@@ -383,12 +376,10 @@ const AppRoutes = () => {
       {/* Vendor Routes */}
       <Route path="/vendor/login" element={<VendorLogin />} />
       <Route path="/vendor/register" element={<VendorRegister />} />
-      <Route path="/vendor/verification" element={<VendorVerification />} />
       <Route
         path="/vendor/forgot-password"
         element={<VendorForgotPassword />}
       />
-      <Route path="/vendor/reset-password" element={<VendorResetPassword />} />
       {renderPublicPanelPolicyRoutes('vendor', { includePoliciesRoot: true })}
       <Route
         path="/vendor/policies"

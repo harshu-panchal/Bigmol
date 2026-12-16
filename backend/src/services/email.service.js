@@ -3,6 +3,9 @@ import { getSettings } from './settings.service.js';
 
 // SMTP from Admin → Settings → Email when filled in, otherwise from .env.
 let cachedTransport = { key: '', transporter: null };
+let warnedNotSetUp = false;
+
+// Returns null when no SMTP login is set up.
 const resolveMailer = async () => {
     const e = (await getSettings()).email;
     const useSettings = Boolean(e.smtpHost);
@@ -12,6 +15,7 @@ const resolveMailer = async () => {
         user: useSettings ? e.smtpUser : process.env.SMTP_USER,
         pass: useSettings ? e.smtpPassword : process.env.SMTP_PASS,
     };
+    if (!cfg.host || !cfg.user || !cfg.pass) return null;
     const key = JSON.stringify(cfg);
     if (cachedTransport.key !== key) {
         cachedTransport = {
@@ -34,9 +38,16 @@ const resolveMailer = async () => {
 /**
  * Send an email
  * @param {Object} options - { to, subject, html, text }
+ * @returns null without sending when SMTP is not set up
  */
 export const sendEmail = async ({ to, subject, html, text }) => {
-    const { transporter, from } = await resolveMailer();
+    const mailer = await resolveMailer();
+    if (!mailer) {
+        if (!warnedNotSetUp) console.warn('[email] SMTP is not set up, so emails are not being sent.');
+        warnedNotSetUp = true;
+        return null;
+    }
+    const { transporter, from } = mailer;
     return transporter.sendMail({ from, to, subject, html, text });
 };
 

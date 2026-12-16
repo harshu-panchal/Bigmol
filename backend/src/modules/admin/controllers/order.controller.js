@@ -9,7 +9,7 @@ import User from '../../../models/User.model.js';
 import { createNotification } from '../../../services/notification.service.js';
 import {
     AWAITING_PAYMENT_FILTER, PAYMENT_CLEARED_FILTER, applyOrderStatus, cancelOrder, isAwaitingPayment,
-    isRefundActionable, markRefundProcessed, processRefunds, recordHistory, sendDeliveryCodeEmail,
+    isRefundActionable, markRefundProcessed, processRefunds, recordHistory, notifyDeliveryCode,
 } from '../../../services/orderLifecycle.service.js';
 import { syncOrderShipments } from '../../../services/shipment.service.js';
 import { emitOrderRealtime } from '../../../services/realtime.service.js';
@@ -150,7 +150,7 @@ const changeOrderStatusAsAdmin = async (order, nextStatus, { actorId, reason }) 
     if (!changed) return order;
     await order.save();
     emitOrderRealtime(order, { event: 'admin_status_updated' });
-    if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
+    if (deliveryCode) await notifyDeliveryCode(order, deliveryCode);
 
     const message = `Order ${order.orderId} is now ${nextStatus}.`;
     const tasks = [];

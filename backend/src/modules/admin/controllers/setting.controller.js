@@ -192,7 +192,8 @@ export const sendTestEmail = asyncHandler(async (req, res) => {
     const to = String(req.body?.to || admin?.email || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new ApiError(400, 'Enter a valid email address.');
     try {
-        await sendEmail({ to, subject: 'Test email from your store', html: '<p>Your email settings work. 🎉</p>' });
+        const sent = await sendEmail({ to, subject: 'Test email from your store', html: '<p>Your email settings work. 🎉</p>' });
+        if (!sent) throw new Error('fill in the SMTP host, username and password first.');
     } catch (err) {
         throw new ApiError(400, `Email failed: ${err.message}`);
     }

@@ -9,12 +9,11 @@ import PickupLocation from '../../../models/PickupLocation.model.js';
 import Admin from '../../../models/Admin.model.js';
 import mongoose from 'mongoose';
 import crypto from 'crypto';
-import { sendEmail } from '../../../services/email.service.js';
 import { createNotification } from '../../../services/notification.service.js';
 
 import {
     applyDeliveryProgress, getRiderCodSummaryForOrder, hashDeliveryOtp, issueDeliveryCode, issueGroupDeliveryCode,
-    issueSellerPickupCode, respondToDeliveryAssignment, sendDeliveryCodeEmail, sendSellerPickupCodeEmail,
+    issueSellerPickupCode, respondToDeliveryAssignment, notifyDeliveryCode,
     usesPerGroupDeliveryOtp, verifySellerPickupAndShip,
 } from '../../../services/orderLifecycle.service.js';
 import { emitOrderRealtime, emitReturnRealtime } from '../../../services/realtime.service.js';
@@ -418,14 +417,7 @@ export const respondOrder = asyncHandler(async (req, res) => {
         const rider = await DeliveryBoy.findById(req.user.id).select('name phone vendorId').lean();
         const tasks = [];
         if (result.action === 'accept') {
-            const vendorIds = result.pickupCodesByVendor.map((p) => p.vendorId);
-            const vendors = await Vendor.find({ _id: { $in: vendorIds } }).select('email storeName name').lean();
-            const vendorMap = new Map(vendors.map((v) => [String(v._id), v]));
             for (const { vendorId, code } of result.pickupCodesByVendor) {
-                const v = vendorMap.get(String(vendorId));
-                if (v?.email) {
-                    tasks.push(sendSellerPickupCodeEmail(v.email, order, code));
-                }
                 tasks.push(
                     createNotification({
                         recipientId: vendorId,
@@ -520,7 +512,7 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
         updatedVendorIds = pickupRes.updatedVendorIds || [];
         await order.save();
         emitOrderRealtime(order, { event: 'delivery_shipped' });
-        if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
+        if (deliveryCode) await notifyDeliveryCode(order, deliveryCode);
     } else {
         const normalizedOtp = String(otp || '').trim();
         if (!/^\d{6}$/.test(normalizedOtp)) {
@@ -574,7 +566,7 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
         updatedVendorIds = resProg.updatedVendorIds || [];
         await order.save();
         emitOrderRealtime(order, { event: 'delivered' });
-        if (deliveryCode) await sendDeliveryCodeEmail(order, deliveryCode);
+        if (deliveryCode) await notifyDeliveryCode(order, deliveryCode);
         await DeliveryBoy.findByIdAndUpdate(req.user.id, { $inc: { totalDeliveries: 1 } });
     }
 
@@ -675,11 +667,8 @@ export const resendSellerPickupOtp = asyncHandler(async (req, res) => {
     await order.save();
     emitOrderRealtime(order, { event: 'seller_pickup_otp_resent' });
 
-    const vendors = await Vendor.find({ _id: { $in: codes.map((c) => c.vendorId) } }).select('email').lean();
-    const emailMap = new Map(vendors.map((v) => [String(v._id), v.email]));
     await Promise.allSettled(
-        codes.flatMap(({ vendorId, code }) => [
-            emailMap.get(vendorId) ? sendSellerPickupCodeEmail(emailMap.get(vendorId), order, code) : Promise.resolve(),
+        codes.map(({ vendorId, code }) =>
             createNotification({
                 recipientId: vendorId,
                 recipientType: 'vendor',
@@ -687,8 +676,8 @@ export const resendSellerPickupOtp = asyncHandler(async (req, res) => {
                 message: `New pickup OTP for order ${order.orderId}: ${code}.`,
                 type: 'order',
                 data: { orderId: String(order.orderId), pickupCode: code },
-            }),
-        ])
+            })
+        )
     );
 
     return res.status(200).json(new ApiResponse(200, null, 'Seller pickup code resent to seller.'));
@@ -736,10 +725,7 @@ export const resendDeliveryOtp = asyncHandler(async (req, res) => {
     }
     await order.save();
     emitOrderRealtime(order, { event: 'delivery_otp_resent' });
-    const sent = await sendDeliveryCodeEmail(order, code);
-    if (!sent) {
-        throw new ApiError(400, 'Could not email the customer. They can also see the code on their order page.');
-    }
+    await notifyDeliveryCode(order, code);
 
     return res.status(200).json(new ApiResponse(200, null, 'Delivery OTP resent successfully.'));
 });
@@ -948,21 +934,6 @@ export const sendPickupOtp = asyncHandler(async (req, res) => {
                 pickupCode: generatedOtp,
             },
         }).catch(() => {});
-    }
-
-    // Send email
-    const to = pickup.userId?.email || pickup.orderId?.shippingAddress?.email;
-    if (to) {
-        try {
-            await sendEmail({
-                to,
-                subject: `Pickup OTP for Return Request`,
-                text: `Your pickup verification OTP is ${generatedOtp}. Share it with the delivery partner only during item collection.`,
-                html: `<p>Your pickup verification OTP is <strong>${generatedOtp}</strong>.</p><p>Share it with the delivery partner only during item collection.</p>`,
-            });
-        } catch (err) {
-            console.warn(`[Pickup OTP] Failed to send email: ${err.message}`);
-        }
     }
 
     res.status(200).json(new ApiResponse(200, { sent: true }, 'Pickup OTP sent successfully.'));

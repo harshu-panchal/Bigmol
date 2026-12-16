@@ -11,7 +11,6 @@ import {
     loginSchema,
     registerSchema,
     forgotPasswordSchema,
-    verifyResetOtpSchema,
     resetPasswordSchema,
     refreshTokenSchema,
     logoutSchema,
@@ -34,8 +33,7 @@ router.post(
     validate(registerSchema),
     authController.register
 );
-router.post('/auth/forgot-password', authLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
-router.post('/auth/verify-reset-otp', authLimiter, validate(verifyResetOtpSchema), authController.verifyResetOTP);
+router.post('/auth/forgot-password', otpLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
 router.post('/auth/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
 router.post('/auth/login', authLimiter, validate(loginSchema), authController.login);
 router.post('/auth/refresh', validate(refreshTokenSchema), authController.refresh);

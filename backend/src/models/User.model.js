@@ -21,13 +21,6 @@ const userSchema = new mongoose.Schema(
         isActive: { type: Boolean, default: true, index: true },
         blockReason: { type: String, trim: true, maxlength: 300 }, // why an admin blocked this customer
         blockedAt: { type: Date },
-        otp: { type: String, select: false },
-        otpExpiry: { type: Date, select: false },
-        otpAttempts: { type: Number, default: 0, select: false },
-        resetOtp: { type: String, select: false },
-        resetOtpExpiry: { type: Date, select: false },
-        resetOtpVerified: { type: Boolean, default: false, select: false },
-        resetOtpAttempts: { type: Number, default: 0, select: false },
         passwordChangedAt: { type: Date },
         refreshTokenHash: { type: String, select: false },
         refreshTokenExpiresAt: { type: Date, select: false },
