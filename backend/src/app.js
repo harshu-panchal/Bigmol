@@ -53,7 +53,11 @@ const devOrigins = ['http://localhost:3000', 'http://localhost:5173', 'http://lo
 const configuredOrigins = (process.env.CLIENT_URL || '')
     .split(',')
     .map((u) => u.trim().replace(/\/$/, ''))
-    .filter(Boolean);
+    .filter(Boolean)
+    // The site opens with and without www, so allow both forms of each domain.
+    .flatMap((u) => (/^https?:\/\/[^/]*[a-z]\.[a-z]/i.test(u)
+        ? [u, u.includes('://www.') ? u.replace('://www.', '://') : u.replace('://', '://www.')]
+        : [u]));
 const allowedOrigins = isProduction
     ? configuredOrigins
     : [...new Set([...configuredOrigins, ...devOrigins])];
