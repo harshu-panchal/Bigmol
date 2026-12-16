@@ -16,6 +16,9 @@ import { prefetchStorefrontRoute, warmCommonStorefrontRoutes } from '../lib/pref
 import { IconButton, cx } from '../ui';
 import { useFeature, useStoreSettings } from '../lib/storeSettings';
 
+// Same as <title> in index.html; used when Admin → Settings → SEO has no title.
+const DEFAULT_TITLE = 'BigMol: Online Shopping for Everything You Need';
+
 const setMeta = (name, content, attr = 'name') => {
   if (!content) return;
   let tag = document.head.querySelector(`meta[${attr}="${name}"]`);
@@ -676,13 +679,13 @@ const StoreLayout = () => {
 
   // Admin → Settings → SEO
   useEffect(() => {
-    if (isHome) document.title = seo.metaTitle || storeName || document.title;
+    if (isHome) document.title = seo.metaTitle || DEFAULT_TITLE;
     setMeta('description', seo.metaDescription);
     setMeta('keywords', seo.metaKeywords);
-    setMeta('og:title', seo.metaTitle || storeName, 'property');
+    setMeta('og:title', seo.metaTitle, 'property');
     setMeta('og:description', seo.metaDescription, 'property');
     setMeta('og:image', seo.ogImage, 'property');
-  }, [isHome, seo, storeName]);
+  }, [isHome, seo]);
 
   const focused = FOCUSED_ROUTES.some((p) => matchPath(p, pathname));
 
