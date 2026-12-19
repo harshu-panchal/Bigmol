@@ -6,3 +6,5 @@ Disallow: /delivery/
 Disallow: /checkout
 Disallow: /profile
 Disallow: /orders/
+
+Sitemap: https://bigmol.com/sitemap.xml

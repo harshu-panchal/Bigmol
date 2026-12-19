@@ -34,3 +34,35 @@ export const getRootCategories = (categories = []) =>
     .filter((c) => c.isActive !== false && !c.parentId)
     .map((c) => ({ ...c, id: toId(c.id || c._id) }))
     .filter((c) => Boolean(c.id));
+
+const normalizeParentId = (cat) => {
+  const raw = typeof cat?.parentId === 'object' ? (cat.parentId?._id ?? cat.parentId?.id ?? '') : cat?.parentId;
+  return toId(raw);
+};
+
+/** Maps every category id (root or child) to its active top-level root category id. */
+export const buildRootCategoryMap = (categories = []) => {
+  const byId = new Map();
+  categories.forEach((c) => {
+    const id = toId(c?.id || c?._id);
+    if (id && c.isActive !== false) byId.set(id, c);
+  });
+
+  const rootMap = new Map();
+  for (const id of byId.keys()) {
+    let curId = id;
+    const seen = new Set();
+    while (curId && !seen.has(curId)) {
+      seen.add(curId);
+      const node = byId.get(curId);
+      const pid = node ? normalizeParentId(node) : '';
+      if (!pid || !byId.has(pid)) {
+        rootMap.set(id, curId);
+        break;
+      }
+      curId = pid;
+    }
+    if (!rootMap.has(id)) rootMap.set(id, id);
+  }
+  return rootMap;
+};

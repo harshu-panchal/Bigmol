@@ -16,6 +16,50 @@ export const useProducts = (params = {}) => {
   });
 };
 
+/**
+ * Fetches storefront catalog pages up to `maxPages` so homepage department counts
+ * and shelves reflect all active categories rather than only the first newest slice.
+ */
+export const useHomeCatalog = ({ pageLimit = 100, maxPages = 5 } = {}) => {
+  return useQuery({
+    queryKey: ['products', 'home-catalog', { pageLimit, maxPages }],
+    queryFn: async ({ signal }) => {
+      const firstRes = await api.get('/products', {
+        params: { page: 1, limit: pageLimit },
+        signal,
+      });
+      const firstPayload = firstRes?.data || firstRes || {};
+      const firstList = Array.isArray(firstPayload.products) ? firstPayload.products : [];
+      const total = Number(firstPayload.total) || firstList.length;
+      const totalPages = Math.min(Math.max(Number(firstPayload.pages) || 1, 1), maxPages);
+
+      if (totalPages <= 1) {
+        return { products: firstList, total, page: 1, pages: totalPages };
+      }
+
+      const extraPages = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, i) =>
+          api
+            .get('/products', { params: { page: i + 2, limit: pageLimit }, signal })
+            .then((res) => {
+              const payload = res?.data || res || {};
+              return Array.isArray(payload.products) ? payload.products : [];
+            })
+        )
+      );
+
+      return {
+        products: [firstList, ...extraPages].flat(),
+        total,
+        page: 1,
+        pages: totalPages,
+      };
+    },
+    staleTime: 2 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+  });
+};
+
 export const useBanners = () => {
   return useQuery({
     queryKey: ['banners'],

@@ -10,11 +10,11 @@ import {
   FiStar,
   FiZap,
 } from 'react-icons/fi';
-import { useBanners, useBrands, useProducts, useVendors } from '../../shared/hooks/useCatalog';
+import { useBanners, useBrands, useHomeCatalog, useVendors } from '../../shared/hooks/useCatalog';
 import { useCategoryStore } from '../../shared/store/categoryStore';
 import { formatPrice } from '../../shared/utils/helpers';
 import { asList, groupBanners, normalizeBrand, normalizeProducts, normalizeVendor, unwrap } from '../lib/catalog';
-import { getRootCategories, iconForDepartment } from '../lib/categoryIcons';
+import { buildRootCategoryMap, getRootCategories, iconForDepartment } from '../lib/categoryIcons';
 import { Container } from '../layout/StoreLayout';
 import MarketplaceHero from '../components/MarketplaceHero';
 import { ProductCardSkeleton, ProductGrid, RailCard } from '../components/ProductCard';
@@ -375,6 +375,44 @@ const BUDGET_PRESETS = [
   { id: 'discount', label: 'Best Savings' },
 ];
 
+/** Round-robins products across departments and subcategories so curated grids show diverse categories. */
+const interleaveByDepartment = (list, rootIdByCatId, limit) => {
+  const deptBuckets = new Map();
+  for (const p of list) {
+    const subId = p.categoryId || 'other';
+    const deptId = rootIdByCatId.get(subId) || subId;
+    if (!deptBuckets.has(deptId)) deptBuckets.set(deptId, { subOrder: [], bySub: new Map(), cursor: 0 });
+    const dept = deptBuckets.get(deptId);
+    if (!dept.bySub.has(subId)) {
+      dept.bySub.set(subId, []);
+      dept.subOrder.push(subId);
+    }
+    dept.bySub.get(subId).push(p);
+  }
+
+  const depts = Array.from(deptBuckets.values());
+  const out = [];
+  while (out.length < limit && depts.length > 0) {
+    let pickedAny = false;
+    for (const dept of depts) {
+      if (out.length >= limit) break;
+      let attempts = dept.subOrder.length;
+      while (attempts-- > 0) {
+        const subId = dept.subOrder[dept.cursor % dept.subOrder.length];
+        dept.cursor = (dept.cursor + 1) % dept.subOrder.length;
+        const queue = dept.bySub.get(subId);
+        if (queue && queue.length > 0) {
+          out.push(queue.shift());
+          pickedAny = true;
+          break;
+        }
+      }
+    }
+    if (!pickedAny) break;
+  }
+  return out;
+};
+
 const Home = () => {
   const isDesktop = useIsDesktop('(min-width: 768px)');
   const {
@@ -382,7 +420,7 @@ const Home = () => {
     isLoading: productsLoading,
     isError: productsError,
     refetch: refetchProducts,
-  } = useProducts({ page: 1, limit: 72 });
+  } = useHomeCatalog({ pageLimit: 100, maxPages: 5 });
   const { data: vendorsData, isLoading: vendorsLoading } = useVendors(
     { status: 'approved', page: 1, limit: 24 },
     { enabled: isDesktop },
@@ -416,7 +454,9 @@ const Home = () => {
     loadSettings();
   }, [initialize, loadSettings]);
 
-  const products = useMemo(() => normalizeProducts(unwrap(productsData)?.products), [productsData]);
+  const catalogPayload = useMemo(() => unwrap(productsData) || {}, [productsData]);
+  const products = useMemo(() => normalizeProducts(catalogPayload?.products), [catalogPayload]);
+  const totalCatalogCount = Number(catalogPayload?.total) || products.length;
   const vendors = useMemo(
     () =>
       asList(unwrap(vendorsData)?.vendors)
@@ -428,6 +468,7 @@ const Home = () => {
   const brands = useMemo(() => asList(unwrap(brandsData)).map(normalizeBrand).filter((b) => b.id), [brandsData]);
   const banners = useMemo(() => groupBanners(bannersData), [bannersData]);
   const rootCategories = useMemo(() => getRootCategories(categories), [categories]);
+  const rootIdByCatId = useMemo(() => buildRootCategoryMap(categories), [categories]);
   const activeCatObj = useMemo(
     () => rootCategories.find((c) => c.id === selectedCat) || null,
     [rootCategories, selectedCat],
@@ -436,10 +477,15 @@ const Home = () => {
   const countsByCat = useMemo(() => {
     const map = new Map();
     products.forEach((p) => {
-      if (p.categoryId) map.set(p.categoryId, (map.get(p.categoryId) || 0) + 1);
+      if (!p.categoryId) return;
+      map.set(p.categoryId, (map.get(p.categoryId) || 0) + 1);
+      const rootId = rootIdByCatId.get(p.categoryId);
+      if (rootId && rootId !== p.categoryId) {
+        map.set(rootId, (map.get(rootId) || 0) + 1);
+      }
     });
     return map;
-  }, [products]);
+  }, [products, rootIdByCatId]);
 
   const quickCategories = useMemo(
     () => rootCategories.filter((c) => (countsByCat.get(c.id) || 0) > 0).slice(0, 10),
@@ -456,33 +502,42 @@ const Home = () => {
   const fresh = useMemo(() => products.filter((p) => p.isNew).slice(0, 12), [products]);
 
   const curatedCatalog = useMemo(() => {
-    let list = selectedCat === 'all' ? products : products.filter((p) => p.categoryId === selectedCat);
+    const inDept = (p, catId) =>
+      catId === 'all' || p.categoryId === catId || rootIdByCatId.get(p.categoryId) === catId;
+    let list = products.filter((p) => inDept(p, selectedCat));
+    const maxItems = selectedCat === 'all' ? 16 : 24;
     if (quickMode === 'under500') {
       list = list.filter((p) => Number(p.price) > 0 && Number(p.price) <= 500);
-    } else if (quickMode === 'discount') {
+      return list.slice(0, maxItems);
+    }
+    if (quickMode === 'discount') {
       list = [...list].sort((a, b) => {
         const da = a.originalPrice > a.price ? (a.originalPrice - a.price) / a.originalPrice : 0;
         const db = b.originalPrice > b.price ? (b.originalPrice - b.price) / b.originalPrice : 0;
         return db - da;
       });
+      return list.slice(0, maxItems);
     }
-    return list.slice(0, selectedCat === 'all' ? 12 : 24);
-  }, [products, selectedCat, quickMode]);
+    return interleaveByDepartment(list, rootIdByCatId, maxItems);
+  }, [products, selectedCat, quickMode, rootIdByCatId]);
 
   const mobileCategoryShelves = useMemo(
     () =>
       quickCategories
         .map((cat) => ({
           cat,
-          items: products.filter((p) => p.categoryId === cat.id).slice(0, 10),
+          items: products.filter((p) => p.categoryId === cat.id || rootIdByCatId.get(p.categoryId) === cat.id).slice(0, 10),
         }))
         .filter((entry) => entry.items.length >= 2)
         .slice(0, 4),
-    [quickCategories, products],
+    [quickCategories, products, rootIdByCatId],
   );
   const catDeals = useMemo(
-    () => (selectedCat === 'all' ? [] : deals.filter((p) => p.categoryId === selectedCat)),
-    [deals, selectedCat],
+    () =>
+      selectedCat === 'all'
+        ? []
+        : deals.filter((p) => p.categoryId === selectedCat || rootIdByCatId.get(p.categoryId) === selectedCat),
+    [deals, selectedCat, rootIdByCatId],
   );
 
   const activeHeroBanner = heroOn ? banners.hero[0] : null;
@@ -577,7 +632,7 @@ const Home = () => {
               <div className="hidden md:block overflow-x-auto scrollbar-hide min-w-0">
                 <div className="flex gap-2 w-max" role="group" aria-label="Filter catalog by department">
                   <Chip selected={selectedCat === 'all'} onClick={() => setSelectedCat('all')}>
-                    All ({products.length})
+                    All ({totalCatalogCount})
                   </Chip>
                   {quickCategories.map((c) => (
                     <Chip key={c.id} selected={selectedCat === c.id} onClick={() => setSelectedCat(c.id)}>

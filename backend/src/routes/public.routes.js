@@ -819,4 +819,61 @@ router.get('/policies/:type', policyCache, asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, resolved, 'Policy fetched.'));
 }));
 
+const SITEMAP_TTL_MS = 5 * 60 * 1000;
+let sitemapCache = { xml: '', cachedAt: 0 };
+
+const escapeXml = (str) =>
+    String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+
+// GET /api/sitemap.xml (proxied as /sitemap.xml by Nginx)
+router.get('/sitemap.xml', asyncHandler(async (req, res) => {
+    const now = Date.now();
+    if (sitemapCache.xml && now - sitemapCache.cachedAt < SITEMAP_TTL_MS) {
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        return res.status(200).type('application/xml').send(sitemapCache.xml);
+    }
+
+    const baseUrl = String(process.env.CLIENT_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const [categories, vendors, products] = await Promise.all([
+        Category.find({ isActive: true }).select('_id updatedAt').lean(),
+        Vendor.find({ status: 'approved' }).select('_id updatedAt').lean(),
+        Product.find(await visibleProducts()).select('_id updatedAt').sort({ updatedAt: -1 }).limit(5000).lean(),
+    ]);
+
+    const staticPaths = [
+        '/',
+        '/shop',
+        '/categories',
+        '/daily-deals',
+        '/new-arrivals',
+        '/offers',
+        '/privacy-policy',
+        '/terms-conditions',
+        '/refund-policy',
+    ];
+
+    const urlNode = (loc, lastmod, priority = '0.7') => {
+        const modTag = lastmod ? `<lastmod>${new Date(lastmod).toISOString().slice(0, 10)}</lastmod>` : '';
+        return `<url><loc>${escapeXml(`${baseUrl}${loc}`)}</loc>${modTag}<priority>${priority}</priority></url>`;
+    };
+
+    const entries = [
+        ...staticPaths.map((p) => urlNode(p, null, p === '/' ? '1.0' : '0.8')),
+        ...categories.map((c) => urlNode(`/category/${c._id}`, c.updatedAt, '0.7')),
+        ...vendors.map((v) => urlNode(`/seller/${v._id}`, v.updatedAt, '0.7')),
+        ...products.map((p) => urlNode(`/product/${p._id}`, p.updatedAt, '0.6')),
+    ];
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries.join('\n')}\n</urlset>`;
+    sitemapCache = { xml, cachedAt: now };
+
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.status(200).type('application/xml').send(xml);
+}));
+
 export default router;
