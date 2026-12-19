@@ -33,6 +33,7 @@ import {
     updateProductSchema,
     productIdParamSchema,
 } from '../validators/product.validator.js';
+import { bulkUploadSchema } from '../../admin/validators/bulkUpload.validator.js';
 import {
     vendorDeliveryListQuerySchema,
     vendorDeliveryBoyIdParamSchema,
@@ -67,6 +68,7 @@ router.put('/auth/tax-details', ...vendorAuth, authLimiter, authController.updat
 router.get('/products', ...vendorAuth, productController.getVendorProducts);
 router.get('/products/:id', ...vendorAuth, validate(productIdParamSchema, 'params'), productController.getVendorProductById);
 router.post('/products', ...vendorAuth, validate(createProductSchema), productController.createProduct);
+router.post('/products/bulk-upload', ...vendorAuth, validate(bulkUploadSchema), productController.bulkUpload);
 router.put('/products/:id', ...vendorAuth, validate(productIdParamSchema, 'params'), validate(updateProductSchema), productController.updateProduct);
 router.patch('/products/:id/stock', ...vendorAuth, validate(productIdParamSchema, 'params'), productController.updateProductStock);
 router.delete('/products/:id', ...vendorAuth, validate(productIdParamSchema, 'params'), productController.deleteProduct);

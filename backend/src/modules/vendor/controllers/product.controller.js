@@ -3,6 +3,7 @@ import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
 import Product from '../../../models/Product.model.js';
+import { bulkUploadProducts } from '../../../services/bulkUpload.service.js';
 import { slugify } from '../../../utils/slugify.js';
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
 
@@ -310,6 +311,12 @@ export const createProduct = asyncHandler(async (req, res) => {
     });
     clearResponseCache();
     res.status(201).json(new ApiResponse(201, product, 'Product created.'));
+});
+
+// POST /api/vendor/products/bulk-upload - always saved under the signed-in seller
+export const bulkUpload = asyncHandler(async (req, res) => {
+    const result = await bulkUploadProducts({ ...req.body, vendorId: req.user.id });
+    res.status(200).json(new ApiResponse(200, result, 'Upload checked.'));
 });
 
 // PUT /api/vendor/products/:id

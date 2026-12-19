@@ -64,7 +64,7 @@ const HeroImageField = ({ field, value, onChange }) => {
         useSettingsStore.getState().setSettings(res.data.settings);
       }
       useStoreSettings.getState().load(true);
-      toast.success('Custom hero image deleted; reverted to default studio background');
+      toast.success('Custom hero image deleted');
     } catch {
       // api.js surfaces error toast
     } finally {
@@ -80,7 +80,7 @@ const HeroImageField = ({ field, value, onChange }) => {
           {field.help && <span className="block text-xs text-gray-500 mt-0.5">{field.help}</span>}
         </div>
         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white border border-gray-200 text-gray-600">
-          {value ? 'Custom uploaded image active' : 'Default studio image'}
+          {value ? 'Custom uploaded image active' : 'No hero image set'}
         </span>
       </div>
 
@@ -90,7 +90,7 @@ const HeroImageField = ({ field, value, onChange }) => {
         ) : (
           <div className="flex flex-col items-center gap-1 text-gray-400 text-xs">
             <FiImage className="text-2xl" />
-            <span>Using default studio photograph</span>
+            <span>No hero background image set</span>
           </div>
         )}
       </div>

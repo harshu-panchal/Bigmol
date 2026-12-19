@@ -13,6 +13,7 @@
     "@tanstack/react-query": "^5.100.1",
     "@tanstack/react-query-devtools": "^5.100.1",
     "axios": "^1.6.2",
+    "caniuse-lite": "^1.0.30001833",
     "canvas-confetti": "^1.9.4",
     "firebase": "^10.13.2",
     "framer-motion": "^10.16.16",
@@ -25,8 +26,10 @@
     "react-hot-toast": "^2.4.1",
     "react-icons": "^4.12.0",
     "react-router-dom": "^6.20.0",
+    "read-excel-file": "^9.3.29",
     "recharts": "^3.5.1",
     "swiper": "^11.0.5",
+    "write-excel-file": "^4.1.18",
     "zustand": "^4.4.7"
   },
   "devDependencies": {
@@ -34,7 +37,7 @@
     "@types/react-dom": "^18.2.17",
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.16",
-    "baseline-browser-mapping": "^2.11.40",
+    "baseline-browser-mapping": "^2.11.44",
     "postcss": "^8.4.32",
     "tailwindcss": "^3.3.6",
     "vite": "^5.0.8"

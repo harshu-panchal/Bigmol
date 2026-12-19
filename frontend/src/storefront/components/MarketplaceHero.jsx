@@ -6,20 +6,6 @@ import { isExternalLink } from '../lib/catalog';
 import { useIsDesktop } from '../ui';
 import './MarketplaceHero.css';
 
-const HERO_STANDIN = {
-  src: '/assets/img/photo-f154176708-1280.jpg',
-  srcSet:
-    '/assets/img/photo-f154176708-500.jpg 500w, /assets/img/photo-f154176708-960.jpg 960w, /assets/img/photo-f154176708-1280.jpg 1280w',
-  webpSrcSet:
-    '/assets/img/photo-f154176708-500.webp 500w, /assets/img/photo-f154176708-960.webp 960w, /assets/img/photo-f154176708-1280.webp 1280w',
-  avifSrcSet:
-    '/assets/img/photo-f154176708-500.avif 500w, /assets/img/photo-f154176708-960.avif 960w, /assets/img/photo-f154176708-1280.avif 1280w',
-  sizes: '(max-width: 639px) 167vw, 100vw',
-  width: 1280,
-  height: 962,
-  alt: 'Sunlight across birch studio shelves stacked with stoneware vessels and workshop tables',
-};
-
 const HEADLINE_LINES = [
   { text: 'Everyday goods from', italic: false },
   { text: 'Indian shops', italic: true },
@@ -41,8 +27,8 @@ const shouldAnimateEntrance = () => {
 
 /**
  * Full-bleed marketplace hero:
- * - Clean edge-to-edge hero photograph (custom Admin upload, active banner, or default studio shot)
- * - Glossy luminous typography & liquid-glass CTA buttons directly over the calm left side of the image
+ * - Clean edge-to-edge hero photograph when a custom Admin upload or active banner is set
+ * - Glossy luminous typography & liquid-glass CTA buttons over the hero backdrop
  * - Hidden below 768px where the quick-commerce mobile app view takes over
  */
 const MarketplaceHero = ({
@@ -50,7 +36,6 @@ const MarketplaceHero = ({
   returnWindowDays = 7,
   heroBanner,
   heroImage = '',
-  heroReady = true,
   dealsOn = true,
 }) => {
   const isDesktop = useIsDesktop('(min-width: 768px)');
@@ -82,7 +67,7 @@ const MarketplaceHero = ({
   }, [customBgUrl]);
 
   const activeCustomUrl = !bgFailed ? customBgUrl : '';
-  const showBgImage = isDesktop && (Boolean(activeCustomUrl) || heroReady);
+  const showBgImage = isDesktop && Boolean(activeCustomUrl);
   const customMedia = useMemo(
     () => (activeCustomUrl ? buildMediaSrcSet(activeCustomUrl, { widths: [800, 1280, 1600], defaultWidth: 1280 }) : { src: '', srcSet: undefined }),
     [activeCustomUrl],
@@ -105,7 +90,7 @@ const MarketplaceHero = ({
 
   return (
     <section
-      className="bm-hero hero hero--photo"
+      className={`bm-hero hero${activeCustomUrl ? ' hero--photo' : ''}`}
       data-enter
       data-calm="left"
       data-animate={animate ? 'true' : 'false'}
@@ -113,41 +98,20 @@ const MarketplaceHero = ({
     >
       <div className="bm-hero__bg-wrap">
         {showBgImage && (
-          activeCustomUrl ? (
-            <img
-              key={activeCustomUrl}
-              className="bm-hero__bg"
-              src={customMedia.src}
-              srcSet={customMedia.srcSet}
-              sizes={customMedia.srcSet ? '100vw' : undefined}
-              alt={hasCustomBanner ? heroBanner.title || 'Featured marketplace collection' : 'BigMol storefront hero background'}
-              fetchpriority="high"
-              loading="eager"
-              decoding="sync"
-              onError={() => setBgFailed(true)}
-              data-source="client"
-              data-subject="marketplace-studio"
-            />
-          ) : (
-            <picture key="stand-in" className="block w-full h-full">
-              <source type="image/avif" srcSet={HERO_STANDIN.avifSrcSet} sizes={HERO_STANDIN.sizes} />
-              <source type="image/webp" srcSet={HERO_STANDIN.webpSrcSet} sizes={HERO_STANDIN.sizes} />
-              <img
-                className="bm-hero__bg"
-                src={HERO_STANDIN.src}
-                srcSet={HERO_STANDIN.srcSet}
-                sizes={HERO_STANDIN.sizes}
-                width={HERO_STANDIN.width}
-                height={HERO_STANDIN.height}
-                alt={HERO_STANDIN.alt}
-                fetchpriority="high"
-                loading="eager"
-                decoding="sync"
-                data-source="stand-in"
-                data-subject="marketplace-studio"
-              />
-            </picture>
-          )
+          <img
+            key={activeCustomUrl}
+            className="bm-hero__bg"
+            src={customMedia.src}
+            srcSet={customMedia.srcSet}
+            sizes={customMedia.srcSet ? '100vw' : undefined}
+            alt={hasCustomBanner ? heroBanner.title || 'Featured marketplace collection' : 'BigMol storefront hero background'}
+            fetchpriority="high"
+            loading="eager"
+            decoding="sync"
+            onError={() => setBgFailed(true)}
+            data-source="client"
+            data-subject="marketplace-studio"
+          />
         )}
         <div className="bm-hero__scrim" aria-hidden="true" />
       </div>

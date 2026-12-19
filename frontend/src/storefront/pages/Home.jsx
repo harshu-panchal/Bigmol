@@ -390,14 +390,11 @@ const Home = () => {
   const { data: brandsData } = useBrands({ enabled: isDesktop });
   const {
     data: bannersData,
-    isLoading: bannersLoading,
     isError: bannersError,
     refetch: refetchBanners,
   } = useBanners();
 
   const { categories, initialize, isLoading: categoriesLoading } = useCategoryStore();
-  const settingsLoaded = useStoreSettings((st) => st.hasLoaded);
-  const settingsCached = useStoreSettings((st) => st.hasCached);
   const loadSettings = useStoreSettings((st) => st.load);
   const { homepage, features, shipping, orders } = useStoreSettings((st) => st.settings);
   const show = (key) => homepage.sections?.[key]?.enabled !== false;
@@ -488,18 +485,8 @@ const Home = () => {
     [deals, selectedCat],
   );
 
-  const [heroTimedOut, setHeroTimedOut] = useState(false);
-  useEffect(() => {
-    if (settingsLoaded || settingsCached) return undefined;
-    const timer = setTimeout(() => setHeroTimedOut(true), 2200);
-    return () => clearTimeout(timer);
-  }, [settingsLoaded, settingsCached]);
-
   const activeHeroBanner = heroOn ? banners.hero[0] : null;
   const uploadedHeroUrl = heroOn ? String(homepage.heroImage || '').trim() : '';
-  const heroReady =
-    ((settingsLoaded || settingsCached) && (Boolean(uploadedHeroUrl) || !heroOn || !bannersLoading)) ||
-    heroTimedOut;
   const mobileFiltered = selectedCat !== 'all';
 
   return (
@@ -510,7 +497,6 @@ const Home = () => {
           returnWindowDays={orders?.returnWindowDays || 7}
           heroBanner={activeHeroBanner}
           heroImage={uploadedHeroUrl}
-          heroReady={heroReady}
           dealsOn={dealsOn}
         />
       )}
