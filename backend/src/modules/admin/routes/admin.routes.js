@@ -34,6 +34,8 @@ import {
     createBrandSchema,
     updateBrandSchema,
 } from '../validators/catalog.validator.js';
+import { bulkUploadSchema } from '../validators/bulkUpload.validator.js';
+import * as bulkUploadController from '../controllers/bulkUpload.controller.js';
 import {
     customerListQuerySchema,
     customerIdParamSchema,
@@ -108,6 +110,7 @@ router.get('/products', ...adminAuth, catalogController.getAllProducts);
 router.get('/products/tax-summary', ...adminAuth, catalogController.getTaxSummary);
 router.get('/products/:id', ...adminAuth, catalogController.getProductById);
 router.post('/products', ...adminAuth, validate(createProductSchema), catalogController.createProduct);
+router.post('/products/bulk-upload', ...adminAuth, validate(bulkUploadSchema), bulkUploadController.uploadProducts);
 router.put('/products/tax-rate', ...adminAuth, catalogController.setCategoryTaxRate);
 
 router.put('/products/:id', ...adminAuth, validate(updateProductSchema), catalogController.updateProduct);
@@ -116,6 +119,7 @@ router.delete('/products/:id', ...adminAuth, catalogController.deleteProduct);
 // ─── Categories ───────────────────────────────────────────────────────────────
 router.get('/categories', ...adminAuth, catalogController.getAllCategories);
 router.post('/categories', ...adminAuth, validate(createCategorySchema), catalogController.createCategory);
+router.post('/categories/bulk-upload', ...adminAuth, validate(bulkUploadSchema), bulkUploadController.uploadCategories);
 router.patch('/categories/reorder', ...adminAuth, validate(reorderCategoriesSchema), catalogController.reorderCategories);
 router.put('/categories/:id', ...adminAuth, validate(categoryIdParamSchema, 'params'), validate(updateCategorySchema), catalogController.updateCategory);
 router.delete('/categories/:id', ...adminAuth, validate(categoryIdParamSchema, 'params'), catalogController.deleteCategory);

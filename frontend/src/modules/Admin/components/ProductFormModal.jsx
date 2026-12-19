@@ -20,6 +20,7 @@ import ProductShippingFields, {
   productShippingPayload,
 } from "../../../shared/components/Product/ProductShippingFields";
 import Button from "./Button";
+import ExcelUpload from "../../../shared/components/ExcelUpload";
 import { syncVariantPricesWithAxes } from "../../Vendor/utils/variantHelpers";
 
 // Indian GST slabs. Blank = the store default from Admin → Settings → Tax.
@@ -1602,7 +1603,8 @@ const ProductFormModal = ({ isOpen, onClose, productId, onSuccess, asPage = fals
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
+          <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+            {!isEdit && <ExcelUpload kind="products" size="sm" onDone={onSuccess} />}
             <Button type="button" onClick={requestClose} disabled={isSaving} variant="secondary" size="sm">
               Cancel
             </Button>

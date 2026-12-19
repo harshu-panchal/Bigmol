@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import DataTable from "../../../Admin/components/DataTable";
 import ExportButton from "../../../Admin/components/ExportButton";
 import Badge from "../../../../shared/components/Badge";
+import ExcelUpload from "../../../../shared/components/ExcelUpload";
 import ConfirmModal from "../../../Admin/components/ConfirmModal";
 import AnimatedSelect from "../../../Admin/components/AnimatedSelect";
 import { formatPrice, getPlaceholderImage } from "../../../../shared/utils/helpers";
@@ -171,12 +172,15 @@ const ManageProducts = () => {
             View, edit, and manage your product catalog
           </p>
         </div>
-        <button
-          onClick={() => navigate("/vendor/products/add-product")}
-          className="flex items-center gap-2 px-4 py-2 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold text-sm self-end sm:self-auto">
-          <FiPlus />
-          <span>Add Product</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+          <ExcelUpload kind="products" panel="vendor" onDone={() => fetchProducts({ fetchAll: true, limit: 200 })} />
+          <button
+            onClick={() => navigate("/vendor/products/add-product")}
+            className="flex items-center gap-2 h-10 px-4 gradient-green text-white rounded-lg hover:shadow-glow-green transition-all font-semibold text-sm">
+            <FiPlus />
+            <span>Add Product</span>
+          </button>
+        </div>
       </div>
 
       <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">

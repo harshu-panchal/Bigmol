@@ -7,6 +7,7 @@ import ConfirmModal from '../../components/ConfirmModal';
 import Pagination from '../../components/Pagination';
 import AnimatedSelect from '../../components/AnimatedSelect';
 import Badge from '../../../../shared/components/Badge';
+import ExcelUpload from '../../../../shared/components/ExcelUpload';
 import { generateCSV } from '../../utils/adminHelpers';
 import toast from 'react-hot-toast';
 
@@ -171,9 +172,12 @@ const ManageCategories = () => {
             {plural(categories.length, 'category', 'categories')} · inactive categories also hide their sub-categories and products from the store.
           </p>
         </div>
-        <button type="button" onClick={openCreate} className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 font-semibold text-sm">
-          <FiPlus /> Add category
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ExcelUpload kind="categories" onDone={() => initialize(true)} />
+          <button type="button" onClick={openCreate} className="flex items-center gap-2 h-10 px-4 bg-primary-600 text-white rounded-lg hover:bg-primary-700 font-semibold text-sm">
+            <FiPlus /> Add category
+          </button>
+        </div>
       </div>
 
       <div className="bg-white rounded-xl p-4 border border-gray-200 space-y-4">

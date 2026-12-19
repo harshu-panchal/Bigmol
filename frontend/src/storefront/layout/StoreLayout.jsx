@@ -546,8 +546,7 @@ const MobileHomeBar = () => {
 /* ---------------- Footer ---------------- */
 
 const Footer = ({ className }) => {
-  const settingsLoaded = useStoreSettings((st) => st.hasLoaded);
-  const { general, features, homepage } = useStoreSettings((st) => st.settings);
+  const { general, features } = useStoreSettings((st) => st.settings);
   const social = Object.entries(general.socialMedia || {}).filter(([, url]) => /^https?:\/\//i.test(String(url || '')));
   const hasContact = [general.contactEmail, general.contactPhone, general.address, general.businessHours].some(Boolean);
   const columns = [
@@ -633,16 +632,6 @@ const Footer = ({ className }) => {
       <div className="hidden md:block border-t border-[#ECE7DC]">
         <div className="max-w-[1320px] mx-auto px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-gray-600">
           <p>© {new Date().getFullYear()} {general.storeName || 'BigMol'}</p>
-          {settingsLoaded && !homepage?.heroImage && (
-            <details className="text-gray-500">
-              <summary className="cursor-pointer hover:text-gray-800 transition-colors">
-                Photographs via Wikimedia Commons
-              </summary>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-gray-500">
-                Studio pottery workshop photograph by Lorna Satchell (CC BY 4.0), via Wikimedia Commons.
-              </p>
-            </details>
-          )}
         </div>
       </div>
     </footer>

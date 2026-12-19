@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import DataTable from "../../components/DataTable";
 import Badge from "../../../../shared/components/Badge";
+import ExcelUpload from "../../../../shared/components/ExcelUpload";
 import ConfirmModal from "../../components/ConfirmModal";
 import AnimatedSelect from "../../components/AnimatedSelect";
 import { generateCSV } from "../../utils/adminHelpers";
@@ -296,9 +297,12 @@ const ManageProducts = () => {
           <h1 className="text-2xl font-bold text-gray-900 lg:hidden">Manage Products</h1>
           <p className="text-sm text-gray-600">All products from every seller.</p>
         </div>
-        <button type="button" onClick={() => navigate("/admin/products/add-product")} className="inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm font-semibold self-start">
-          <FiPlus /> Add product
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <ExcelUpload kind="products" onDone={load} />
+          <button type="button" onClick={() => navigate("/admin/products/add-product")} className="inline-flex items-center gap-2 h-10 px-4 bg-primary-600 text-white rounded-lg hover:bg-primary-700 text-sm font-semibold">
+            <FiPlus /> Add product
+          </button>
+        </div>
       </div>
 
       <div className="bg-white rounded-xl p-4 sm:p-6 border border-gray-200">

@@ -374,9 +374,9 @@ export const getProductById = asyncHandler(async (req, res) => {
     res.status(200).json(new ApiResponse(200, product, 'Product fetched.'));
 });
 
-// POST /api/admin/products
-export const createProduct = asyncHandler(async (req, res) => {
-    const { name, stockQuantity = 0, stock, ...rest } = req.body;
+// What a new product is saved as. Shared by the form and the Excel upload.
+export const buildProductDoc = (body, storeSettings) => {
+    const { name, stockQuantity = 0, stock, ...rest } = body;
     const slug = slugify(name) + '-' + Date.now();
     const normalizedVariants = normalizeVariantsPayload(rest.variants, rest.price);
 
@@ -385,7 +385,6 @@ export const createProduct = asyncHandler(async (req, res) => {
     const finalStockQuantity = Number.isFinite(variantAggregateStock)
         ? variantAggregateStock
         : numericStockQuantity;
-    const storeSettings = await getSettings();
     if (rest.lowStockThreshold === undefined) rest.lowStockThreshold = storeSettings.products.lowStockThreshold;
     if (rest.taxRate === undefined) rest.taxRate = storeSettings.tax.defaultTaxRate;
     // Status always follows quantity and threshold; a manual value would go stale.
@@ -395,7 +394,7 @@ export const createProduct = asyncHandler(async (req, res) => {
             ? 'low_stock'
             : 'in_stock');
 
-    const product = await Product.create({
+    return {
         name,
         slug,
         stock: normalizedStock,
@@ -403,12 +402,15 @@ export const createProduct = asyncHandler(async (req, res) => {
         ...rest,
         variants: normalizedVariants,
         faqs: sanitizeFaqs(rest.faqs),
-    });
+    };
+};
+
+// POST /api/admin/products
+export const createProduct = asyncHandler(async (req, res) => {
+    const product = await Product.create(buildProductDoc(req.body, await getSettings()));
     clearResponseCache();
     res.status(201).json(new ApiResponse(201, product, 'Product created.'));
 });
-
-
 
 // PUT /api/admin/products/:id
 export const updateProduct = asyncHandler(async (req, res) => {

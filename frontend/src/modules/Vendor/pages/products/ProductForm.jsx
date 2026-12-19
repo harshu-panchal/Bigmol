@@ -9,6 +9,7 @@ import { useBrandStore } from "../../../../shared/store/brandStore";
 import { uploadVendorImage, uploadVendorImages } from "../../services/vendorService";
 import CategorySelector from "../../../Admin/components/CategorySelector";
 import AnimatedSelect from "../../../Admin/components/AnimatedSelect";
+import ExcelUpload from "../../../../shared/components/ExcelUpload";
 import toast from "react-hot-toast";
 import ProductShippingFields, {
   emptyProductShipping,
@@ -602,7 +603,8 @@ const ProductForm = () => {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
+        <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+          {!isEdit && <ExcelUpload kind="products" panel="vendor" onDone={() => navigate("/vendor/products/manage-products")} />}
           <button
             type="button"
             onClick={() => navigate("/vendor/products/manage-products")}
