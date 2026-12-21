@@ -32,14 +32,6 @@ const DeliveryLogin = () => {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
-  const handleFillDemo = () => {
-    setFormData({
-      email: 'delivery@delivery.com',
-      password: 'delivery123',
-    });
-    toast.success('Demo partner credentials filled');
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!formData.email || !formData.password) {
@@ -60,7 +52,7 @@ const DeliveryLogin = () => {
   return (
     <PageTransition>
       <DeliveryAuthShell
-        backTo="/home"
+        backTo="/"
         backLabel="Back to Store"
         badgeLabel="Delivery Fleet"
         title="Delivery Partner Sign In"
@@ -77,7 +69,7 @@ const DeliveryLogin = () => {
                 value={formData.email}
                 onChange={handleChange}
                 autoComplete="email"
-                placeholder="delivery@delivery.com"
+                placeholder="Enter your email"
                 className="w-full h-12 pl-10 pr-3.5 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-primary-600"
                 required
               />
@@ -135,25 +127,6 @@ const DeliveryLogin = () => {
             {isLoading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
-
-        {/* Demo Partner Account (dev only) */}
-        {import.meta.env.DEV && (
-          <div className="mt-5 p-3.5 rounded-2xl bg-[#F4F3F0] border border-gray-200/80 hidden sm:flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-gray-800">Demo Partner Account</p>
-              <p className="text-[11px] text-gray-500 truncate mt-0.5">
-                delivery@delivery.com · delivery123
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleFillDemo}
-              className="h-9 px-3.5 rounded-xl bg-white border border-gray-300 text-xs font-semibold text-gray-800 hover:bg-gray-50 flex-shrink-0"
-            >
-              Fill
-            </button>
-          </div>
-        )}
 
         <div className="text-center pt-5 mt-5 border-t border-gray-100">
           <p className="text-xs sm:text-sm text-gray-600">

@@ -124,7 +124,7 @@ const VendorRegister = () => {
       >
         {/* Brand Header */}
         <div className="text-center mb-6">
-          <Link to="/home" className="inline-flex items-center gap-2 mb-3">
+          <Link to="/" className="inline-flex items-center gap-2 mb-3">
             {appLogo?.src ? (
               <img src={appLogo.src} alt="BigMol" className="h-9 w-auto object-contain mx-auto" />
             ) : (
@@ -443,7 +443,7 @@ const VendorRegister = () => {
               </Link>
             </p>
             <Link
-              to="/home"
+              to="/"
               className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
             >
               <FiArrowLeft className="w-3.5 h-3.5" />

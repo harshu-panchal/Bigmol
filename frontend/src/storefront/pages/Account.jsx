@@ -134,7 +134,7 @@ export const AccountPage = () => {
   const handleMobileLogout = () => {
     logout();
     toast.success('Signed out of your account');
-    navigate('/home');
+    navigate('/');
   };
 
   const quickShortcuts = [
@@ -614,7 +614,7 @@ export const AccountPage = () => {
                     <p className="text-sm font-semibold text-gray-700">No orders placed yet</p>
                     <p className="text-xs text-gray-500 mt-1">Explore products and local stores across BigMol.</p>
                     <Link
-                      to="/home"
+                      to="/"
                       className="inline-block mt-3 px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-semibold hover:bg-gray-800"
                     >
                       Start Shopping
@@ -1109,7 +1109,7 @@ export const WishlistPage = () => {
             icon={FiHeart}
             title="Your wishlist is empty"
             body="Tap the heart icon on any product to save it here for later."
-            action={<Button as={Link} to="/home" variant="tonal">Explore Products</Button>}
+            action={<Button as={Link} to="/" variant="tonal">Explore Products</Button>}
           />
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -1221,7 +1221,7 @@ export const SecurityPage = () => {
   const handleLogout = () => {
     logout();
     toast.success('Signed out of your account');
-    navigate('/home');
+    navigate('/');
   };
 
   return (

@@ -232,7 +232,9 @@ export const resolveBannerLink = (banner) => {
   if (!candidate) return '';
   if (isExternalLink(candidate)) return candidate;
   const path = candidate.split('?')[0].split('#')[0];
-  if (candidate.startsWith('/') && STORE_ROUTES.some((p) => matchPath({ path: p, end: true }, path))) return candidate;
+  if (candidate.startsWith('/') && STORE_ROUTES.some((p) => matchPath({ path: p, end: true }, path))) {
+    return path === '/home' ? `/${candidate.slice('/home'.length)}` : candidate;
+  }
   return '';
 };
 

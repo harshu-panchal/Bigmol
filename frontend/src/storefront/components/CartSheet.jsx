@@ -182,7 +182,7 @@ const CartSheet = () => {
                   Log in
                 </Button>
               )}
-              <Button variant="tonal" onClick={() => { toggleCart(); navigate('/home'); }}>
+              <Button variant="tonal" onClick={() => { toggleCart(); navigate('/'); }}>
                 Start shopping
               </Button>
             </div>

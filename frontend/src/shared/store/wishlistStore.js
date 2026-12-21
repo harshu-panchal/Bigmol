@@ -13,14 +13,14 @@ const getCurrentAuthUserId = () => {
 
 const redirectToLogin = () => {
   if (typeof window === 'undefined') return;
-  const currentPath = window.location.pathname || '/home';
+  const currentPath = window.location.pathname || '/';
   if (currentPath === '/login') return;
 
   const fromPath = `${window.location.pathname || ''}${window.location.search || ''}${window.location.hash || ''}`;
-  setPostLoginRedirect(fromPath || '/home');
+  setPostLoginRedirect(fromPath || '/');
 
   // SPA-friendly redirect without full page reload.
-  const nextState = { from: { pathname: fromPath || '/home' } };
+  const nextState = { from: { pathname: fromPath || '/' } };
   window.history.pushState(nextState, '', '/login');
   window.dispatchEvent(new PopStateEvent('popstate', { state: nextState }));
 };

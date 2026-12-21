@@ -110,7 +110,7 @@ const DeliveryForgotPassword = () => {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="delivery@delivery.com"
+                  placeholder="Enter your email"
                   className="w-full h-12 pl-10 pr-3.5 bg-white border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:border-primary-600"
                   required
                 />

@@ -200,7 +200,7 @@ const AccountMenu = () => {
             onClick={() => {
               logout();
               setOpen(false);
-              navigate('/home');
+              navigate('/');
             }}
           >
             <FiLogOut className="text-gray-500 flex-shrink-0" aria-hidden />
@@ -353,7 +353,7 @@ const WebsiteNavbar = ({ storeName }) => {
       className="hidden md:block sticky top-0 z-40 bg-white border-b border-gray-200/80 shadow-[0_1px_12px_rgba(29,28,25,0.03)] text-gray-900"
     >
       <div className="max-w-[1320px] mx-auto px-6 xl:px-8 h-[60px] flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] gap-4">
-        <Link to="/home" aria-label={`${storeName || 'BigMol'} home`} className="justify-self-start flex-shrink-0">
+        <Link to="/" aria-label={`${storeName || 'BigMol'} home`} className="justify-self-start flex-shrink-0">
           <Logo className="h-8" />
         </Link>
         <ShopNavLinks className="lg:justify-self-center" />
@@ -423,7 +423,7 @@ const MobileHomeBar = () => {
     <div className="relative z-20 md:hidden bg-gradient-to-b from-[#EEF2FC] via-[#F7F9FF] to-white border-b border-gray-200">
       <div className="px-4 pt-3 pb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 xs:gap-2.5 min-w-0 flex-1">
-          <Link to="/home" aria-label="BigMol home" className="flex-shrink-0 inline-flex items-center py-0.5">
+          <Link to="/" aria-label="BigMol home" className="flex-shrink-0 inline-flex items-center py-0.5">
             <Logo className="h-6 xs:h-7" />
           </Link>
           <Link
@@ -653,7 +653,7 @@ const StoreLayout = () => {
   const seo = useStoreSettings((s) => s.settings.seo);
   const storeName = useStoreSettings((s) => s.settings.general.storeName);
 
-  const isHome = pathname === '/' || pathname === '/home';
+  const isHome = pathname === '/';
 
   // Admin → Settings, refreshed at most once every 30s while browsing.
   useEffect(() => {
@@ -679,7 +679,7 @@ const StoreLayout = () => {
   const focused = FOCUSED_ROUTES.some((p) => matchPath(p, pathname));
 
   const navItems = [
-    { path: '/home', icon: FiHome, label: 'Home', exact: true },
+    { path: '/', icon: FiHome, label: 'Home', exact: true },
     { path: '/categories', icon: FiGrid, label: 'Shop' },
     wishlistOn && { path: '/wishlist', icon: FiHeart, label: 'Saved', badge: wishCount },
     { path: '/orders', icon: FiPackage, label: 'Orders' },

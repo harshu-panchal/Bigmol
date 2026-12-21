@@ -54,13 +54,13 @@ const useFinishLogin = () => {
   const navigate = useNavigate();
   const location = useLocation();
   return (message) => {
-    const from = location.state?.from?.pathname || getPostLoginRedirect() || '/home';
+    const from = location.state?.from?.pathname || getPostLoginRedirect() || '/';
     const action = consumePostLoginAction();
     if (action?.type === 'cart:add' && action.payload) useCartStore.getState().addItem(action.payload);
     if (action?.type === 'wishlist:add' && action.payload) useWishlistStore.getState().addItem(action.payload);
     toast.success(message);
     clearPostLoginRedirect();
-    navigate(from === '/login' || from === '/register' ? '/home' : from, { replace: true });
+    navigate(from === '/login' || from === '/register' ? '/' : from, { replace: true });
   };
 };
 

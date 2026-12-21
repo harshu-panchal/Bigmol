@@ -101,7 +101,7 @@ const VendorForgotPassword = () => {
       >
         {/* Brand Header */}
         <div className="text-center mb-6">
-          <Link to="/home" className="inline-flex items-center gap-2 mb-3">
+          <Link to="/" className="inline-flex items-center gap-2 mb-3">
             {appLogo?.src ? (
               <img src={appLogo.src} alt="BigMol" className="h-9 w-auto object-contain mx-auto" />
             ) : (
@@ -137,7 +137,7 @@ const VendorForgotPassword = () => {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="seller@example.com"
+                    placeholder="Enter your email"
                     className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 transition-all"
                     required
                   />

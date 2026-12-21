@@ -3,13 +3,13 @@ const POST_LOGIN_ACTION_KEY = 'post-login-action';
 
 export const setPostLoginRedirect = (path) => {
   if (typeof window === 'undefined') return;
-  const normalized = String(path || '/home').trim() || '/home';
+  const normalized = String(path || '/').trim() || '/';
   sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, normalized);
 };
 
 export const getPostLoginRedirect = () => {
-  if (typeof window === 'undefined') return '/home';
-  return sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY) || '/home';
+  if (typeof window === 'undefined') return '/';
+  return sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY) || '/';
 };
 
 export const clearPostLoginRedirect = () => {

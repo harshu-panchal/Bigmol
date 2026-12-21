@@ -15,12 +15,12 @@ const AuthLayout = () => {
         <header className="min-h-[56px] pt-2.5 pb-1 px-4 md:h-16 md:py-0 md:px-8 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <IconButton icon={FiArrowLeft} label="Back" className="md:hidden bg-white/90 border border-primary-100/80" onClick={() => navigate(-1)} />
-            <Link to="/home" aria-label="BigMol home" className="inline-flex items-center">
+            <Link to="/" aria-label="BigMol home" className="inline-flex items-center">
               {appLogo?.src ? <img src={appLogo.src} alt="BigMol" className="h-7 sm:h-8 w-auto" /> : <span className="text-lg font-semibold">BigMol</span>}
             </Link>
           </div>
           <Link
-            to="/home"
+            to="/"
             className="text-xs sm:text-sm font-medium text-gray-700 hover:text-primary-700 px-3.5 py-1.5 rounded-full bg-white/90 backdrop-blur-sm border border-primary-100/80 shadow-sm transition-colors"
           >
             Continue browsing

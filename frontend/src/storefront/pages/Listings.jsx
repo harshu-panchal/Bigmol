@@ -13,7 +13,7 @@ import { ListingView, NotFound } from '../components/Blocks';
 import { Button, Card, EmptyState, PageHeader, Rail, SectionHeader, Skeleton, Stamp } from '../ui';
 
 const emptyList = (title = 'Nothing here yet', body = 'Check back soon — sellers add products every day.') => (
-  <EmptyState icon={FiSearch} title={title} body={body} action={<Button as={Link} to="/home" variant="tonal">Back to home</Button>} />
+  <EmptyState icon={FiSearch} title={title} body={body} action={<Button as={Link} to="/" variant="tonal">Back to home</Button>} />
 );
 
 /** Fetch every page of a paged products endpoint in parallel (capped) and flatten. */

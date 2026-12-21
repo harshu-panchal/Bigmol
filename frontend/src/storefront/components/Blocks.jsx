@@ -617,7 +617,7 @@ export const CourierTracking = ({ order, filterVendorId = null }) => {
   });
 };
 
-export const NotFound = ({ title, body, to = '/home', action = 'Back to shopping' }) => (
+export const NotFound = ({ title, body, to = '/', action = 'Back to shopping' }) => (
   <EmptyState icon={FiPackage} title={title} body={body} action={<Button as={Link} to={to} variant="tonal">{action}</Button>} />
 );
 

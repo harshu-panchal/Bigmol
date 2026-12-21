@@ -86,7 +86,7 @@ const PublicPanelPolicyPage = ({ panel = 'vendor', type = null }) => {
         </Link>
 
         <div className="flex items-center gap-2">
-          <Link to="/home" className="inline-flex items-center gap-2">
+          <Link to="/" className="inline-flex items-center gap-2">
             {appLogo?.src ? (
               <img src={appLogo.src} alt={appLogo.alt || 'BigMol'} className="h-7 w-auto object-contain" />
             ) : (
@@ -115,7 +115,7 @@ const PublicPanelPolicyPage = ({ panel = 'vendor', type = null }) => {
         <div className="inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-1.5 rounded-full bg-white/90 backdrop-blur-sm border border-gray-200/80 text-[11px] font-medium text-gray-600 shadow-sm">
           <span>{meta.footerLabel}</span>
           <span className="text-gray-300" aria-hidden="true">·</span>
-          <Link to="/home" className="hover:text-gray-900 transition-colors">
+          <Link to="/" className="hover:text-gray-900 transition-colors">
             Visit Storefront
           </Link>
         </div>

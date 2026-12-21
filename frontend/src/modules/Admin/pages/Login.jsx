@@ -34,14 +34,6 @@ const AdminLogin = () => {
     });
   };
 
-  const handleFillDemo = () => {
-    setFormData({
-      email: 'admin@admin.com',
-      password: 'admin123',
-    });
-    toast.success('Demo credentials filled');
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -71,7 +63,7 @@ const AdminLogin = () => {
       >
         {/* Brand Header */}
         <div className="text-center mb-6">
-          <Link to="/home" className="inline-flex items-center gap-2 mb-3">
+          <Link to="/" className="inline-flex items-center gap-2 mb-3">
             {appLogo?.src ? (
               <img src={appLogo.src} alt="BigMol" className="h-9 w-auto object-contain mx-auto" />
             ) : (
@@ -101,7 +93,7 @@ const AdminLogin = () => {
                   name="email"
                   value={formData.email}
                   onChange={handleChange}
-                  placeholder="admin@example.com"
+                  placeholder="Enter your email"
                   className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 transition-all"
                   required
                 />
@@ -153,25 +145,13 @@ const AdminLogin = () => {
               {isLoading ? 'Signing in...' : 'Sign In'}
             </button>
           </form>
-
-          {/* Quick Demo Credentials */}
-          <div className="mt-5 pt-4 border-t border-slate-100 hidden sm:flex items-center justify-between text-xs text-slate-500">
-            <span>Demo: admin@admin.com</span>
-            <button
-              type="button"
-              onClick={handleFillDemo}
-              className="text-blue-600 hover:text-blue-700 font-semibold"
-            >
-              Auto Fill
-            </button>
-          </div>
         </div>
 
         {/* Back to store & policy links */}
         <div className="text-center mt-5 space-y-2.5">
           <div className="hidden sm:block">
             <Link
-              to="/home"
+              to="/"
               className="inline-flex items-center gap-1.5 text-xs font-medium bg-white/90 backdrop-blur-md border border-slate-200/80 rounded-full px-4 py-1.5 text-slate-600 hover:text-primary-700 shadow-sm transition-colors"
             >
               <FiArrowLeft className="w-3.5 h-3.5" />

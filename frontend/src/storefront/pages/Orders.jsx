@@ -413,7 +413,7 @@ export const OrdersPage = () => {
                 searchQuery ? (
                   <Button variant="outlined" onClick={() => setSearchQuery('')}>Clear Search</Button>
                 ) : filter === 'all' ? (
-                  <Button as={Link} to="/home" variant="tonal">Start Shopping</Button>
+                  <Button as={Link} to="/" variant="tonal">Start Shopping</Button>
                 ) : (
                   <Button variant="outlined" onClick={() => selectFilter('all')}>View All Orders</Button>
                 )
@@ -1675,7 +1675,7 @@ export const TrackOrderPage = () => {
           <NotFound
             title="Order not found"
             body={lastError || 'Check the order tracking number and try again.'}
-            to={user?.id ? '/orders' : '/home'}
+            to={user?.id ? '/orders' : '/'}
             action={user?.id ? 'Your Orders' : 'Go to Homepage'}
           />
         </Container>
@@ -1804,7 +1804,7 @@ export const OrderConfirmationPage = () => {
 
   return (
     <>
-      <PageHeader title="Order Confirmed" backTo="/home" showShopActions={false} />
+      <PageHeader title="Order Confirmed" backTo="/" showShopActions={false} />
       <Container narrow className="pt-8 lg:pt-12 pb-16">
         <div className="text-center">
           <span className="mx-auto w-16 h-16 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/20">
@@ -1858,7 +1858,7 @@ export const OrderConfirmationPage = () => {
           <Button as={Link} to={`/orders/${order?.id || orderId}`} size="lg">
             Track Order in Account
           </Button>
-          <Button as={Link} to="/home" size="lg" variant="outlined">
+          <Button as={Link} to="/" size="lg" variant="outlined">
             Continue Shopping
           </Button>
         </div>

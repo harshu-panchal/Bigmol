@@ -382,7 +382,7 @@ const Checkout = () => {
           icon={FiShoppingBag}
           title="Nothing to check out"
           body="Add a few products to your cart first."
-          action={<Button as={Link} to="/home" variant="tonal">Continue shopping</Button>}
+          action={<Button as={Link} to="/" variant="tonal">Continue shopping</Button>}
         />
       </>
     );

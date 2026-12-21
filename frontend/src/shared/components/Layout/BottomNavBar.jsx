@@ -13,7 +13,7 @@ const BottomNavBar = ({ items, className = '', onPrefetchItem }) => {
 
   const isActive = (item) => {
     if (item.exact) {
-      if (item.path === '/home') return location.pathname === '/' || location.pathname === '/home';
+      if (item.path === '/' || item.path === '/home') return location.pathname === '/' || location.pathname === '/home';
       return location.pathname === item.path;
     }
     return location.pathname.startsWith(item.path);

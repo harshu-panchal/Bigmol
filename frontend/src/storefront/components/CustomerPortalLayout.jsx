@@ -118,7 +118,7 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
   const handleLogout = () => {
     logout();
     toast.success('Signed out of your account');
-    navigate('/home');
+    navigate('/');
   };
 
   const currentPath = location.pathname;
@@ -128,12 +128,12 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
   return (
     <div className="min-h-screen bg-transparent">
       {/* Mobile header (< md) */}
-      {!desktop && <PageHeader title={pageTitle || currentItem.label} fallbackBackTo={currentItem?.key === 'profile' ? '/home' : '/profile'} />}
+      {!desktop && <PageHeader title={pageTitle || currentItem.label} fallbackBackTo={currentItem?.key === 'profile' ? '/' : '/profile'} />}
 
       <Container className="pt-3.5 pb-6 sm:py-7 lg:py-8">
         {/* Desktop Breadcrumb */}
         <nav className="hidden lg:flex mb-6 items-center gap-2 text-[13px] text-gray-500 font-medium min-w-0" aria-label="Breadcrumb">
-          <Link to="/home" className="hover:text-gray-900 transition-colors">Home</Link>
+          <Link to="/" className="hover:text-gray-900 transition-colors">Home</Link>
           <FiChevronRight className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" aria-hidden />
           <Link to="/profile" className="hover:text-gray-900 transition-colors">My Account</Link>
           {currentItem && currentItem.key !== 'profile' && (

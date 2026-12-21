@@ -601,7 +601,7 @@ const Product = () => {
 
       <Container className="md:pt-8 pb-28 md:pb-8">
         <nav className="hidden md:flex items-center gap-2 text-[13px] text-gray-500 mb-6 min-w-0" aria-label="Breadcrumb">
-          <Link to="/home" className="hover:text-gray-900 flex-shrink-0">Home</Link>
+          <Link to="/" className="hover:text-gray-900 flex-shrink-0">Home</Link>
           {product.categoryName && (
             <>
               <span aria-hidden>/</span>

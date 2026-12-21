@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Link, Navigate, Route, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, Route, useLocation, useSearchParams } from 'react-router-dom';
 import StoreLayout from './layout/StoreLayout';
 import Home from './pages/Home';
 import ProtectedRoute from '../shared/components/Auth/ProtectedRoute';
@@ -60,7 +60,7 @@ const FeatureGate = ({ feature, children }) =>
         <h2 className="text-lg font-semibold text-gray-900">Not available right now</h2>
         <p className="mt-2 text-sm text-gray-500">This part of the store is switched off.</p>
         <Link
-          to="/home"
+          to="/"
           className="mt-6 inline-flex h-10 px-5 items-center rounded-full bg-primary-600 text-white text-sm font-medium hover:bg-primary-700"
         >
           Back to shop
@@ -79,12 +79,17 @@ const StorefrontPoliciesRedirect = () => {
   return <Navigate to="/terms-conditions" replace />;
 };
 
+const HomeRedirect = () => {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/${search}${hash}`} replace />;
+};
+
 /** Customer storefront routes. Rendered inside <Routes> in App.jsx. */
 const storefrontRoutes = (
   <>
     <Route element={<StoreLayout />}>
       <Route path="/" element={<Home />} />
-      <Route path="/home" element={<Home />} />
+      <Route path="/home" element={<HomeRedirect />} />
       <Route path="/product/:id" element={<Product />} />
       <Route path="/seller/:id" element={<SellerPage />} />
       <Route path="/category/:id" element={<CategoryPage />} />
