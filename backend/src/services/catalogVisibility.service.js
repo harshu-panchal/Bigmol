@@ -1,5 +1,6 @@
 import Category from '../models/Category.model.js';
 import Brand from '../models/Brand.model.js';
+import { onCacheInvalidation, publishCacheInvalidation } from '../utils/clusterBus.js';
 
 const VISIBILITY_CACHE_TTL_MS = 15_000;
 let cachedHiddenResult = null;
@@ -50,10 +51,17 @@ export const hiddenCatalogIds = async () => {
     return hiddenInFlight;
 };
 
-export const clearCatalogVisibilityCache = () => {
+const clearLocalCatalogVisibilityCache = () => {
     cachedHiddenResult = null;
     cachedHiddenAt = 0;
 };
+
+export const clearCatalogVisibilityCache = () => {
+    clearLocalCatalogVisibilityCache();
+    publishCacheInvalidation('catalogVisibility', null);
+};
+
+onCacheInvalidation('catalogVisibility', clearLocalCatalogVisibilityCache);
 
 /** Mongo condition that leaves out products in hidden categories or brands. */
 export const notInHiddenCatalog = async () => {

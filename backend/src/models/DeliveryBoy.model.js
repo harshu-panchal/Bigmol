@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
+import { attachPasswordAuth } from '../utils/password.js';
 
 const deliveryBoySchema = new mongoose.Schema(
     {
@@ -52,18 +52,7 @@ const deliveryBoySchema = new mongoose.Schema(
     { timestamps: true }
 );
 
-deliveryBoySchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
-    this.password = await bcrypt.hash(this.password, 12);
-    if (!this.isNew && !this.isModified('passwordChangedAt')) {
-        this.passwordChangedAt = new Date(Date.now() - 1000);
-    }
-    next();
-});
-
-deliveryBoySchema.methods.comparePassword = async function (candidatePassword) {
-    return bcrypt.compare(candidatePassword, this.password);
-};
+attachPasswordAuth(deliveryBoySchema);
 
 deliveryBoySchema.index({ isActive: 1, status: 1 });
 deliveryBoySchema.index({ applicationStatus: 1, isActive: 1, createdAt: -1 });

@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
+import { attachPasswordAuth } from '../utils/password.js';
 
 const userSchema = new mongoose.Schema(
     {
@@ -41,21 +41,8 @@ userSchema.index(
     { name: 'verified_phone_unique', unique: true, partialFilterExpression: { isPhoneVerified: true } }
 );
 
-// Hash password before saving
-userSchema.pre('save', async function (next) {
-    if (!this.isModified('password') || !this.password) return next();
-    this.password = await bcrypt.hash(this.password, 12);
-    if (!this.isNew && !this.isModified('passwordChangedAt')) {
-        this.passwordChangedAt = new Date(Date.now() - 1000);
-    }
-    next();
-});
-
-// Compare password
-userSchema.methods.comparePassword = async function (candidatePassword) {
-    if (!this.password) return false;
-    return bcrypt.compare(candidatePassword, this.password);
-};
+// Hash password off the event loop before saving & attach comparePassword()
+attachPasswordAuth(userSchema);
 
 const User = mongoose.model('User', userSchema);
 export { User };

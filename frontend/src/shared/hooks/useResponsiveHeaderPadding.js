@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import useHeaderHeight from './useHeaderHeight';
+import { debounce } from '../utils/helpers';
 
 /**
  * Hook to calculate responsive padding-top for desktop vs mobile
@@ -27,17 +28,20 @@ const useResponsiveHeaderPadding = () => {
       }
     };
 
+    const handleResize = debounce(updatePadding, 120);
+
     // Initial calculation
     updatePadding();
 
     // Update on resize
-    window.addEventListener('resize', updatePadding);
+    window.addEventListener('resize', handleResize);
 
     // Recalculate when headerHeight changes
     const timeoutId = setTimeout(updatePadding, 100);
 
     return () => {
-      window.removeEventListener('resize', updatePadding);
+      window.removeEventListener('resize', handleResize);
+      handleResize.cancel();
       clearTimeout(timeoutId);
     };
   }, [headerHeight]);

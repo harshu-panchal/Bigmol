@@ -9,6 +9,7 @@ import AnimatedSelect from '../components/AnimatedSelect';
 import { formatCurrency, formatDateTime } from '../utils/adminHelpers';
 import { useReturnStore } from '../../../shared/store/returnStore';
 import { useRealtimeStream } from '../../../shared/utils/realtime';
+import { useDebounce } from '../../../shared/hooks/useDebounce';
 
 const ReturnRequests = () => {
   const navigate = useNavigate();
@@ -20,10 +21,12 @@ const ReturnRequests = () => {
     updateReturnStatus,
   } = useReturnStore();
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebounce(searchQuery.trim(), 300);
   const [selectedStatus, setSelectedStatus] = useState('all');
   const [dateFilter, setDateFilter] = useState('all');
 
   useEffect(() => {
+    const controller = new AbortController();
     const now = new Date();
     const formatDate = (date) => date.toISOString().slice(0, 10);
     let startDate;
@@ -49,18 +52,20 @@ const ReturnRequests = () => {
     }
 
     fetchReturnRequests({
-      search: searchQuery,
+      search: debouncedSearch || undefined,
       status: selectedStatus === 'all' ? undefined : selectedStatus,
       startDate,
       endDate,
-    });
-  }, [searchQuery, selectedStatus, dateFilter, fetchReturnRequests]);
+    }, { signal: controller.signal });
+
+    return () => controller.abort();
+  }, [debouncedSearch, selectedStatus, dateFilter, fetchReturnRequests]);
 
   useRealtimeStream(
     'admin',
     () => {
       fetchReturnRequests({
-        search: searchQuery,
+        search: debouncedSearch || undefined,
         status: selectedStatus === 'all' ? undefined : selectedStatus,
       });
     },

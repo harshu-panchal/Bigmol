@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { getCatalogProducts } from '../../modules/UserApp/data/catalogData';
 import { formatPrice } from '../utils/helpers';
 import api from '../utils/api';
+import { useDebounce } from '../hooks/useDebounce';
 
 const RECENT_SEARCHES_KEY = 'recent-searches';
 const MAX_RECENT_SEARCHES = 5;
@@ -13,6 +14,7 @@ const MAX_SUGGESTIONS = 5;
 
 const SearchBar = () => {
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebounce(searchQuery.trim(), 300);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [suggestions, setSuggestions] = useState([]);
@@ -50,12 +52,13 @@ const SearchBar = () => {
     localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(updated));
   };
 
-  // Update suggestions when query changes
+  // Update suggestions when debounced query changes
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
 
     const fetchSuggestions = async () => {
-      if (!searchQuery.trim()) {
+      if (!debouncedSearch) {
         setSuggestions([]);
         setSelectedIndex(-1);
         return;
@@ -63,7 +66,8 @@ const SearchBar = () => {
 
       try {
         const response = await api.get('/products', {
-          params: { q: searchQuery.trim(), page: 1, limit: MAX_SUGGESTIONS, sort: 'newest' },
+          params: { q: debouncedSearch, page: 1, limit: MAX_SUGGESTIONS, sort: 'newest' },
+          signal: controller.signal,
         });
         const payload = response?.data ?? response;
         const products = Array.isArray(payload?.products) ? payload.products : [];
@@ -78,9 +82,9 @@ const SearchBar = () => {
             price: Number(product?.price) || 0,
           }))
         );
-      } catch {
-        if (cancelled) return;
-        const lowerQuery = searchQuery.toLowerCase();
+      } catch (err) {
+        if (cancelled || err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError') return;
+        const lowerQuery = debouncedSearch.toLowerCase();
         const fallback = getCatalogProducts()
           .filter((product) => String(product?.name || '').toLowerCase().includes(lowerQuery))
           .slice(0, MAX_SUGGESTIONS)
@@ -100,8 +104,9 @@ const SearchBar = () => {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [searchQuery]);
+  }, [debouncedSearch]);
 
   useEffect(() => {
     if (!searchQuery.trim()) {

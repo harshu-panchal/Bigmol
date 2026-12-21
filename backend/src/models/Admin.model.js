@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
+import { attachPasswordAuth } from '../utils/password.js';
 
 const adminSchema = new mongoose.Schema(
     {
@@ -16,18 +16,7 @@ const adminSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
-adminSchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
-    this.password = await bcrypt.hash(this.password, 12);
-    if (!this.isNew && !this.isModified('passwordChangedAt')) {
-        this.passwordChangedAt = new Date(Date.now() - 1000);
-    }
-    next();
-});
-
-adminSchema.methods.comparePassword = async function (candidatePassword) {
-    return bcrypt.compare(candidatePassword, this.password);
-};
+attachPasswordAuth(adminSchema);
 
 const Admin = mongoose.model('Admin', adminSchema);
 export { Admin };

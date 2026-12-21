@@ -20,7 +20,7 @@ export const resetPasswordWithCode = async (account, otp, password) => {
     await consumePhoneOtp(phone, otp);
 
     account.password = password;
-    account.passwordChangedAt = new Date(Date.now() - 1000);
+    account.passwordChangedAt = new Date();
     account.refreshTokenHash = undefined;
     account.refreshTokenExpiresAt = undefined;
     await account.save();

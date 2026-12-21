@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
+import { attachPasswordAuth } from '../utils/password.js';
 
 const vendorSchema = new mongoose.Schema(
     {
@@ -98,18 +98,7 @@ const vendorSchema = new mongoose.Schema(
 vendorSchema.index({ status: 1, rating: -1, reviewCount: -1, createdAt: -1 });
 vendorSchema.index({ status: 1, createdAt: -1 });
 
-vendorSchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
-    this.password = await bcrypt.hash(this.password, 12);
-    if (!this.isNew && !this.isModified('passwordChangedAt')) {
-        this.passwordChangedAt = new Date(Date.now() - 1000);
-    }
-    next();
-});
-
-vendorSchema.methods.comparePassword = async function (candidatePassword) {
-    return bcrypt.compare(candidatePassword, this.password);
-};
+attachPasswordAuth(vendorSchema);
 
 const Vendor = mongoose.model('Vendor', vendorSchema);
 export { Vendor };

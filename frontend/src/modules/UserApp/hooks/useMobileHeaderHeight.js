@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { debounce } from '../../../shared/utils/helpers';
 
 /**
  * Hook to calculate the height of the mobile header
@@ -16,18 +17,21 @@ const useMobileHeaderHeight = () => {
       }
     };
 
+    const handleResize = debounce(calculateHeight, 120);
+
     // Initial calculation
     calculateHeight();
 
     // Recalculate on resize
-    window.addEventListener('resize', calculateHeight);
+    window.addEventListener('resize', handleResize);
     
     // Recalculate after delays to ensure elements are rendered
     const timeoutId = setTimeout(calculateHeight, 100);
     const timeoutId2 = setTimeout(calculateHeight, 500);
 
     return () => {
-      window.removeEventListener('resize', calculateHeight);
+      window.removeEventListener('resize', handleResize);
+      handleResize.cancel();
       clearTimeout(timeoutId);
       clearTimeout(timeoutId2);
     };

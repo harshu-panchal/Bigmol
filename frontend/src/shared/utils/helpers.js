@@ -16,18 +16,23 @@ export const truncateText = (text, length = 50) => {
 };
 
 /**
- * Debounce function
+ * Debounce function with cancel support for effect cleanup
  */
 export const debounce = (func, wait) => {
   let timeout;
-  return function executedFunction(...args) {
+  const executedFunction = (...args) => {
     const later = () => {
-      clearTimeout(timeout);
+      timeout = undefined;
       func(...args);
     };
     clearTimeout(timeout);
     timeout = setTimeout(later, wait);
   };
+  executedFunction.cancel = () => {
+    clearTimeout(timeout);
+    timeout = undefined;
+  };
+  return executedFunction;
 };
 
 /**

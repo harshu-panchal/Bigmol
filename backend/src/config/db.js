@@ -6,7 +6,7 @@ const connectDB = async () => {
     throw new Error("MONGO_URI is not set");
   }
 
-  const maxPoolSize = Math.max(Number(process.env.MONGO_MAX_POOL_SIZE) || 20, 5);
+  const maxPoolSize = Math.max(Number(process.env.MONGO_MAX_POOL_SIZE) || 60, 5);
   const minPoolSize = Math.max(Number(process.env.MONGO_MIN_POOL_SIZE) || 5, 0);
   const connectTimeoutMS = Math.max(Number(process.env.MONGO_CONNECT_TIMEOUT_MS) || 15000, 1000);
 
@@ -25,7 +25,7 @@ const connectDB = async () => {
     const connectPromise = mongoose.connect(uri, {
       maxPoolSize,
       minPoolSize,
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: Math.min(connectTimeoutMS, 15000),
       socketTimeoutMS: 45000,
       connectTimeoutMS: Math.min(connectTimeoutMS, 15000),
     });

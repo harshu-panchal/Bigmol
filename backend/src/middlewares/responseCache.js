@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { onCacheInvalidation, publishCacheInvalidation } from '../utils/clusterBus.js';
 
 const DEFAULT_TTL_SECONDS = 60;
 const DEFAULT_MAX_ENTRIES = 500;
@@ -170,7 +171,7 @@ export const cacheResponse = ({
     };
 };
 
-export const clearResponseCache = (tags = null) => {
+const clearLocalResponseCache = (tags = null) => {
     if (!tags || (Array.isArray(tags) && tags.length === 0)) {
         for (const entry of registeredCaches) entry.clear();
         return;
@@ -182,3 +183,10 @@ export const clearResponseCache = (tags = null) => {
         }
     }
 };
+
+export const clearResponseCache = (tags = null) => {
+    clearLocalResponseCache(tags);
+    publishCacheInvalidation('responseCache', tags);
+};
+
+onCacheInvalidation('responseCache', clearLocalResponseCache);

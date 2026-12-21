@@ -155,7 +155,7 @@ export const logout = asyncHandler(async (req, res) => {
 
 // GET /api/vendor/auth/profile
 export const getProfile = asyncHandler(async (req, res) => {
-    const vendor = await Vendor.findById(req.user.id).select('-password -otp -otpExpiry');
+    const vendor = await Vendor.findById(req.user.id).select('-password -otp -otpExpiry').lean();
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
     res.status(200).json(new ApiResponse(200, sellerView(vendor), 'Profile fetched.'));
 });
@@ -241,7 +241,7 @@ export const changePassword = asyncHandler(async (req, res) => {
     if (!(await vendor.comparePassword(String(currentPassword)))) throw new ApiError(400, 'Current password is incorrect.');
 
     vendor.password = String(newPassword);
-    vendor.passwordChangedAt = new Date(Date.now() - 1000);
+    vendor.passwordChangedAt = new Date();
     await vendor.save();
     invalidateAccountStatusCache('vendor', vendor._id);
 

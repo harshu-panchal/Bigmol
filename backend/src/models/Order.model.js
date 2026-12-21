@@ -250,6 +250,7 @@ orderSchema.index(
 orderSchema.index({ isDeleted: 1, createdAt: -1 });
 orderSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
 orderSchema.index({ userId: 1, createdAt: -1 });
+orderSchema.index({ userId: 1, isDeleted: 1, createdAt: -1 });
 orderSchema.index({ isDeleted: 1, status: 1, paymentMethod: 1, paymentStatus: 1, paymentExpiresAt: 1 });
 orderSchema.index({ isDeleted: 1, 'refunds.status': 1 });
 orderSchema.index({ 'vendorItems.vendorId': 1, createdAt: -1 });

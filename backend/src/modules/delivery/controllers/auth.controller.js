@@ -196,7 +196,7 @@ export const logout = asyncHandler(async (req, res) => {
 
 // GET /api/delivery/auth/profile
 export const getProfile = asyncHandler(async (req, res) => {
-    const deliveryBoy = await DeliveryBoy.findById(req.user.id);
+    const deliveryBoy = await DeliveryBoy.findById(req.user.id).lean();
     if (!deliveryBoy) throw new ApiError(404, 'Delivery boy not found.');
     res.status(200).json(new ApiResponse(200, deliveryBoy, 'Profile fetched.'));
 });

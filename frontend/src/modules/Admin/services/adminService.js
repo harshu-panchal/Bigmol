@@ -47,23 +47,24 @@ export const getPaymentBreakdown = () =>
     api.get('/admin/analytics/payment-breakdown');
 
 // ─── Orders ───────────────────────────────────────────────────────────────────
-export const getAllOrders = (params = {}) =>
-    api.get('/admin/orders', { params });
+export const getAllOrders = (params = {}, config = {}) =>
+    api.get('/admin/orders', { params, ...config });
 
 /** Page through /admin/orders (server clamps limit to 100) so overviews never truncate silently. */
-export const fetchAllAdminOrdersPaged = async (params = {}) => {
+export const fetchAllAdminOrdersPaged = async (params = {}, config = {}) => {
     const pageSize = Math.min(Math.max(Number.parseInt(params.limit, 10) || 100, 1), 100);
     let page = 1;
     let pages = 1;
     const allOrders = [];
     do {
-        const res = await getAllOrders({ ...params, page, limit: pageSize });
+        if (config?.signal?.aborted) break;
+        const res = await getAllOrders({ ...params, page, limit: pageSize }, config);
         const payload = res?.data ?? res;
         const rows = Array.isArray(payload?.orders) ? payload.orders : [];
         allOrders.push(...rows);
         pages = Math.max(Number(payload?.pages || 1), 1);
         page += 1;
-    } while (page <= pages);
+    } while (page <= pages && !config?.signal?.aborted);
     return allOrders;
 };
 
@@ -235,8 +236,8 @@ export const deleteDeliveryBoy = (id) =>
     api.delete(`/admin/delivery-boys/${id}`);
 
 // ─── Return Requests ──────────────────────────────────────────────────────────
-export const getAllReturnRequests = (params = {}) =>
-    api.get('/admin/return-requests', { params });
+export const getAllReturnRequests = (params = {}, config = {}) =>
+    api.get('/admin/return-requests', { params, ...config });
 
 export const getReturnRequestById = (id) =>
     api.get(`/admin/return-requests/${id}`);
@@ -266,8 +267,8 @@ export const deleteReview = (id) =>
     api.delete(`/admin/reviews/${id}`);
 
 // ——— Support Tickets —————————————————————————————————————————————————————————————
-export const getAllTickets = (params = {}) =>
-    api.get('/admin/support/tickets', { params });
+export const getAllTickets = (params = {}, config = {}) =>
+    api.get('/admin/support/tickets', { params, ...config });
 
 export const getTicketById = (id) =>
     api.get(`/admin/support/tickets/${id}`);

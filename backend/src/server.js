@@ -1,5 +1,6 @@
 ﻿import "./config/loadEnv.js";
 import dns from "node:dns";
+import http from "node:http";
 import mongoose from "mongoose";
 
 import app from "./app.js";
@@ -84,13 +85,26 @@ const startServer = async () => {
     } else {
       console.log("[server] Background jobs disabled on this instance (RUN_BACKGROUND_JOBS=false)");
     }
-    server = app.listen(PORT, () => {
-      console.log(`Server running on http://localhost:${PORT}`);
-      console.log(`🚀 Environment: ${process.env.NODE_ENV || "development"}`);
-    });
+    const listenPort = Number(PORT) || 5000;
+    const backlog = Math.max(Number(process.env.LISTEN_BACKLOG) || 2048, 128);
+    server = http.createServer(app);
     server.requestTimeout = 60000;
     server.headersTimeout = 65000;
     server.keepAliveTimeout = 62000;
+    const listenOpts = {
+      port: listenPort,
+      backlog,
+      ...(process.env.LISTEN_HOST ? { host: process.env.LISTEN_HOST } : {}),
+    };
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(listenOpts, () => {
+        server.removeListener("error", reject);
+        resolve();
+      });
+    });
+    console.log(`Server running on http://localhost:${listenPort} (backlog=${backlog})`);
+    console.log(`🚀 Environment: ${process.env.NODE_ENV || "development"}`);
   } catch (error) {
     console.error("📦 Server startup failed:", error?.message || error);
     process.exit(1);

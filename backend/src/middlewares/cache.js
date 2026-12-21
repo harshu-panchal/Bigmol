@@ -1,4 +1,17 @@
+const MAX_CACHE_ENTRIES = 1000;
 const cache = new Map();
+
+const enforceCacheLimit = (now) => {
+    if (cache.size < MAX_CACHE_ENTRIES) return;
+    for (const [k, v] of cache.entries()) {
+        if (!v || v.expiresAt <= now) cache.delete(k);
+    }
+    while (cache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey === undefined) break;
+        cache.delete(oldestKey);
+    }
+};
 
 /**
  * Simple zero-dependency in-memory cache middleware
@@ -24,9 +37,11 @@ export const cacheMiddleware = (duration = 300) => (req, res, next) => {
     const originalJson = res.json;
     res.json = function (body) {
         if (res.statusCode >= 200 && res.statusCode < 300) {
+            const writeNow = Date.now();
+            enforceCacheLimit(writeNow);
             cache.set(key, {
                 body,
-                expiresAt: Date.now() + (duration * 1000)
+                expiresAt: writeNow + (duration * 1000)
             });
         }
         return originalJson.call(this, body);

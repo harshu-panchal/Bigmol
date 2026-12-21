@@ -149,7 +149,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
 
 // GET /api/user/auth/profile
 export const getProfile = asyncHandler(async (req, res) => {
-    const user = await User.findById(req.user.id);
+    const user = await User.findById(req.user.id).lean();
     if (!user) throw new ApiError(404, 'User not found.');
     res.status(200).json(new ApiResponse(200, user, 'Profile fetched.'));
 });

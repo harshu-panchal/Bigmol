@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
+import { debounce } from "../../../../shared/utils/helpers";
 import {
   FiHome,
   FiPackage,
@@ -87,9 +88,13 @@ const VendorSidebar = ({ isOpen, onClose }) => {
     const checkMobile = () => {
       setIsMobile(window.innerWidth < 1024);
     };
+    const handleResize = debounce(checkMobile, 120);
     checkMobile();
-    window.addEventListener("resize", checkMobile);
-    return () => window.removeEventListener("resize", checkMobile);
+    window.addEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      handleResize.cancel();
+    };
   }, []);
 
   // Auto-close sidebar on mobile when route changes

@@ -4,7 +4,7 @@ import { forwardRef, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { FiArrowLeft, FiChevronLeft, FiChevronRight, FiLoader, FiMinus, FiPlus, FiSearch, FiShoppingBag, FiStar, FiX } from 'react-icons/fi';
-import { formatPrice } from '../../shared/utils/helpers';
+import { debounce, formatPrice } from '../../shared/utils/helpers';
 import { useCartStore, useUIStore } from '../../shared/store/useStore';
 
 const cx = (...parts) => parts.filter(Boolean).join(' ');
@@ -614,8 +614,12 @@ export const Rail = ({ children, className, showArrows = false }) => {
 
   useEffect(() => {
     sync();
-    window.addEventListener('resize', sync);
-    return () => window.removeEventListener('resize', sync);
+    const handleResize = debounce(sync, 120);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      handleResize.cancel();
+    };
   }, [children]);
 
   const scrollBy = (dir) => {

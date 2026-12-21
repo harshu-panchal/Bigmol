@@ -6,14 +6,14 @@ const JWT_OPTIONS = {
 };
 
 export const signAccessToken = (payload) =>
-    jwt.sign({ ...payload, tokenType: 'access' }, process.env.JWT_SECRET, {
+    jwt.sign({ ...payload, tokenType: 'access', iatMs: Date.now() }, process.env.JWT_SECRET, {
         ...JWT_OPTIONS,
         jwtid: crypto.randomUUID(),
         expiresIn: process.env.JWT_EXPIRES_IN || '15m',
     });
 
 export const signRefreshToken = (payload) =>
-    jwt.sign({ ...payload, tokenType: 'refresh' }, process.env.JWT_REFRESH_SECRET, {
+    jwt.sign({ ...payload, tokenType: 'refresh', iatMs: Date.now() }, process.env.JWT_REFRESH_SECRET, {
         ...JWT_OPTIONS,
         jwtid: crypto.randomUUID(),
         expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',

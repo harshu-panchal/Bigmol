@@ -31,6 +31,7 @@ import { formatCurrency, formatDateTime } from "../../utils/adminHelpers";
 import { fetchAllAdminOrdersPaged, deleteOrder, bulkUpdateOrderStatus, bulkDeleteOrders } from "../../services/adminService";
 import toast from "react-hot-toast";
 import { useRealtimeStream } from "../../../../shared/utils/realtime";
+import { useDebounce } from "../../../../shared/hooks/useDebounce";
 
 // OrderItemsDropdown component
 const OrderItemsDropdown = ({ items, orderTotal }) => {
@@ -377,6 +378,7 @@ const AllOrders = () => {
   const navigate = useNavigate();
   const [orders, setOrders] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const debouncedSearch = useDebounce(searchQuery.trim(), 300);
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [dateRange, setDateRange] = useState({
     startDate: "",
@@ -392,18 +394,27 @@ const AllOrders = () => {
   const [bulkStatusLoading, setBulkStatusLoading] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
+  const requestIdRef = useRef(0);
+  const activeAbortRef = useRef(null);
 
-  const fetchOrders = useCallback(async ({ silent = false } = {}) => {
+  const fetchOrders = useCallback(async ({ silent = false, signal } = {}) => {
+    const reqId = ++requestIdRef.current;
+    if (!signal) {
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = new AbortController();
+    }
+    const effectiveSignal = signal || activeAbortRef.current?.signal;
     if (!silent) setIsLoading(true);
     try {
       const params = {
         status: selectedStatus === "all" ? undefined : selectedStatus,
-        search: searchQuery,
+        search: debouncedSearch || undefined,
         startDate: dateRange.startDate,
         endDate: dateRange.endDate,
       };
 
-      const rawOrders = await fetchAllAdminOrdersPaged(params);
+      const rawOrders = await fetchAllAdminOrdersPaged(params, { signal: effectiveSignal });
+      if (reqId !== requestIdRef.current || effectiveSignal?.aborted) return;
 
       // Normalize data to match existing UI structure
       const normalizedOrders = rawOrders.map(order => ({
@@ -419,16 +430,21 @@ const AllOrders = () => {
 
       setOrders(normalizedOrders);
     } catch (error) {
+      if (error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError' || error?.name === 'AbortError') return;
       console.error("Failed to fetch orders:", error);
       // adminService interceptor already handles error toasts
     } finally {
-      if (!silent) setIsLoading(false);
+      if (reqId === requestIdRef.current && !silent) setIsLoading(false);
     }
-  }, [selectedStatus, searchQuery, dateRange]);
+  }, [selectedStatus, debouncedSearch, dateRange]);
 
   useEffect(() => {
-    fetchOrders();
+    const controller = new AbortController();
+    fetchOrders({ signal: controller.signal });
+    return () => controller.abort();
   }, [fetchOrders]);
+
+  useEffect(() => () => activeAbortRef.current?.abort(), []);
 
   useRealtimeStream(
     "admin",

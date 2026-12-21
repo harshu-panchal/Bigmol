@@ -226,17 +226,17 @@ export const getVendorProducts = asyncHandler(async (req, res) => {
     if (search) filter.$text = { $search: search };
     if (stock) filter.stock = stock;
 
-    const [products, total] = await Promise.all([
-        Product.find(filter)
-            .select('-faqs -relatedProducts -__v')
-            .populate('categoryId', 'name')
-            .populate('brandId', 'name')
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(numericLimit)
-            .lean(),
-        Product.countDocuments(filter),
-    ]);
+    const products = await Product.find(filter)
+        .select('-faqs -relatedProducts -__v')
+        .populate('categoryId', 'name')
+        .populate('brandId', 'name')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(numericLimit)
+        .lean();
+    const total = numericPage === 1 && products.length < numericLimit
+        ? products.length
+        : await Product.countDocuments(filter);
     res.status(200).json(new ApiResponse(200, { products, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Products fetched.'));
 });
 
@@ -309,7 +309,7 @@ export const createProduct = asyncHandler(async (req, res) => {
         lowStockThreshold,
         stock,
     });
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(201).json(new ApiResponse(201, product, 'Product created.'));
 });
 
@@ -362,7 +362,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
         Number(product.lowStockThreshold ?? 10)
     );
     await product.save();
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(200).json(new ApiResponse(200, product, 'Product updated.'));
 });
 
@@ -403,7 +403,7 @@ export const updateProductStock = asyncHandler(async (req, res) => {
     product.stock = deriveStockStatus(currentQty, currentThreshold);
 
     await product.save();
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(200).json(new ApiResponse(200, product, 'Product stock updated.'));
 });
 
@@ -411,6 +411,6 @@ export const updateProductStock = asyncHandler(async (req, res) => {
 export const deleteProduct = asyncHandler(async (req, res) => {
     const product = await Product.findOneAndDelete({ _id: req.params.id, vendorId: req.user.id });
     if (!product) throw new ApiError(404, 'Product not found or access denied.');
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(200).json(new ApiResponse(200, null, 'Product deleted.'));
 });

@@ -38,6 +38,7 @@ import { useUserNotificationStore } from '../../modules/UserApp/store/userNotifi
 import { formatPrice } from '../../shared/utils/helpers';
 import { customerOrderStatus, formatDate, hasVariants } from '../lib/catalog';
 import { useRealtimeStream } from '../../shared/utils/realtime';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 import { AddressForm, AddressSummary, EMPTY_ADDRESS, OrderStamp, validateAddress } from '../components/Blocks';
 import { Button, EmptyState, IconButton, Input, PortalHeading, Sheet, Skeleton, cx } from '../ui';
 import { useFeature } from '../lib/storeSettings';
@@ -349,7 +350,7 @@ export const AccountPage = () => {
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-11 h-11 rounded-xl bg-[#FAF9F6] border border-gray-200/80 overflow-hidden flex items-center justify-center flex-shrink-0">
                     {recentOrder.items?.[0]?.image ? (
-                      <img src={recentOrder.items[0].image} alt="" className="w-full h-full object-cover" />
+                      <img src={withMediaWidth(recentOrder.items[0].image, 320)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                     ) : (
                       <FiShoppingBag className="w-4 h-4 text-gray-400" aria-hidden />
                     )}
@@ -575,7 +576,7 @@ export const AccountPage = () => {
                             title={item.name}
                           >
                             {item.image ? (
-                              <img src={item.image} alt="" className="w-full h-full object-cover" />
+                              <img src={withMediaWidth(item.image, 320)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                             ) : (
                               <FiShoppingBag className="w-4 h-4 text-gray-400" aria-hidden />
                             )}

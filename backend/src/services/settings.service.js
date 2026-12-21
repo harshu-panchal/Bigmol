@@ -1,4 +1,5 @@
 import Settings from '../models/Settings.model.js';
+import { onCacheInvalidation, publishCacheInvalidation } from '../utils/clusterBus.js';
 
 /**
  * Admin → Settings. Every key here is read somewhere in the app; the admin UI only
@@ -127,6 +128,13 @@ let cacheAt = 0;
 let settingsInFlight = null;
 const TTL_MS = 30_000;
 
+const clearLocalSettingsCache = () => {
+    cache = null;
+    cacheAt = 0;
+};
+
+onCacheInvalidation('settings', clearLocalSettingsCache);
+
 /** All settings, merged over defaults. Cached; saving through updateSettings clears the cache. */
 export const getSettings = async () => {
     if (cache && Date.now() - cacheAt < TTL_MS) return cache;
@@ -167,8 +175,8 @@ export const updateSettings = async (patch = {}) => {
     if (ops.length) {
         await Settings.bulkWrite(ops);
     }
-    cache = null;
-    cacheAt = 0;
+    clearLocalSettingsCache();
+    publishCacheInvalidation('settings', null);
     return getSettings();
 };
 

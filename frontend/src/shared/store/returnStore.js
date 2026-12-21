@@ -2,6 +2,13 @@ import { create } from 'zustand';
 import * as adminService from '../../modules/Admin/services/adminService';
 import toast from 'react-hot-toast';
 
+let latestReturnFetchId = 0;
+
+const isCanceled = (error) =>
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError';
+
 export const useReturnStore = create((set, get) => ({
     returnRequests: [],
     isLoading: false,
@@ -13,7 +20,8 @@ export const useReturnStore = create((set, get) => ({
         pages: 1
     },
 
-    fetchReturnRequests: async (params = {}) => {
+    fetchReturnRequests: async (params = {}, config = {}) => {
+        const reqId = ++latestReturnFetchId;
         set({ isLoading: true });
         try {
             const { fetchAll = true, ...queryParams } = params || {};
@@ -29,11 +37,13 @@ export const useReturnStore = create((set, get) => ({
             const allRequests = [];
 
             do {
+                if (config?.signal?.aborted || reqId !== latestReturnFetchId) return;
                 const response = await adminService.getAllReturnRequests({
                     ...queryParams,
                     page: currentPage,
                     limit: pageSize,
-                });
+                }, config);
+                if (config?.signal?.aborted || reqId !== latestReturnFetchId) return;
 
                 const pageRequests = Array.isArray(response?.data?.returnRequests)
                     ? response.data.returnRequests
@@ -58,6 +68,7 @@ export const useReturnStore = create((set, get) => ({
                 currentPage += 1;
             } while (fetchAll && currentPage <= totalPages);
 
+            if (reqId !== latestReturnFetchId) return;
             set({
                 returnRequests: allRequests,
                 pagination: fetchAll
@@ -71,6 +82,7 @@ export const useReturnStore = create((set, get) => ({
                 isLoading: false
             });
         } catch (error) {
+            if (isCanceled(error) || reqId !== latestReturnFetchId) return;
             set({ error: error.message, isLoading: false });
             toast.error(error.message || 'Failed to fetch return requests');
         }

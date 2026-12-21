@@ -25,7 +25,7 @@ export const useHomeCatalog = ({ pageLimit = 100, maxPages = 5 } = {}) => {
     queryKey: ['products', 'home-catalog', { pageLimit, maxPages }],
     queryFn: async ({ signal }) => {
       const firstRes = await api.get('/products', {
-        params: { page: 1, limit: pageLimit },
+        params: { page: 1, limit: pageLimit, lite: 1 },
         signal,
       });
       const firstPayload = firstRes?.data || firstRes || {};
@@ -40,7 +40,7 @@ export const useHomeCatalog = ({ pageLimit = 100, maxPages = 5 } = {}) => {
       const extraPages = await Promise.all(
         Array.from({ length: totalPages - 1 }, (_, i) =>
           api
-            .get('/products', { params: { page: i + 2, limit: pageLimit }, signal })
+            .get('/products', { params: { page: i + 2, limit: pageLimit, lite: 1 }, signal })
             .then((res) => {
               const payload = res?.data || res || {};
               return Array.isArray(payload.products) ? payload.products : [];

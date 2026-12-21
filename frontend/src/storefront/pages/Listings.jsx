@@ -131,7 +131,7 @@ export const BrandPage = () => {
       <Container className="pt-4 lg:pt-0 pb-8">
         {brand?.logo && !logoErr && (
           <div className="mb-6 h-16 sm:h-20 w-36 sm:w-44 rounded-2xl border border-gray-200 bg-white flex items-center justify-center p-4">
-            <img src={brand.logo} alt={brand.name} onError={() => setLogoErr(true)} className="max-h-full max-w-full object-contain" />
+            <img src={withMediaWidth(brand.logo, 320)} alt={brand.name} loading="lazy" decoding="async" onError={() => setLogoErr(true)} className="max-h-full max-w-full object-contain" />
           </div>
         )}
         <ListingView products={data?.products || []} loading={isLoading} empty={emptyList(`No ${brand?.name || 'brand'} products yet`)} />
@@ -175,7 +175,7 @@ export const SellerPage = () => {
           ) : (
             <>
               <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gray-100 overflow-hidden flex items-center justify-center text-2xl font-semibold text-gray-500 flex-shrink-0 border border-gray-200/80">
-                {v.storeLogo ? <img src={v.storeLogo} alt={v.name} className="w-full h-full object-cover" /> : v.name?.charAt(0)}
+                {v.storeLogo ? <img src={withMediaWidth(v.storeLogo, 320)} alt={v.name} loading="lazy" decoding="async" className="w-full h-full object-cover" /> : v.name?.charAt(0)}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -348,7 +348,7 @@ export const OffersPage = () => {
                     </div>
                     {imgSrc && (
                       <div className="aspect-[16/9] sm:aspect-auto sm:min-h-[160px] bg-[#EFECE5] overflow-hidden border-t sm:border-t-0 sm:border-l border-gray-200/80">
-                        <img src={imgSrc} alt={c.name} loading="lazy" className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500" />
+                        <img src={withMediaWidth(imgSrc, 640)} alt={c.name} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500" />
                       </div>
                     )}
                   </Link>
@@ -400,7 +400,7 @@ export const CampaignPage = () => {
       <PageHeader title={c?.name || 'Sale'} subtitle={subtitle} />
       <Container className="pt-4 lg:pt-0 pb-8">
         {heroImg ? (
-          <img src={withMediaWidth(heroImg, 1280)} alt={c?.name || ''} className="w-full aspect-[16/9] sm:aspect-[3/1] max-h-[340px] object-cover rounded-2xl md:rounded-3xl mb-6 sm:mb-8" />
+          <img src={withMediaWidth(heroImg, 1280)} alt={c?.name || ''} loading="eager" fetchpriority="high" decoding="async" className="w-full aspect-[16/9] sm:aspect-[3/1] max-h-[340px] object-cover rounded-2xl md:rounded-3xl mb-6 sm:mb-8" />
         ) : null}
         <ListingView products={data?.products || []} loading={isLoading} sale empty={emptyList('No products in this sale')} />
       </Container>

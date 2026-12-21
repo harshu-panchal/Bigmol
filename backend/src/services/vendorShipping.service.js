@@ -27,6 +27,7 @@ import Category from '../models/Category.model.js';
 import { getSettings } from './settings.service.js';
 import { shiprocket } from './shiprocket.service.js';
 import { cleanPincode, lookupPincode, normalizeState, pincodeInList } from './pincode.service.js';
+import { onCacheInvalidation, publishCacheInvalidation } from '../utils/clusterBus.js';
 
 export const SHIPPING_METHODS = ['standard', 'express', 'same_day'];
 export const VENDOR_SHIPPING_FIELDS =
@@ -63,23 +64,46 @@ const priceByWeight = (rate, grams) => {
     return base + steps * Math.max(0, num(rate.extraPerStep));
 };
 
-/* ---------------- Live courier price (cached 10 min) ---------------- */
+/* ---------------- Live courier price (cached 10 min, coalesced, negative-cached 30s) ---------------- */
 
+const LIVE_CACHE_TTL_MS = 10 * 60 * 1000;
+const LIVE_FAIL_TTL_MS = 30 * 1000;
 const liveCache = new Map();
+const liveInFlight = new Map();
+
 const livePrice = async ({ pickupPincode, deliveryPincode, grams, cod }) => {
     const key = `${pickupPincode}|${deliveryPincode}|${Math.ceil(grams / 500)}|${cod ? 1 : 0}`;
     const hit = liveCache.get(key);
-    if (hit && hit.at > Date.now() - 10 * 60 * 1000) return hit.value;
-    let value = null;
-    try {
-        value = await shiprocket.checkServiceability({ pickupPincode, deliveryPincode, weightKg: grams / 1000, cod });
-    } catch (err) {
-        console.warn(`[shipping] live rate failed, using fixed rate: ${err.message}`);
-        return undefined; // undefined = unavailable, fall back; null = no courier serves the route
+    if (hit) {
+        const ttl = hit.failed ? LIVE_FAIL_TTL_MS : LIVE_CACHE_TTL_MS;
+        if (Date.now() - hit.at < ttl) {
+            liveCache.delete(key);
+            liveCache.set(key, hit);
+            return hit.value;
+        }
+        liveCache.delete(key);
     }
-    liveCache.set(key, { at: Date.now(), value });
-    if (liveCache.size > 2000) liveCache.delete(liveCache.keys().next().value);
-    return value;
+    if (liveInFlight.has(key)) return liveInFlight.get(key);
+
+    const pending = shiprocket
+        .checkServiceability({ pickupPincode, deliveryPincode, weightKg: grams / 1000, cod })
+        .then((value) => {
+            if (liveCache.size >= 2000) liveCache.delete(liveCache.keys().next().value);
+            liveCache.set(key, { at: Date.now(), value, failed: false });
+            return value;
+        })
+        .catch((err) => {
+            console.warn(`[shipping] live rate failed, using fixed rate: ${err.message}`);
+            if (liveCache.size >= 2000) liveCache.delete(liveCache.keys().next().value);
+            liveCache.set(key, { at: Date.now(), value: undefined, failed: true });
+            return undefined; // undefined = unavailable, fall back; null = no courier serves the route
+        })
+        .finally(() => {
+            liveInFlight.delete(key);
+        });
+
+    liveInFlight.set(key, pending);
+    return pending;
 };
 
 /* ---------------- Dates ---------------- */
@@ -133,17 +157,147 @@ const pickZone = (zones, dest, origin, country) => {
     return null;
 };
 
-/* ---------------- Context loading ---------------- */
+/* ---------------- Context loading (bounded LRU cache + in-flight coalescing) ---------------- */
 
-const loadContext = async (vendorIds) => {
-    const ids = [...new Set(vendorIds.map(String))];
-    const [zones, rates, pickups] = await Promise.all([
-        VendorShippingZone.find({ vendorId: { $in: ids } }).lean(),
-        VendorShippingRate.find({ vendorId: { $in: ids } }).lean(),
-        PickupLocation.find({ vendorId: { $in: ids }, isActive: { $ne: false } }).sort({ isDefault: -1, createdAt: 1 }).lean(),
-    ]);
-    const by = (list) => list.reduce((m, x) => m.set(String(x.vendorId), [...(m.get(String(x.vendorId)) || []), x]), new Map());
-    return { zones: by(zones), rates: by(rates), pickups: by(pickups) };
+const VENDOR_CONTEXT_TTL_MS = 15_000;
+const VENDOR_CONTEXT_MAX_ENTRIES = 4000;
+const vendorContextCache = new Map();
+const vendorContextInFlight = new Map();
+
+const clearLocalVendorShippingCache = (vendorId = null) => {
+    if (!vendorId) {
+        vendorContextCache.clear();
+        return;
+    }
+    const id = String(vendorId);
+    vendorContextCache.delete(`${id}:L`);
+    vendorContextCache.delete(`${id}:S`);
+};
+
+export const invalidateVendorShippingCache = (vendorId = null) => {
+    clearLocalVendorShippingCache(vendorId);
+    publishCacheInvalidation('vendorShipping', vendorId ? String(vendorId) : null);
+};
+
+onCacheInvalidation('vendorShipping', clearLocalVendorShippingCache);
+
+const CATEGORY_PARENTS_TTL_MS = 30_000;
+let categoryParentsCache = null;
+let categoryParentsAt = 0;
+let categoryParentsInFlight = null;
+
+const clearLocalShippingCategoryCache = () => {
+    categoryParentsCache = null;
+    categoryParentsAt = 0;
+};
+
+export const invalidateShippingCategoryCache = () => {
+    clearLocalShippingCategoryCache();
+    publishCacheInvalidation('shippingCategories', null);
+};
+
+onCacheInvalidation('shippingCategories', clearLocalShippingCategoryCache);
+
+const loadContext = async (vendorIds, { live = false } = {}) => {
+    const ids = [...new Set(vendorIds.map(String).filter(Boolean))];
+    const modeTag = live ? 'L' : 'S';
+    const zones = new Map();
+    const rates = new Map();
+    const pickups = new Map();
+    if (!ids.length) return { zones, rates, pickups };
+
+    const now = Date.now();
+    const missingIds = [];
+    const awaitingInFlight = [];
+
+    for (const id of ids) {
+        const key = `${id}:${modeTag}`;
+        const hit = vendorContextCache.get(key);
+        if (hit && hit.expiresAt > now) {
+            vendorContextCache.delete(key);
+            vendorContextCache.set(key, hit);
+            zones.set(id, hit.zones);
+            rates.set(id, hit.rates);
+            pickups.set(id, hit.pickups);
+            continue;
+        }
+        if (hit) vendorContextCache.delete(key);
+
+        if (vendorContextInFlight.has(key)) {
+            awaitingInFlight.push({ id, promise: vendorContextInFlight.get(key) });
+        } else {
+            missingIds.push(id);
+        }
+    }
+
+    if (missingIds.length) {
+        const batchPromise = (async () => {
+            const [zoneRows, rateRows, pickupRows] = await Promise.all([
+                live ? Promise.resolve([]) : VendorShippingZone.find({ vendorId: { $in: missingIds } }).lean(),
+                live ? Promise.resolve([]) : VendorShippingRate.find({ vendorId: { $in: missingIds } }).lean(),
+                PickupLocation.find({ vendorId: { $in: missingIds }, isActive: { $ne: false } })
+                    .sort({ isDefault: -1, createdAt: 1 })
+                    .select('vendorId zipCode state isDefault createdAt')
+                    .lean(),
+            ]);
+
+            const groupByVendor = (list) => {
+                const map = new Map();
+                for (const row of list) {
+                    const vId = String(row.vendorId);
+                    if (!map.has(vId)) map.set(vId, []);
+                    map.get(vId).push(row);
+                }
+                return map;
+            };
+
+            const zMap = groupByVendor(zoneRows);
+            const rMap = groupByVendor(rateRows);
+            const pMap = groupByVendor(pickupRows);
+            const expiresAt = Date.now() + VENDOR_CONTEXT_TTL_MS;
+            const outById = new Map();
+
+            for (const id of missingIds) {
+                const key = `${id}:${modeTag}`;
+                const entry = {
+                    zones: zMap.get(id) || [],
+                    rates: rMap.get(id) || [],
+                    pickups: pMap.get(id) || [],
+                    expiresAt,
+                };
+                if (vendorContextCache.size >= VENDOR_CONTEXT_MAX_ENTRIES) {
+                    const oldestKey = vendorContextCache.keys().next().value;
+                    if (oldestKey !== undefined) vendorContextCache.delete(oldestKey);
+                }
+                vendorContextCache.set(key, entry);
+                outById.set(id, entry);
+            }
+            return outById;
+        })();
+
+        for (const id of missingIds) {
+            const key = `${id}:${modeTag}`;
+            const singlePromise = batchPromise
+                .then((map) => map.get(id))
+                .finally(() => {
+                    vendorContextInFlight.delete(key);
+                });
+            vendorContextInFlight.set(key, singlePromise);
+            awaitingInFlight.push({ id, promise: singlePromise });
+        }
+    }
+
+    if (awaitingInFlight.length) {
+        const resolved = await Promise.all(awaitingInFlight.map((item) => item.promise));
+        awaitingInFlight.forEach((item, idx) => {
+            const entry = resolved[idx] || { zones: [], rates: [], pickups: [] };
+            zones.set(item.id, entry.zones);
+            rates.set(item.id, entry.rates);
+            pickups.set(item.id, entry.pickups);
+        });
+    }
+
+    return { zones, rates, pickups };
 };
 
 const activeCampaigns = (settings, now) =>
@@ -154,8 +308,22 @@ const activeCampaigns = (settings, now) =>
 
 const categoryParents = async (campaigns) => {
     if (!campaigns.some((c) => (c.categoryIds || []).length)) return new Map();
-    const cats = await Category.find().select('_id parentId').lean();
-    return new Map(cats.map((c) => [String(c._id), c.parentId ? String(c.parentId) : '']));
+    if (categoryParentsCache && Date.now() - categoryParentsAt < CATEGORY_PARENTS_TTL_MS) {
+        return categoryParentsCache;
+    }
+    if (categoryParentsInFlight) return categoryParentsInFlight;
+    categoryParentsInFlight = Category.find()
+        .select('_id parentId')
+        .lean()
+        .then((cats) => {
+            categoryParentsCache = new Map(cats.map((c) => [String(c._id), c.parentId ? String(c.parentId) : '']));
+            categoryParentsAt = Date.now();
+            return categoryParentsCache;
+        })
+        .finally(() => {
+            categoryParentsInFlight = null;
+        });
+    return categoryParentsInFlight;
 };
 
 const campaignFor = (campaigns, vendorId, items, parents, vendor) =>
@@ -232,7 +400,7 @@ export const quoteShipping = async ({
     const storeFree = num(platform.freeShippingAboveOrder) > 0 && orderSubtotal >= num(platform.freeShippingAboveOrder);
     const campaigns = activeCampaigns(settings, now);
     const parents = await categoryParents(campaigns);
-    const ctx = await loadContext(groups.map((g) => g.vendorId));
+    const ctx = await loadContext(groups.map((g) => g.vendorId), { live });
 
     const byVendor = {};
     for (const group of groups) {

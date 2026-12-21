@@ -7,7 +7,7 @@ import VendorShippingZone from '../../../models/VendorShippingZone.model.js';
 import VendorShippingRate from '../../../models/VendorShippingRate.model.js';
 import PickupLocation from '../../../models/PickupLocation.model.js';
 import { INDIAN_STATES, normalizeState, parsePincodeList, lookupPincode } from '../../../services/pincode.service.js';
-import { quoteShipping, VENDOR_SHIPPING_FIELDS } from '../../../services/vendorShipping.service.js';
+import { quoteShipping, invalidateVendorShippingCache, VENDOR_SHIPPING_FIELDS } from '../../../services/vendorShipping.service.js';
 import { getSettings } from '../../../services/settings.service.js';
 
 const ZONE_TYPES = ['local', 'same_state', 'metro', 'states', 'pincodes', 'special', 'rest_of_india', 'countries'];
@@ -64,6 +64,7 @@ export const getShippingZones = asyncHandler(async (req, res) => {
 export const createShippingZone = asyncHandler(async (req, res) => {
     const data = await readZone(req.body, req.user.id);
     const zone = await VendorShippingZone.create({ vendorId: req.user.id, ...data });
+    invalidateVendorShippingCache(req.user.id);
     res.status(201).json(new ApiResponse(201, zone, 'Shipping zone created.'));
 });
 
@@ -72,6 +73,7 @@ export const updateShippingZone = asyncHandler(async (req, res) => {
     if (!zone) throw new ApiError(404, 'Shipping zone not found.');
     Object.assign(zone, await readZone({ ...zone.toObject(), ...req.body }, req.user.id, zone._id));
     await zone.save();
+    invalidateVendorShippingCache(req.user.id);
     res.status(200).json(new ApiResponse(200, zone, 'Shipping zone updated.'));
 });
 
@@ -79,6 +81,7 @@ export const deleteShippingZone = asyncHandler(async (req, res) => {
     const zone = await VendorShippingZone.findOneAndDelete({ _id: req.params.id, vendorId: req.user.id });
     if (!zone) throw new ApiError(404, 'Shipping zone not found.');
     await VendorShippingRate.deleteMany({ vendorId: req.user.id, zoneId: zone._id });
+    invalidateVendorShippingCache(req.user.id);
     res.status(200).json(new ApiResponse(200, null, 'Shipping zone deleted.'));
 });
 
@@ -143,6 +146,7 @@ export const createShippingRate = asyncHandler(async (req, res) => {
     const data = await readRate(req.body, req.user.id);
     const rate = await VendorShippingRate.create({ vendorId: req.user.id, ...data });
     await rate.populate('zoneId', 'name');
+    invalidateVendorShippingCache(req.user.id);
     res.status(201).json(new ApiResponse(201, withZoneName(rate), 'Shipping rate created.'));
 });
 
@@ -152,12 +156,14 @@ export const updateShippingRate = asyncHandler(async (req, res) => {
     Object.assign(rate, await readRate(req.body, req.user.id, rate.toObject()));
     await rate.save();
     await rate.populate('zoneId', 'name');
+    invalidateVendorShippingCache(req.user.id);
     res.status(200).json(new ApiResponse(200, withZoneName(rate), 'Shipping rate updated.'));
 });
 
 export const deleteShippingRate = asyncHandler(async (req, res) => {
     const rate = await VendorShippingRate.findOneAndDelete({ _id: req.params.id, vendorId: req.user.id });
     if (!rate) throw new ApiError(404, 'Shipping rate not found.');
+    invalidateVendorShippingCache(req.user.id);
     res.status(200).json(new ApiResponse(200, null, 'Shipping rate deleted.'));
 });
 
@@ -224,6 +230,7 @@ export const updateDeliverySettings = asyncHandler(async (req, res) => {
     setOrUnset('shippingRules.codMaxOrderValue', b.codMaxOrderValue, 'Cash on delivery limit', 10000000);
 
     await Vendor.updateOne({ _id: req.user.id }, { $set: update, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { runValidators: true });
+    invalidateVendorShippingCache(req.user.id);
     res.status(200).json(new ApiResponse(200, null, 'Delivery settings saved.'));
 });
 

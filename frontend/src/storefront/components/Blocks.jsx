@@ -5,6 +5,7 @@ import api from '../../shared/utils/api';
 import { Link, useNavigate } from 'react-router-dom';
 import { FiCheck, FiChevronLeft, FiChevronRight, FiCopy, FiExternalLink, FiPackage, FiPhone, FiTruck, FiUser } from 'react-icons/fi';
 import { formatPrice } from '../../shared/utils/helpers';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 import { SORT_OPTIONS, customerOrderStatus, formatDate, isExternalLink, orderStatusMeta, sortProducts } from '../lib/catalog';
 import { Button, Chip, EmptyState, Input, Select, Stamp, cx } from '../ui';
 import { ProductGrid } from './ProductCard';
@@ -319,7 +320,7 @@ export const OrderCard = ({ order }) => {
         <div className="flex -space-x-2">
           {thumbs.map((it, i) => (
             <span key={i} className="w-11 h-11 rounded-xl border-2 border-white bg-gray-100 overflow-hidden shadow-sm flex-shrink-0">
-              {it.image ? <img src={it.image} alt="" className="w-full h-full object-cover" /> : <FiPackage className="m-3 text-gray-400" />}
+              {it.image ? <img src={withMediaWidth(it.image, 320)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" /> : <FiPackage className="m-3 text-gray-400" />}
             </span>
           ))}
           {items.length > 4 && (

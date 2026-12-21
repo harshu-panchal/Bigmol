@@ -64,10 +64,12 @@ export const getVendorOrders = asyncHandler(async (req, res) => {
         isDeleted: { $ne: true },
     };
 
-    const orders = await populateOrderRiders(
-        Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(numericLimit)
-    );
-    const total = await Order.countDocuments(filter);
+    const [orders, total] = await Promise.all([
+        populateOrderRiders(
+            Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(numericLimit)
+        ).lean(),
+        Order.countDocuments(filter),
+    ]);
     const sanitizedOrders = orders.map((o) => sanitizeOrderForVendor(o, req.user.id));
     res.status(200).json(new ApiResponse(200, { orders: sanitizedOrders, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Orders fetched.'));
 });

@@ -7,6 +7,7 @@ import User from '../models/User.model.js';
 import Order from '../models/Order.model.js';
 import { addRealtimeClient } from '../services/realtime.service.js';
 import { realtimeLimiter } from '../middlewares/rateLimiter.js';
+import { isTokenIssuedBeforePasswordChange } from '../middlewares/authorize.js';
 import asyncHandler from '../utils/asyncHandler.js';
 
 const router = Router();
@@ -24,23 +25,23 @@ const resolveAuthorizedChannels = async (token) => {
     if (!id || !role) return null;
 
     if (role === 'admin' || role === 'superadmin') {
-        const admin = await Admin.findById(id).select('_id isActive').lean();
-        if (!admin || admin.isActive === false) return null;
+        const admin = await Admin.findById(id).select('_id isActive passwordChangedAt').lean();
+        if (!admin || admin.isActive === false || isTokenIssuedBeforePasswordChange(admin, decoded)) return null;
         return ['admin'];
     }
     if (role === 'vendor') {
-        const vendor = await Vendor.findById(id).select('_id status').lean();
-        if (!vendor || vendor.status !== 'approved') return null;
+        const vendor = await Vendor.findById(id).select('_id status passwordChangedAt').lean();
+        if (!vendor || vendor.status !== 'approved' || isTokenIssuedBeforePasswordChange(vendor, decoded)) return null;
         return [`vendor:${id}`];
     }
     if (role === 'delivery') {
-        const boy = await DeliveryBoy.findById(id).select('_id isActive applicationStatus').lean();
-        if (!boy || !boy.isActive || boy.applicationStatus !== 'approved') return null;
+        const boy = await DeliveryBoy.findById(id).select('_id isActive applicationStatus passwordChangedAt').lean();
+        if (!boy || !boy.isActive || boy.applicationStatus !== 'approved' || isTokenIssuedBeforePasswordChange(boy, decoded)) return null;
         return [`delivery:${id}`];
     }
     if (role === 'user' || role === 'customer') {
-        const user = await User.findById(id).select('_id isActive').lean();
-        if (!user || user.isActive === false) return null;
+        const user = await User.findById(id).select('_id isActive passwordChangedAt').lean();
+        if (!user || user.isActive === false || isTokenIssuedBeforePasswordChange(user, decoded)) return null;
         return [`user:${id}`];
     }
     return null;

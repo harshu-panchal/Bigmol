@@ -2,6 +2,13 @@ import { create } from 'zustand';
 import * as adminService from '../../modules/Admin/services/adminService';
 import toast from 'react-hot-toast';
 
+let latestTicketFetchId = 0;
+
+const isCanceled = (error) =>
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError';
+
 export const useSupportStore = create((set, get) => ({
     tickets: [],
     isLoading: false,
@@ -13,16 +20,19 @@ export const useSupportStore = create((set, get) => ({
         pages: 1
     },
 
-    fetchTickets: async (params = {}, silent = false) => {
+    fetchTickets: async (params = {}, silent = false, config = {}) => {
+        const reqId = ++latestTicketFetchId;
         if (!silent) set({ isLoading: true });
         try {
-            const response = await adminService.getAllTickets(params);
+            const response = await adminService.getAllTickets(params, config);
+            if (reqId !== latestTicketFetchId || config?.signal?.aborted) return;
             set({
                 tickets: response.data.tickets,
                 pagination: response.data.pagination,
                 isLoading: false
             });
         } catch (error) {
+            if (isCanceled(error) || reqId !== latestTicketFetchId) return;
             set({ error: error.message, isLoading: false });
             if (!silent) toast.error(error.message || 'Failed to fetch tickets');
         }

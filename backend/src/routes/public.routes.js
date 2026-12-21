@@ -58,6 +58,7 @@ const policyCache = cacheResponse({
     tags: ['policies'],
 });
 const PRODUCT_LIST_SELECT = '-faqs -relatedProducts -seoTitle -seoDescription -dimensions -weightGrams -shippingRules -hsnCode -warrantyPeriod -guaranteePeriod -__v';
+const PRODUCT_LITE_SELECT = `${PRODUCT_LIST_SELECT} -description -tags`;
 
 const APPROVED_VENDORS_TTL_MS = 15_000;
 let approvedVendorCache = null;
@@ -281,9 +282,13 @@ const listProducts = asyncHandler(async (req, res) => {
 
     const sortMap = { newest: { createdAt: -1 }, oldest: { createdAt: 1 }, 'price-asc': { price: 1 }, 'price-desc': { price: -1 }, popular: { reviewCount: -1 }, rating: { rating: -1 } };
 
+    const selectFields = req.query.lite === '1' || req.query.lite === 'true'
+        ? PRODUCT_LITE_SELECT
+        : PRODUCT_LIST_SELECT;
+
     const [products, total] = await Promise.all([
         Product.find(filter)
-            .select(PRODUCT_LIST_SELECT)
+            .select(selectFields)
             .populate('categoryId', 'name')
             .populate('brandId', 'name')
             .populate('vendorId', 'storeName')
@@ -504,9 +509,13 @@ router.get('/vendors/:id/products', listCache, asyncHandler(async (req, res) => 
     if (!vendor) throw new ApiError(404, 'Vendor not found.');
 
     const filter = await visibleProducts({ vendorId: req.params.id });
+    const selectFields = req.query.lite === '1' || req.query.lite === 'true'
+        ? PRODUCT_LITE_SELECT
+        : PRODUCT_LIST_SELECT;
+
     const [products, total] = await Promise.all([
         Product.find(filter)
-            .select(PRODUCT_LIST_SELECT)
+            .select(selectFields)
             .populate('categoryId', 'name')
             .populate('brandId', 'name')
             .populate('vendorId', 'storeName')

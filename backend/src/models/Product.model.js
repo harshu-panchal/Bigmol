@@ -80,6 +80,8 @@ const productSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+productSchema.index({ vendorId: 1, createdAt: -1 });
+productSchema.index({ vendorId: 1, stock: 1, createdAt: -1 });
 productSchema.index({ vendorId: 1, isActive: 1 });
 productSchema.index({ isActive: 1, isVisible: 1, vendorId: 1, createdAt: -1 });
 productSchema.index({ categoryId: 1, isActive: 1 });

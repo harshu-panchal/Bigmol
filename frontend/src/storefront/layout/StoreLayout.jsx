@@ -15,6 +15,7 @@ import { getRootCategories, iconForDepartment } from '../lib/categoryIcons';
 import { prefetchStorefrontRoute, warmCommonStorefrontRoutes } from '../lib/prefetch';
 import { IconButton, cx } from '../ui';
 import { useFeature, useStoreSettings } from '../lib/storeSettings';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 
 // Same as <title> in index.html; used when Admin → Settings → SEO has no title.
 const DEFAULT_TITLE = 'BigMol: Online Shopping for Everything You Need';
@@ -156,7 +157,7 @@ const AccountMenu = () => {
       >
         <span className="sr-only">Account menu</span>
         {user?.avatar ? (
-          <img src={user.avatar} alt="" className="w-7 h-7 rounded-full object-cover flex-shrink-0" />
+          <img src={withMediaWidth(user.avatar, 320)} alt="" loading="lazy" decoding="async" className="w-7 h-7 rounded-full object-cover flex-shrink-0" />
         ) : (
           <span aria-hidden="true" className="w-7 h-7 rounded-full bg-primary-100 text-primary-800 group-hover:bg-white/20 group-hover:text-white text-xs font-semibold flex items-center justify-center flex-shrink-0 transition-colors">
             {initial}
@@ -528,7 +529,7 @@ const MobileHomeBar = () => {
                   )}
                 >
                   {c.image ? (
-                    <img src={c.image} alt="" loading="eager" decoding="async" className="w-full h-full object-cover" />
+                    <img src={withMediaWidth(c.image, 320)} alt="" loading="eager" decoding="async" className="w-full h-full object-cover" />
                   ) : (
                     <FallbackIcon className="text-[15px]" aria-hidden />
                   )}

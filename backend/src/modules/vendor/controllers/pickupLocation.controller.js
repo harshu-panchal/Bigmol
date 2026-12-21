@@ -4,6 +4,7 @@ import ApiError from '../../../utils/ApiError.js';
 import PickupLocation from '../../../models/PickupLocation.model.js';
 import Vendor from '../../../models/Vendor.model.js';
 import { INDIAN_STATES, lookupPincode, normalizeState } from '../../../services/pincode.service.js';
+import { invalidateVendorShippingCache } from '../../../services/vendorShipping.service.js';
 
 // The default active address is where couriers collect parcels, and the origin for
 // Local / Same-state delivery zones on the Delivery Charges page.
@@ -81,6 +82,7 @@ const settleDefault = async (vendorId, preferId = null) => {
             $set: { address: { street: keep.address, city: keep.city, state: keep.state, zipCode: keep.zipCode, country: keep.country || 'India' } },
         });
     }
+    invalidateVendorShippingCache(vendorId);
 };
 
 const list = (vendorId) => PickupLocation.find({ vendorId }).sort({ isDefault: -1, createdAt: 1 });

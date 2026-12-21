@@ -3,6 +3,7 @@ import User from '../models/User.model.js';
 import Vendor from '../models/Vendor.model.js';
 import DeliveryBoy from '../models/DeliveryBoy.model.js';
 import Admin from '../models/Admin.model.js';
+import { onCacheInvalidation, publishCacheInvalidation } from '../utils/clusterBus.js';
 
 /**
  * Role-based authorization middleware
@@ -19,14 +20,20 @@ export const authorize = (...roles) =>
         next();
     };
 
-const isTokenIssuedBeforePasswordChange = (doc, decodedUser) => {
-    if (!doc?.passwordChangedAt || !decodedUser?.iat) return false;
-    const changedAtSec = Math.floor(new Date(doc.passwordChangedAt).getTime() / 1000);
+export const isTokenIssuedBeforePasswordChange = (doc, decodedUser) => {
+    if (!doc?.passwordChangedAt) return false;
+    const changedAtMs = new Date(doc.passwordChangedAt).getTime();
+    if (!Number.isFinite(changedAtMs)) return false;
+    if (Number.isFinite(Number(decodedUser?.iatMs))) {
+        return Number(decodedUser.iatMs) < changedAtMs;
+    }
+    if (!decodedUser?.iat) return false;
+    const changedAtSec = Math.floor(changedAtMs / 1000);
     return Number(decodedUser.iat) < changedAtSec;
 };
 
 const ACCOUNT_STATUS_TTL_MS = 10_000;
-const ACCOUNT_STATUS_MAX_ENTRIES = 5000;
+const ACCOUNT_STATUS_MAX_ENTRIES = 25000;
 const accountStatusCache = new Map();
 const accountStatusInFlight = new Map();
 
@@ -35,10 +42,19 @@ const normalizeAccountRole = (role) => {
     return r === 'superadmin' ? 'admin' : r;
 };
 
+const clearLocalAccountStatusCache = (payload) => {
+    if (!payload?.role || !payload?.id) return;
+    accountStatusCache.delete(`${normalizeAccountRole(payload.role)}:${String(payload.id)}`);
+};
+
 export const invalidateAccountStatusCache = (role, id) => {
     if (!role || !id) return;
-    accountStatusCache.delete(`${normalizeAccountRole(role)}:${String(id)}`);
+    const payload = { role: normalizeAccountRole(role), id: String(id) };
+    clearLocalAccountStatusCache(payload);
+    publishCacheInvalidation('accountStatus', payload);
 };
+
+onCacheInvalidation('accountStatus', clearLocalAccountStatusCache);
 
 const loadAccountRecord = async (roleKey, id) => {
     const cacheKey = `${roleKey}:${id}`;

@@ -703,15 +703,15 @@ export const getUserOrders = asyncHandler(async (req, res) => {
     const numericLimit = Math.min(100, Math.max(1, Number(limit) || 10));
     const skip = (numericPage - 1) * numericLimit;
     const filter = { userId: req.user.id, isDeleted: { $ne: true } };
-    const [orders, total] = await Promise.all([
-        Order.find(filter)
-            .select('-deliveryOtpHash -deliveryOtpDebug -deliveryCode -vendorItems.deliveryOtpHash -vendorItems.deliveryOtpDebug -vendorItems.deliveryCode -vendorItems.sellerPickupOtpHash -vendorItems.sellerPickupCode')
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(numericLimit)
-            .lean(),
-        Order.countDocuments(filter),
-    ]);
+    const orders = await Order.find(filter)
+        .select('-deliveryOtpHash -deliveryOtpDebug -deliveryCode -vendorItems.deliveryOtpHash -vendorItems.deliveryOtpDebug -vendorItems.deliveryCode -vendorItems.sellerPickupOtpHash -vendorItems.sellerPickupCode')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(numericLimit)
+        .lean();
+    const total = numericPage === 1 && orders.length < numericLimit
+        ? orders.length
+        : await Order.countDocuments(filter);
     res.status(200).json(new ApiResponse(200, { orders, total, page: numericPage, pages: Math.ceil(total / numericLimit) }, 'Orders fetched.'));
 });
 

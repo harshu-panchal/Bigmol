@@ -67,7 +67,7 @@ export const logout = asyncHandler(async (req, res) => {
 
 // GET /api/admin/auth/profile
 export const getProfile = asyncHandler(async (req, res) => {
-    const admin = await Admin.findById(req.user.id);
+    const admin = await Admin.findById(req.user.id).lean();
     if (!admin) throw new ApiError(404, 'Admin not found.');
     res.status(200).json(new ApiResponse(200, admin, 'Profile fetched.'));
 });

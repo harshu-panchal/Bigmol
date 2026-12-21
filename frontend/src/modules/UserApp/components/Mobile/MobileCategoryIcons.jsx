@@ -6,6 +6,7 @@ import { FiPackage, FiShoppingBag, FiStar, FiTag, FiZap } from "react-icons/fi";
 import { IoShirtOutline, IoBagHandleOutline } from "react-icons/io5";
 import { LuFootprints } from "react-icons/lu";
 import { useCategoryStore } from "../../../../shared/store/categoryStore";
+import { debounce } from "../../../../shared/utils/helpers";
 
 // Map category names to icons
 const categoryIcons = {
@@ -188,11 +189,12 @@ const MobileCategoryIcons = () => {
 
   // Update on window resize
   useEffect(() => {
-    const handleResize = () => {
-      setTimeout(updateLinePosition, 100);
-    };
+    const handleResize = debounce(updateLinePosition, 120);
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      handleResize.cancel();
+    };
   }, [currentCategoryId]);
 
   // Category color mapping - matching the gradient colors

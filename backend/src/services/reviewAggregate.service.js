@@ -27,8 +27,8 @@ export const syncProductAndVendorReviewStats = async (productId) => {
 
     const product = await Product.findById(resolvedProductId).select('_id vendorId').lean();
     if (!product) return;
-    // Public product pages are cached for a minute; drop it so the new rating shows at once.
-    clearResponseCache();
+    // Public product/vendor pages are cached briefly; drop those tags so the new rating shows at once.
+    clearResponseCache(['products', 'vendors']);
 
     const [productStats] = await Review.aggregate([
         { $match: buildApprovedReviewMatch({ productId: resolvedProductId }) },

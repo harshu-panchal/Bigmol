@@ -7,6 +7,7 @@ import { useCategoryStore } from '../../shared/store/categoryStore';
 import { useProducts } from '../../shared/hooks/useCatalog';
 import { useCartStore, useUIStore } from '../../shared/store/useStore';
 import { normalizeProducts, SORT_OPTIONS, toId, unwrap } from '../lib/catalog';
+import { withMediaWidth } from '../../shared/utils/mediaUrl';
 import { Container, SearchField } from '../layout/StoreLayout';
 import { ProductGrid } from '../components/ProductCard';
 import { Button, Chip, EmptyState, IconButton, Input, PageHeader, Select, Sheet, Skeleton, cx } from '../ui';
@@ -36,7 +37,7 @@ export const CategoriesPage = () => {
     queryKey: ['department-preview', current?.id],
     enabled: Boolean(current?.id),
     queryFn: async ({ signal }) =>
-      normalizeProducts(unwrap(await api.get('/products', { params: { category: current.id, page: 1, limit: 8, sort: 'newest' }, signal }))?.products),
+      normalizeProducts(unwrap(await api.get('/products', { params: { category: current.id, page: 1, limit: 8, sort: 'newest', lite: 1 }, signal }))?.products),
     staleTime: 2 * 60 * 1000,
   });
 
@@ -68,7 +69,7 @@ export const CategoriesPage = () => {
                     )}
                   >
                     {r.image ? (
-                      <img src={r.image} alt="" className="w-5 h-5 rounded-full object-cover flex-shrink-0" />
+                      <img src={withMediaWidth(r.image, 320)} alt="" loading="lazy" decoding="async" className="w-5 h-5 rounded-full object-cover flex-shrink-0" />
                     ) : (
                       <span className={cx('w-5 h-5 rounded-full text-[10px] font-semibold flex items-center justify-center flex-shrink-0', on ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600')}>
                         {r.name?.charAt(0)}
@@ -97,7 +98,7 @@ export const CategoriesPage = () => {
                     )}
                   >
                     <span className="w-8 h-8 rounded-lg bg-gray-100 overflow-hidden flex items-center justify-center flex-shrink-0 text-xs font-semibold text-gray-500">
-                      {r.image ? <img src={r.image} alt="" className="w-full h-full object-cover" /> : r.name?.charAt(0)}
+                      {r.image ? <img src={withMediaWidth(r.image, 320)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" /> : r.name?.charAt(0)}
                     </span>
                     <span className="line-clamp-2 min-w-0 break-words">{r.name}</span>
                   </button>
@@ -113,7 +114,7 @@ export const CategoriesPage = () => {
                     <div className="flex items-center gap-3.5 min-w-0">
                       <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white border border-gray-200/80 overflow-hidden flex items-center justify-center flex-shrink-0 text-xl font-semibold text-gray-400">
                         {current.image ? (
-                          <img src={current.image} alt="" className="w-full h-full object-cover" />
+                          <img src={withMediaWidth(current.image, 320)} alt="" loading="eager" decoding="async" className="w-full h-full object-cover" />
                         ) : (
                           <FiGrid className="text-primary-600" />
                         )}
@@ -143,7 +144,7 @@ export const CategoriesPage = () => {
                           >
                             <span className="block aspect-square rounded-xl bg-gray-50 overflow-hidden mx-auto max-w-[96px]">
                               {c.image ? (
-                                <img src={c.image} alt="" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]" />
+                                <img src={withMediaWidth(c.image, 320)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]" />
                               ) : (
                                 <span className="w-full h-full flex items-center justify-center text-xl font-semibold text-gray-500">{c.name?.charAt(0)}</span>
                               )}
@@ -308,7 +309,7 @@ export const SearchPage = () => {
   };
 
   const queryParams = useMemo(() => {
-    const p = { page: 1, limit, sort: filters.sort };
+    const p = { page: 1, limit, sort: filters.sort, lite: 1 };
     if (q) p.q = q;
     if (filters.category) p.category = filters.category;
     if (filters.minPrice) p.minPrice = filters.minPrice;
@@ -318,7 +319,7 @@ export const SearchPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, limit, params, defaultSort]);
 
-  const { data, isLoading, isFetching } = useProducts(hasQuery ? queryParams : { page: 1, limit: 12, sort: 'popular' });
+  const { data, isLoading, isFetching } = useProducts(hasQuery ? queryParams : { page: 1, limit: 12, sort: 'popular', lite: 1 });
   const payload = unwrap(data) || data;
   const products = useMemo(() => normalizeProducts(payload?.products), [payload]);
   const total = Number(payload?.total || products.length || 0);

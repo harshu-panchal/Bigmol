@@ -22,7 +22,7 @@ const cleanupUnreferencedBannerImage = async (imageUrl, { excludeBannerId } = {}
 
 // Shop pages and live campaign prices both refresh after any marketing change.
 const clearCaches = () => {
-    clearResponseCache();
+    clearResponseCache(['marketing', 'products', 'campaigns']);
     clearCampaignPricingCache();
 };
 

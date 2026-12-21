@@ -8,6 +8,7 @@ import Brand from '../../../models/Brand.model.js';
 import Vendor from '../../../models/Vendor.model.js';
 import { slugify } from '../../../utils/slugify.js';
 import { clearResponseCache } from '../../../middlewares/responseCache.js';
+import { invalidateShippingCategoryCache } from '../../../services/vendorShipping.service.js';
 
 const sanitizeFaqs = (faqs) => {
     if (!Array.isArray(faqs)) return [];
@@ -408,7 +409,7 @@ export const buildProductDoc = (body, storeSettings) => {
 // POST /api/admin/products
 export const createProduct = asyncHandler(async (req, res) => {
     const product = await Product.create(buildProductDoc(req.body, await getSettings()));
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(201).json(new ApiResponse(201, product, 'Product created.'));
 });
 
@@ -449,7 +450,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
         product.stock = status;
         await product.save();
     }
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(200).json(new ApiResponse(200, product, 'Product updated.'));
 });
 
@@ -461,7 +462,7 @@ export const deleteProduct = asyncHandler(async (req, res) => {
         { new: true, runValidators: true }
     );
     if (!product) throw new ApiError(404, 'Product not found.');
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(200).json(new ApiResponse(200, null, 'Product hidden from the store.'));
 });
 
@@ -508,7 +509,7 @@ export const setCategoryTaxRate = asyncHandler(async (req, res) => {
     if (!(await Category.exists({ _id: categoryId }))) throw new ApiError(404, 'Category not found.');
     const ids = includeSubcategories ? await withSubcategories(categoryId) : [String(categoryId)];
     const result = await Product.updateMany({ categoryId: { $in: ids } }, { $set: { taxRate } });
-    clearResponseCache();
+    clearResponseCache(['products']);
     res.status(200).json(new ApiResponse(200, { matched: result.matchedCount, updated: result.modifiedCount, taxRate }, `GST set to ${taxRate}% on ${result.matchedCount} products.`));
 });
 
@@ -535,7 +536,8 @@ export const createCategory = asyncHandler(async (req, res) => {
         rest.order = (Number(last?.order) || 0) + 1;
     }
     const category = await Category.create({ name, slug, ...rest });
-    clearResponseCache();
+    clearResponseCache(['catalog', 'products']);
+    invalidateShippingCategoryCache();
     res.status(201).json(new ApiResponse(201, category, 'Category created.'));
 });
 
@@ -563,13 +565,14 @@ export const updateCategory = asyncHandler(async (req, res) => {
         runValidators: true,
     });
     if (!category) throw new ApiError(404, 'Category not found.');
-    clearResponseCache();
+    clearResponseCache(['catalog', 'products']);
+    invalidateShippingCategoryCache();
     res.status(200).json(new ApiResponse(200, category, 'Category updated.'));
 });
 
 // DELETE /api/admin/categories/:id
 export const deleteCategory = asyncHandler(async (req, res) => {
-    const category = await Category.findById(req.params.id).select('_id');
+    const category = await Category.findById(req.params.id).select('_id').lean();
     if (!category) {
         throw new ApiError(404, 'Category not found.');
     }
@@ -587,7 +590,8 @@ export const deleteCategory = asyncHandler(async (req, res) => {
     }
 
     await Category.findByIdAndDelete(req.params.id);
-    clearResponseCache();
+    clearResponseCache(['catalog', 'products']);
+    invalidateShippingCategoryCache();
     res.status(200).json(new ApiResponse(200, null, 'Category deleted.'));
 });
 
@@ -598,7 +602,7 @@ export const reorderCategories = asyncHandler(async (req, res) => {
     const rootCategories = await Category.find({
         _id: { $in: uniqueIds },
         parentId: null,
-    }).select('_id');
+    }).select('_id').lean();
 
     if (rootCategories.length !== uniqueIds.length) {
         throw new ApiError(400, 'Only root categories can be reordered.');
@@ -615,8 +619,8 @@ export const reorderCategories = asyncHandler(async (req, res) => {
         await Category.bulkWrite(bulkUpdates);
     }
 
-    const categories = await Category.find().sort({ order: 1, name: 1 });
-    clearResponseCache();
+    const categories = await Category.find().sort({ order: 1, name: 1 }).lean();
+    clearResponseCache(['catalog', 'products']);
     res.status(200).json(new ApiResponse(200, categories, 'Category order updated.'));
 });
 
@@ -642,7 +646,7 @@ export const createBrand = asyncHandler(async (req, res) => {
     const slug = slugify(name);
     if (await Brand.exists({ slug })) throw new ApiError(409, `A brand named "${name}" already exists.`);
     const brand = await Brand.create({ name, slug, ...rest });
-    clearResponseCache();
+    clearResponseCache(['catalog', 'products']);
     res.status(201).json(new ApiResponse(201, brand, 'Brand created.'));
 });
 
@@ -658,13 +662,13 @@ export const updateBrand = asyncHandler(async (req, res) => {
 
     const brand = await Brand.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
     if (!brand) throw new ApiError(404, 'Brand not found.');
-    clearResponseCache();
+    clearResponseCache(['catalog', 'products']);
     res.status(200).json(new ApiResponse(200, brand, 'Brand updated.'));
 });
 
 // DELETE /api/admin/brands/:id
 export const deleteBrand = asyncHandler(async (req, res) => {
-    const brand = await Brand.findById(req.params.id).select('_id');
+    const brand = await Brand.findById(req.params.id).select('_id').lean();
     if (!brand) throw new ApiError(404, 'Brand not found.');
 
     const linkedProductsCount = await Product.countDocuments({ brandId: req.params.id });
@@ -673,6 +677,6 @@ export const deleteBrand = asyncHandler(async (req, res) => {
     }
 
     await Brand.findByIdAndDelete(req.params.id);
-    clearResponseCache();
+    clearResponseCache(['catalog', 'products']);
     res.status(200).json(new ApiResponse(200, null, 'Brand deleted.'));
 });

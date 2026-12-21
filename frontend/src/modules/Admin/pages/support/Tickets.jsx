@@ -7,6 +7,7 @@ import Badge from '../../../../shared/components/Badge';
 import AnimatedSelect from '../../components/AnimatedSelect';
 import { useSupportStore } from '../../../../shared/store/supportStore';
 import { formatDateTime } from '../../utils/adminHelpers';
+import { useDebounce } from '../../../../shared/hooks/useDebounce';
 
 const Tickets = () => {
   const location = useLocation();
@@ -14,16 +15,19 @@ const Tickets = () => {
   const { tickets, isLoading, fetchTickets, addReply, pagination } = useSupportStore();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebounce(searchQuery.trim(), 300);
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [replyMessage, setReplyMessage] = useState('');
 
   useEffect(() => {
+    const controller = new AbortController();
     fetchTickets({
-      search: searchQuery,
+      search: debouncedSearch || undefined,
       status: statusFilter === 'all' ? undefined : statusFilter
-    });
-  }, [searchQuery, statusFilter, fetchTickets]);
+    }, false, { signal: controller.signal });
+    return () => controller.abort();
+  }, [debouncedSearch, statusFilter, fetchTickets]);
 
   const handleViewTicket = async (ticketRow) => {
     setSelectedTicket(ticketRow);

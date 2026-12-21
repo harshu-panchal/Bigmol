@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { debounce } from '../../../shared/utils/helpers';
 
 /**
  * Hook to calculate the height of the admin header
@@ -18,11 +19,13 @@ const useAdminHeaderHeight = () => {
       }
     };
 
+    const handleResize = debounce(calculateHeight, 120);
     calculateHeight();
-    window.addEventListener('resize', calculateHeight);
+    window.addEventListener('resize', handleResize);
 
     return () => {
-      window.removeEventListener('resize', calculateHeight);
+      window.removeEventListener('resize', handleResize);
+      handleResize.cancel();
     };
   }, []);
 

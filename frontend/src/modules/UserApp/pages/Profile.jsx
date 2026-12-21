@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import MobileLayout from "../components/Layout/MobileLayout";
 import { useAuthStore } from '../../../shared/store/authStore';
-import { isValidEmail, isValidPhone } from '../../../shared/utils/helpers';
+import { debounce, isValidEmail, isValidPhone } from '../../../shared/utils/helpers';
 import toast from 'react-hot-toast';
 import PageTransition from '../../../shared/components/PageTransition';
 import PasswordStrengthMeter from '../components/Mobile/PasswordStrengthMeter';
@@ -50,11 +50,14 @@ const MobileProfile = () => {
   const newPassword = watch('newPassword');
 
   useEffect(() => {
-    const handleResize = () => {
+    const handleResize = debounce(() => {
       setIsDesktop(window.innerWidth >= 1024);
-    };
+    }, 120);
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      handleResize.cancel();
+    };
   }, []);
 
   useEffect(() => {

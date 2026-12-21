@@ -210,7 +210,7 @@ export const updateVendorStatus = asyncHandler(async (req, res) => {
     }
 
     await notifySeller(vendor, status, reason);
-    clearResponseCache();
+    clearResponseCache(['vendors', 'products']);
 
     const parts = [`Seller ${status}.`];
     if (cancelled) parts.push(`${cancelled} open order${cancelled === 1 ? ' was' : 's were'} cancelled and the customers refunded.`);
