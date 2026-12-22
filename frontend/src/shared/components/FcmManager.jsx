@@ -36,7 +36,27 @@ const FcmManager = () => {
         if (unmounted) return;
         unsubscribe = await startForegroundMessageListener(
           (link) => navigate(link),
-          ({ title, body, link }) => {
+          ({ title, body, link, payload }) => {
+            const isVendorOrderAlert =
+              typeof window !== 'undefined' &&
+              window.location.pathname.startsWith('/vendor') &&
+              /new order/i.test(String(title || ''));
+            if (isVendorOrderAlert) {
+              import('../../modules/Vendor/utils/orderAlertSound')
+                .then(({ claimOrderAlert, emitIncomingOrder, getOrderAlertKey }) => {
+                  const key = getOrderAlertKey(payload?.data || payload);
+                  if (claimOrderAlert(key)) {
+                    emitIncomingOrder({
+                      orderKey: key,
+                      orderId: payload?.data?.orderId || key,
+                      summary: body || '',
+                    });
+                  }
+                })
+                .catch(() => {});
+              return;
+            }
+
             const message = title + (body ? `: ${body}` : '');
             if (link && String(link).startsWith('/')) {
               toast(
