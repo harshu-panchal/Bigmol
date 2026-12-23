@@ -73,7 +73,7 @@ export const payForOrder = async ({ order, user, description = 'Order payment' }
       name: 'BigMol',
       description,
       order_id: order.razorpayOrderId,
-      prefill: { name: user?.name, email: user?.email, contact: user?.phone?.replace(/\D/g, '').slice(-10) },
+      prefill: { name: user?.name, ...(user?.email ? { email: user.email } : {}), contact: user?.phone?.replace(/\D/g, '').slice(-10) },
       theme: { color: '#3049C2' },
       handler: async (res) => {
         try {

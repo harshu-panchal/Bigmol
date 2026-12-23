@@ -1,7 +1,7 @@
 import asyncHandler from '../../../utils/asyncHandler.js';
 import ApiResponse from '../../../utils/ApiResponse.js';
 import ApiError from '../../../utils/ApiError.js';
-import User from '../../../models/User.model.js';
+import User, { ensureUserIndexes } from '../../../models/User.model.js';
 import { generateTokens } from '../../../utils/generateToken.js';
 import { consumePhoneOtp, sendPhoneOtp } from '../../../services/phoneOtp.service.js';
 import { resetPasswordWithCode, sendPasswordResetCode } from '../../../services/passwordReset.service.js';
@@ -19,7 +19,11 @@ import {
 import { invalidateAccountStatusCache } from '../../../middlewares/authorize.js';
 
 const openSession = async (user) => {
-    const { accessToken, refreshToken } = generateTokens({ id: user._id, role: 'customer', email: user.email });
+    const { accessToken, refreshToken } = generateTokens({
+        id: user._id,
+        role: 'customer',
+        ...(user.email ? { email: user.email } : {}),
+    });
     await persistRefreshSession(user, refreshToken);
     return {
         accessToken,
@@ -39,7 +43,7 @@ const openSession = async (user) => {
 const findByPhone = (phone) =>
     User.findOne({ phone }).sort({ isPhoneVerified: -1, isVerified: -1, createdAt: 1 }).select('+password');
 
-const assertCanUsePhone = async ({ mode, phone, email }) => {
+const assertCanUsePhone = async ({ mode, phone }) => {
     const user = await findByPhone(phone);
     if (mode === 'login') {
         if (!user) throw new ApiError(404, 'No account found with this mobile number. Please create one.');
@@ -47,7 +51,6 @@ const assertCanUsePhone = async ({ mode, phone, email }) => {
         return user;
     }
     if (user) throw new ApiError(409, 'This mobile number already has an account. Please log in.');
-    if (await User.exists({ email })) throw new ApiError(409, 'This email already has an account. Please log in.');
     return null;
 };
 
@@ -60,12 +63,13 @@ export const sendPhoneCode = asyncHandler(async (req, res) => {
 
 // POST /api/user/auth/phone/verify-otp
 export const verifyPhoneCode = asyncHandler(async (req, res) => {
-    const { mode, phone, otp, name, email } = req.body;
+    const { mode, phone, otp, name } = req.body;
     await consumePhoneOtp(phone, otp);
 
     let user = await assertCanUsePhone(req.body);
     if (!user) {
-        user = await User.create({ name, email, phone, isPhoneVerified: true });
+        await ensureUserIndexes();
+        user = await User.create({ name, phone, isPhoneVerified: true });
     } else if (!user.isPhoneVerified) {
         user.isPhoneVerified = true; // saved with the session below
         invalidateAccountStatusCache('customer', user._id);
@@ -105,7 +109,7 @@ export const refresh = asyncHandler(async (req, res) => {
 
     const tokens = await rotateRefreshSession(
         user,
-        { id: user._id, role: 'customer', email: user.email },
+        { id: user._id, role: 'customer', ...(user.email ? { email: user.email } : {}) },
         refreshToken
     );
 

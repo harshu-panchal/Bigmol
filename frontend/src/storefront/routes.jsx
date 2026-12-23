@@ -45,7 +45,6 @@ const WishlistPage = lazyNamed(loadAccount, 'WishlistPage');
 const WalletPage = lazyNamed(loadAccount, 'WalletPage');
 const PolicyPage = lazy(loadPolicy);
 const HelpPage = lazy(loadHelp);
-const ForgotPasswordPage = lazyNamed(loadAuthPages, 'ForgotPasswordPage');
 const LoginPage = lazyNamed(loadAuthPages, 'LoginPage');
 const RegisterPage = lazyNamed(loadAuthPages, 'RegisterPage');
 
@@ -127,7 +126,7 @@ const storefrontRoutes = (
     <Route element={<AuthLayout />}>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/forgot-password" element={<Navigate to="/login" replace />} />
     </Route>
   </>
 );

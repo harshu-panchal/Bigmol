@@ -156,7 +156,7 @@ export const bookShipment = async (order, vendorId, pkgInput, { actorId } = {}) 
             billing_pincode: String(addr.zipCode || ''),
             billing_state: addr.state,
             billing_country: addr.country || 'India',
-            billing_email: addr.email || order.guestInfo?.email,
+            billing_email: addr.email || order.guestInfo?.email || vendor.email,
             billing_phone: digits10(addr.phone || order.guestInfo?.phone),
             shipping_is_billing: true,
             order_items: (group.items || []).map((it) => ({

@@ -7,7 +7,7 @@ export const sendPhoneCodeSchema = Joi.object({
     mode: Joi.string().valid('login', 'register').required(),
     phone: Joi.string().pattern(/^[6-9]\d{9}$/).required().messages({ 'string.pattern.base': 'Enter a valid 10-digit mobile number.' }),
     name: whenRegistering(Joi.string().trim().min(2).max(50)),
-    email: whenRegistering(Joi.string().trim().email().lowercase()),
+    email: Joi.any().strip(),
 });
 
 export const verifyPhoneCodeSchema = sendPhoneCodeSchema.keys({
