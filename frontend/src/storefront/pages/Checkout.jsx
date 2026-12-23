@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { FiCalendar, FiCheck, FiChevronDown, FiChevronUp, FiCreditCard, FiLock, FiPlus, FiShoppingBag, FiTag, FiTruck } from 'react-icons/fi';
+import { FiCheck, FiChevronDown, FiChevronUp, FiCreditCard, FiLock, FiPlus, FiShoppingBag, FiTag, FiTruck } from 'react-icons/fi';
 import api from '../../shared/utils/api';
 import { useCartStore } from '../../shared/store/useStore';
 import { useAuthStore } from '../../shared/store/authStore';
@@ -17,13 +17,8 @@ import { payForOrder } from '../lib/razorpay';
 import { Button, Card, EmptyState, Input, PageHeader, Sheet, Skeleton, cx } from '../ui';
 import { computeTax, useStoreSettings } from '../lib/storeSettings';
 
-const EMI_PROVIDERS = [
-  { id: 'bajaj', name: 'Bajaj Finserv', note: 'No-cost EMI' },
-  { id: 'tvs', name: 'TVS Credit', note: 'Instant approval' },
-];
 const PAYMENT_METHODS = [
-  { id: 'online', name: 'Pay now', note: 'UPI, cards, net banking, wallets', icon: FiCreditCard },
-  { id: 'emi', name: 'EMI', note: 'Split into monthly payments', icon: FiCalendar },
+  { id: 'online', name: 'Pay online or EMI', note: 'UPI, cards, net banking, wallets, EMI', icon: FiCreditCard },
   { id: 'cod', name: 'Cash on delivery', note: 'Pay the rider when it arrives', icon: FiTruck },
 ];
 
@@ -146,7 +141,7 @@ const Checkout = () => {
   // Wallet balance is spent first and the rest is paid online, so it needs online payments switched on.
   const walletUsable = walletBalance > 0 && onlineOn;
   const methods = useMemo(
-    () => PAYMENT_METHODS.filter((m) => payment[{ online: 'onlineEnabled', cod: 'codEnabled', emi: 'emiEnabled' }[m.id]] !== false)
+    () => PAYMENT_METHODS.filter((m) => payment[{ online: 'onlineEnabled', cod: 'codEnabled' }[m.id]] !== false)
       .filter((m) => !useWallet || m.id === 'online'),
     [payment, useWallet],
   );
@@ -156,8 +151,6 @@ const Checkout = () => {
   const [shippingLoading, setShippingLoading] = useState(false);
   const [shippingError, setShippingError] = useState(false);
   const shippingOption = 'standard'; // only standard delivery is offered
-  const [emiProvider, setEmiProvider] = useState('bajaj');
-  const [emiTenure, setEmiTenure] = useState(3);
   const [placing, setPlacing] = useState(false);
 
   const { data: availableCoupons = [] } = useQuery({
@@ -247,8 +240,6 @@ const Checkout = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shippingKey]);
-  const downPayment = 0; // EMI is financed in full through Razorpay (Bajaj / TVS)
-  const installment = paymentMethod === 'emi' ? Math.round((total - downPayment) / emiTenure) : 0;
   const itemCount = items.reduce((n, i) => n + i.quantity, 0);
 
   const applyCoupon = async (overrideCode) => {
@@ -336,10 +327,6 @@ const Checkout = () => {
         shippingOption,
         couponCode: appliedCoupon?.code,
         useWallet: walletApplied > 0,
-        emiDetails:
-          paymentMethod === 'emi'
-            ? { provider: String(emiProvider || '').toLowerCase(), tenure: Number(emiTenure || 0), installment: Number(installment || 0) }
-            : undefined,
       });
 
       const orderId = order.orderId || order.id;
@@ -354,7 +341,7 @@ const Checkout = () => {
         result = await payForOrder({
           order: { ...order, orderId },
           user,
-          description: paymentMethod === 'emi' ? `EMI order · ${emiProvider.toUpperCase()}` : 'Order payment',
+          description: 'Order payment',
         });
       } catch (payErr) {
         toast.error(payErr.message);
@@ -391,7 +378,7 @@ const Checkout = () => {
   const payLabel =
     paymentMethod === 'cod' || walletCoversAll
       ? 'Place order'
-      : paymentMethod === 'emi' && downPayment ? `Pay ${formatPrice(downPayment)} now` : `Pay ${formatPrice(payNow)}`;
+      : `Pay ${formatPrice(payNow)}`;
 
   const blockReason = !shippingAddress?.address
     ? 'Select or add a delivery address to place your order.'
@@ -432,12 +419,6 @@ const Checkout = () => {
             <div className="flex justify-between gap-2"><dt className="text-gray-600">From wallet</dt><dd className="text-success-600">−{formatPrice(walletApplied)}</dd></div>
             <div className="flex justify-between gap-2 font-semibold"><dt className="text-gray-900">To pay</dt><dd className="text-gray-900">{formatPrice(payNow)}</dd></div>
           </>
-        )}
-        {paymentMethod === 'emi' && (
-          <p className="text-[13px] text-gray-500 pt-1">
-            {downPayment ? `${formatPrice(downPayment)} now, then ` : ''}
-            {emiTenure} × {formatPrice(installment)} a month
-          </p>
         )}
       </dl>
     </>
@@ -598,38 +579,10 @@ const Checkout = () => {
                 ))}
               </div>
               {useWallet && (
-                <p className="mt-2 text-xs text-gray-500">Wallet balance can be combined with Pay now only.</p>
+                <p className="mt-2 text-xs text-gray-500">Wallet balance can be combined with Pay online or EMI only.</p>
               )}
               {codBlocked && (
                 <p className="mt-3 text-[13px] text-discount-600 break-words">{quote.codReasons?.[0] || 'Cash on delivery is not available for this order.'} Choose another payment method.</p>
-              )}
-              {paymentMethod === 'emi' && (
-                <div className="mt-5 pt-5 border-t border-gray-200 space-y-5">
-                  <div>
-                    <p className="text-[13px] font-medium text-gray-700 mb-2">Provider</p>
-                    <div className="grid sm:grid-cols-3 gap-2">
-                      {EMI_PROVIDERS.map((p) => (
-                        <RadioCard key={p.id} name="emi" value={p.id} checked={emiProvider === p.id} onChange={() => setEmiProvider(p.id)} title={p.name} note={p.note} />
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <p className="text-[13px] font-medium text-gray-700 mb-2">Months</p>
-                    <div className="flex flex-wrap gap-2">
-                      {[3, 6, 9, 12].map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          aria-pressed={emiTenure === m}
-                          onClick={() => setEmiTenure(m)}
-                          className={cx('h-10 min-w-[56px] px-4 rounded-xl border text-sm tabular-nums transition-colors', emiTenure === m ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-300 text-gray-800 hover:border-gray-400')}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
               )}
               </>
               )}
