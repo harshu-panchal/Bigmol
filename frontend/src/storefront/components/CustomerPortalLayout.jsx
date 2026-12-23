@@ -190,7 +190,7 @@ const CustomerPortalLayout = ({ children, activeKey, pageTitle }) => {
               </div>
               <div className="min-w-0 flex-1">
                 <p className="font-semibold text-gray-900 text-sm truncate">{user?.name || 'Valued Customer'}</p>
-                <p className="text-xs text-gray-500 truncate mt-0.5">{user?.email}</p>
+                <p className="text-xs text-gray-500 truncate mt-0.5">{user?.email || (user?.phone ? `+91 ${user.phone}` : '')}</p>
               </div>
             </div>
 

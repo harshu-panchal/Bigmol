@@ -282,7 +282,7 @@ export const AccountPage = () => {
 
             <div className="min-w-0 flex-1">
               <p className="text-base sm:text-lg font-semibold text-gray-900 truncate">{user?.name || firstName}</p>
-              <p className="text-xs sm:text-sm text-gray-500 truncate mt-0.5">{user?.email}</p>
+              {user?.email && <p className="text-xs sm:text-sm text-gray-500 truncate mt-0.5">{user.email}</p>}
               {user?.phone ? (
                 <p className="text-xs text-gray-600 truncate mt-0.5 tabular-nums">{user.phone}</p>
               ) : (
@@ -721,12 +721,14 @@ export const AccountPage = () => {
                 </span>
                 <span className="font-medium text-gray-900 truncate min-w-0">{user?.name || '—'}</span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-3 min-w-0">
-                <span className="text-gray-500 flex items-center gap-2 flex-shrink-0 text-xs">
-                  <FiMail className="w-3.5 h-3.5 text-gray-400" aria-hidden /> Email
-                </span>
-                <span className="font-medium text-gray-900 truncate min-w-0">{user?.email || '—'}</span>
-              </div>
+              {user?.email && (
+                <div className="flex items-center justify-between gap-3 py-3 min-w-0">
+                  <span className="text-gray-500 flex items-center gap-2 flex-shrink-0 text-xs">
+                    <FiMail className="w-3.5 h-3.5 text-gray-400" aria-hidden /> Email
+                  </span>
+                  <span className="font-medium text-gray-900 truncate min-w-0">{user.email}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-3 py-3 min-w-0">
                 <span className="text-gray-500 flex items-center gap-2 flex-shrink-0 text-xs">
                   <FiPhone className="w-3.5 h-3.5 text-gray-400" aria-hidden /> Phone
@@ -803,7 +805,7 @@ export const AccountPage = () => {
             onChange={(e) => setProfile({ ...profile, name: e.target.value })}
             autoComplete="name"
           />
-          <Input label="Email" value={user?.email || ''} disabled hint="Contact support to change your email" />
+          {user?.email && <Input label="Email" value={user.email} disabled hint="Contact support to change your email" />}
           <Input
             label="Phone Number"
             type="tel"
@@ -1248,11 +1250,15 @@ export const SecurityPage = () => {
         <div className="bg-white rounded-2xl border border-gray-200/90 p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
-              <FiMail className="w-4 h-4" aria-hidden />
+              {user?.email ? <FiMail className="w-4 h-4" aria-hidden /> : <FiPhone className="w-4 h-4" aria-hidden />}
             </span>
             <div className="min-w-0">
-              <p className="text-[11px] uppercase tracking-wider font-semibold text-gray-500">Signed-in Email</p>
-              <p className="text-xs sm:text-sm font-semibold text-gray-900 truncate mt-0.5">{user?.email || '—'}</p>
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-gray-500">
+                {user?.email ? 'Signed-in Email' : 'Signed-in Mobile'}
+              </p>
+              <p className="text-xs sm:text-sm font-semibold text-gray-900 truncate mt-0.5 tabular-nums">
+                {user?.email || (user?.phone ? `+91 ${user.phone}` : '—')}
+              </p>
             </div>
           </div>
           <div className="flex items-start gap-3 min-w-0">

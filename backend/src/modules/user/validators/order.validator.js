@@ -11,7 +11,7 @@ export const placeOrderSchema = Joi.object({
     ).min(1).required(),
     shippingAddress: Joi.object({
         name: Joi.string().required(),
-        email: Joi.string().email().required(),
+        email: Joi.string().email().allow('').optional(),
         phone: Joi.string().required(),
         address: Joi.string().required(),
         city: Joi.string().required(),

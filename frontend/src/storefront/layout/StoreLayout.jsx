@@ -176,7 +176,7 @@ const AccountMenu = () => {
         >
           <div className="px-3 py-2.5">
             <p className="text-sm font-medium text-gray-900 truncate">{user?.name}</p>
-            <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+            <p className="text-xs text-gray-500 truncate">{user?.email || (user?.phone ? `+91 ${user.phone}` : '')}</p>
           </div>
           <div className="h-px bg-gray-200 my-1" />
           {[
