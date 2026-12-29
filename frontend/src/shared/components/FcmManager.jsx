@@ -58,14 +58,15 @@ const FcmManager = () => {
             }
 
             const message = title + (body ? `: ${body}` : '');
-            if (link && String(link).startsWith('/')) {
+            const safeLink = typeof link === 'string' && /^\/(?!\/)/.test(link) ? link : '';
+            if (safeLink) {
               toast(
                 (t) => (
                   <button
                     type="button"
                     onClick={() => {
                       toast.dismiss(t.id);
-                      navigate(link);
+                      navigate(safeLink);
                     }}
                     className="text-left text-sm font-medium text-gray-900 hover:underline focus:outline-none"
                   >

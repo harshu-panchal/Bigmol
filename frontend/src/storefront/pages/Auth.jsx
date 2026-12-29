@@ -37,13 +37,18 @@ const useFinishLogin = () => {
   const navigate = useNavigate();
   const location = useLocation();
   return (message) => {
-    const from = location.state?.from?.pathname || getPostLoginRedirect() || '/';
+    const stateFrom = location.state?.from;
+    const rawFrom = stateFrom?.pathname
+      ? `${stateFrom.pathname}${stateFrom.search || ''}${stateFrom.hash || ''}`
+      : getPostLoginRedirect();
+    const from = /^\/(?!\/)/.test(String(rawFrom || '')) ? rawFrom : '/';
     const action = consumePostLoginAction();
     if (action?.type === 'cart:add' && action.payload) useCartStore.getState().addItem(action.payload);
     if (action?.type === 'wishlist:add' && action.payload) useWishlistStore.getState().addItem(action.payload);
     toast.success(message);
     clearPostLoginRedirect();
-    navigate(from === '/login' || from === '/register' ? '/' : from, { replace: true });
+    const fromPath = from.split(/[?#]/)[0];
+    navigate(fromPath === '/login' || fromPath === '/register' ? '/' : from, { replace: true });
   };
 };
 

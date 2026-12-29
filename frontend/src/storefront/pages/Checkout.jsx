@@ -162,10 +162,12 @@ const Checkout = () => {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    fetchAddresses().then(() => {
-      const def = getDefaultAddress();
-      if (def) setShippingAddress(def);
-    });
+    fetchAddresses()
+      .then(() => {
+        const def = getDefaultAddress();
+        if (def) setShippingAddress(def);
+      })
+      .catch(() => {});
   }, [isAuthenticated, fetchAddresses, getDefaultAddress]);
 
   useEffect(() => {
@@ -174,7 +176,10 @@ const Checkout = () => {
 
   const subtotal = useMemo(() => getTotal(), [items, getTotal]);
   const gst = computeTax(subtotal - discount, taxSettings);
-  const serverTax = quote && Number.isFinite(Number(quote.tax)) ? Number(quote.tax) : null;
+  const serverTax =
+    quote && quote.tax !== null && quote.tax !== undefined && quote.tax !== '' && Number.isFinite(Number(quote.tax))
+      ? Number(quote.tax)
+      : null;
   const tax = serverTax ?? gst.tax;
   const taxAdded = gst.inclusive ? 0 : tax;
   const shipping = Number(quote?.shipping || 0);
@@ -247,7 +252,7 @@ const Checkout = () => {
     if (!codeToTry) return;
     setApplying(true);
     try {
-      const res = await api.post('/coupons/validate', { code: codeToTry, cartTotal: subtotal });
+      const res = await api.post('/coupons/validate', { code: codeToTry, cartTotal: subtotal }, { silent: true });
       setAppliedCoupon(res.data.coupon);
       setDiscount(res.data.discount);
       setCouponCode(codeToTry);
@@ -271,7 +276,7 @@ const Checkout = () => {
     if (Object.keys(errs).length) return;
     setSavingAddress(true);
     try {
-      await addAddress({
+      const created = await addAddress({
         ...draft,
         name: draft.label || 'Home',
         zipCode: draft.zipCode.trim(),
@@ -280,7 +285,11 @@ const Checkout = () => {
         isDefault: addresses.length === 0,
       });
       await fetchAddresses();
-      const saved = getDefaultAddress() || useAddressStore.getState().addresses.slice(-1)[0];
+      const createdId = String(created?.id || created?._id || '');
+      const latestAddresses = useAddressStore.getState().addresses;
+      const saved = (createdId && latestAddresses.find((a) => String(a.id || a._id) === createdId))
+        || latestAddresses.slice(-1)[0]
+        || getDefaultAddress();
       if (saved) setShippingAddress(saved);
       toast.success('Address saved');
       setAddressSheet(false);

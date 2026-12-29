@@ -28,6 +28,7 @@ const merge = (base, patch) => {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return patch ?? base;
   const out = { ...base };
   for (const [k, v] of Object.entries(patch)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
     out[k] = base?.[k] && typeof base[k] === 'object' && !Array.isArray(base[k]) ? merge(base[k], v) : v;
   }
   return out;

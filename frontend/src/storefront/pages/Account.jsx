@@ -1453,7 +1453,8 @@ const formatNotifTime = (value) => {
 };
 
 const getNotificationTarget = (n) => {
-  if (n?.actionUrl && String(n.actionUrl).startsWith('/')) return n.actionUrl;
+  const actionUrl = typeof n?.actionUrl === 'string' ? n.actionUrl.trim() : '';
+  if (/^\/(?!\/)/.test(actionUrl)) return actionUrl;
   const targetOrderId = n?.data?.orderId || n?.orderId;
   if (targetOrderId) return `/orders/${targetOrderId}`;
   const targetTicketId = n?.data?.ticketId || n?.ticketId;

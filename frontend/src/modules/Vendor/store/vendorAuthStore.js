@@ -133,6 +133,9 @@ export const useVendorAuthStore = create(
         });
         localStorage.removeItem("vendor-token");
         localStorage.removeItem("vendor-refresh-token");
+        import("./vendorNotificationStore")
+          .then(({ useVendorNotificationStore }) => useVendorNotificationStore.getState().reset())
+          .catch(() => {});
       },
 
       // Update vendor profile — calls real PUT /vendor/auth/profile

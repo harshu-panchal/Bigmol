@@ -66,7 +66,6 @@ const VendorDetail = lazy(() => import("./modules/Admin/pages/vendors/VendorDeta
 const CommissionRates = lazy(() => import("./modules/Admin/pages/vendors/CommissionRates"));
 const AdminVendorAnalytics = lazy(() => import("./modules/Admin/pages/vendors/VendorAnalytics"));
 const HomeSliders = lazy(() => import("./modules/Admin/pages/offers/HomeSliders"));
-const FestivalOffers = lazy(() => import("./modules/Admin/pages/offers/FestivalOffers"));
 const FreeDeliveryCampaigns = lazy(() => import("./modules/Admin/pages/promotions/FreeDeliveryCampaigns"));
 const PushNotifications = lazy(() => import("./modules/Admin/pages/notifications/PushNotifications"));
 const CustomMessages = lazy(() => import("./modules/Admin/pages/notifications/CustomMessages"));
@@ -84,12 +83,6 @@ const OrderTrends = lazy(() => import("./modules/Admin/pages/finance/OrderTrends
 const PaymentBreakdown = lazy(() => import("./modules/Admin/pages/finance/PaymentBreakdown"));
 const TaxReports = lazy(() => import("./modules/Admin/pages/finance/TaxReports"));
 const RefundReports = lazy(() => import("./modules/Admin/pages/finance/RefundReports"));
-const GeneralSettings = lazy(() => import("./modules/Admin/pages/settings/GeneralSettings"));
-const PaymentShippingSettings = lazy(() => import("./modules/Admin/pages/settings/PaymentShippingSettings"));
-const OrdersCustomersSettings = lazy(() => import("./modules/Admin/pages/settings/OrdersCustomersSettings"));
-const ProductsInventorySettings = lazy(() => import("./modules/Admin/pages/settings/ProductsInventorySettings"));
-const ContentFeaturesSettings = lazy(() => import("./modules/Admin/pages/settings/ContentFeaturesSettings"));
-const NotificationsSEOSettings = lazy(() => import("./modules/Admin/pages/settings/NotificationsSEOSettings"));
 const PrivacyPolicy = lazy(() => import("./modules/Admin/pages/policies/PrivacyPolicy"));
 const RefundPolicy = lazy(() => import("./modules/Admin/pages/policies/RefundPolicy"));
 const TermsConditions = lazy(() => import("./modules/Admin/pages/policies/TermsConditions"));
@@ -119,7 +112,6 @@ const VendorDashboard = lazy(() => import("./modules/Vendor/pages/Dashboard"));
 const VendorProducts = lazy(() => import("./modules/Vendor/pages/Products"));
 const VendorManageProducts = lazy(() => import("./modules/Vendor/pages/products/ManageProducts"));
 const VendorProductForm = lazy(() => import("./modules/Vendor/pages/products/ProductForm"));
-const VendorOrders = lazy(() => import("./modules/Vendor/pages/Orders"));
 const VendorAllOrders = lazy(() => import("./modules/Vendor/pages/orders/AllOrders"));
 const VendorOrderTracking = lazy(() => import("./modules/Vendor/pages/orders/OrderTracking"));
 const VendorOrderDetail = lazy(() => import("./modules/Vendor/pages/orders/OrderDetail"));

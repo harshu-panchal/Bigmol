@@ -72,7 +72,8 @@ export const verifyPayment = asyncHandler(async (req, res) => {
     if (String(payment?.order_id || '') !== String(razorpay_order_id)) {
         throw new ApiError(400, 'Payment does not belong to this order.');
     }
-    if (Math.abs(Number(payment.amount) - expectedPaise) > 1 || String(payment.currency || 'INR').toUpperCase() !== 'INR') {
+    const paidPaise = Number(payment.amount);
+    if (!Number.isFinite(paidPaise) || Math.abs(paidPaise - expectedPaise) > 1 || String(payment.currency || 'INR').toUpperCase() !== 'INR') {
         throw new ApiError(400, 'Payment amount does not match the order. Our team has been notified.');
     }
     if (payment.status === 'authorized') {

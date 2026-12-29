@@ -119,6 +119,14 @@ export const useAuthStore = create(
         localStorage.removeItem('cart-storage');
         localStorage.removeItem('wishlist-storage');
         localStorage.removeItem('address-storage');
+        localStorage.removeItem('order-storage');
+        import('./orderStore').then(({ useOrderStore }) => useOrderStore.getState().resetOrders()).catch(() => {});
+        import('./addressStore').then(({ useAddressStore }) => useAddressStore.getState().resetAddresses()).catch(() => {});
+        import('./wishlistStore').then(({ useWishlistStore }) => useWishlistStore.getState().resetWishlist()).catch(() => {});
+        import('./useStore').then(({ useCartStore }) => useCartStore.getState().reconcileWithAuth()).catch(() => {});
+        import('../../modules/UserApp/store/userNotificationStore')
+          .then(({ useUserNotificationStore }) => useUserNotificationStore.getState().reset())
+          .catch(() => {});
       },
 
       // Update user profile

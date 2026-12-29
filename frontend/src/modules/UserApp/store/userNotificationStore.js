@@ -89,11 +89,11 @@ export const useUserNotificationStore = create((set, get) => ({
       await api.put(`/user/notifications/${id}/read`);
       set((state) => {
         const changed = state.notifications.some(
-          (n) => String(n?._id) === String(id) && !n?.isRead
+          (n) => String(n?._id || n?.id) === String(id) && !n?.isRead
         );
         return {
           notifications: state.notifications.map((n) =>
-            String(n?._id) === String(id) ? { ...n, isRead: true } : n
+            String(n?._id || n?.id) === String(id) ? { ...n, isRead: true } : n
           ),
           unreadCount: changed
             ? Math.max(0, Number(state.unreadCount || 0) - 1)
@@ -124,11 +124,11 @@ export const useUserNotificationStore = create((set, get) => ({
       await api.delete(`/user/notifications/${id}`);
       set((state) => {
         const existing = state.notifications.find(
-          (n) => String(n?._id) === String(id)
+          (n) => String(n?._id || n?.id) === String(id)
         );
         return {
           notifications: state.notifications.filter(
-            (n) => String(n?._id) !== String(id)
+            (n) => String(n?._id || n?.id) !== String(id)
           ),
           unreadCount:
             existing && !existing?.isRead

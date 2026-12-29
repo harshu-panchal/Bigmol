@@ -54,17 +54,19 @@ export const getStatusColor = (status) => {
 };
 
 // Generate CSV from data
+const csvCell = (val) => {
+  const s = String(val ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
 export const generateCSV = (data, headers, filename) => {
   // Create header row
-  const headerRow = headers.map((h) => `"${h.label}"`).join(',');
-  
+  const headerRow = headers.map((h) => csvCell(h.label)).join(',');
+
   // Create data rows
   const dataRows = data.map((row) => {
-    return headers.map((header) => {
-      const value = header.accessor(row);
-      // Escape quotes and wrap in quotes
-      return `"${String(value).replace(/"/g, '""')}"`;
-    }).join(',');
+    return headers.map((header) => csvCell(header.accessor(row))).join(',');
   });
 
   // Combine header and data
@@ -74,14 +76,15 @@ export const generateCSV = (data, headers, filename) => {
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
-  
+
   link.setAttribute('href', url);
   link.setAttribute('download', `${filename}_${new Date().toISOString().split('T')[0]}.csv`);
   link.style.visibility = 'hidden';
-  
+
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 // Calculate date ranges

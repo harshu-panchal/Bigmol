@@ -328,5 +328,6 @@ export const deleteVendorDeliveryBoy = asyncHandler(async (req, res) => {
     }
 
     await DeliveryBoy.findByIdAndDelete(boy._id);
+    invalidateAccountStatusCache('delivery', boy._id);
     res.status(200).json(new ApiResponse(200, null, 'Delivery boy deleted successfully.'));
 });

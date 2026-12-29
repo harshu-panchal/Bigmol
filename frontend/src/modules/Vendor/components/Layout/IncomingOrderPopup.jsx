@@ -102,10 +102,12 @@ const IncomingOrderPopup = ({
       items.reduce((sum, it) => sum + (Number(it?.price) || 0) * (Number(it?.quantity) || 1), 0)
   );
   const paymentMethod = String(order?.paymentMethod || '').toLowerCase();
+  const paymentStatus = String(order?.paymentStatus || '').toLowerCase();
+  const isPaidOnline = ['paid', 'captured', 'completed', 'succeeded'].includes(paymentStatus);
   const paymentBadge = paymentMethod === 'cod'
     ? 'Cash on Delivery'
     : paymentMethod
-      ? 'Paid Online'
+      ? (isPaidOnline ? 'Paid Online' : 'Payment Pending')
       : '';
   const customerName = order?.shippingAddress?.name || order?.guestInfo?.name || '';
   const city = [order?.shippingAddress?.city, order?.shippingAddress?.state]

@@ -9,6 +9,7 @@ import DeliveryBoy from '../../../models/DeliveryBoy.model.js';
 import { getSettings } from '../../../services/settings.service.js';
 import { loadSellerLines, summariseLines, payoutPreview, r2 } from '../../../services/sellerEarnings.service.js';
 import mongoose from 'mongoose';
+import crypto from 'crypto';
 import { BANK_SELECT, bankSummary } from '../../../utils/fieldCrypto.js';
 import { createNotification } from '../../../services/notification.service.js';
 import {
@@ -277,7 +278,7 @@ export const sendManualDelivery = asyncHandler(async (req, res) => {
 export const resendSellerPickupOtpForVendor = asyncHandler(async (req, res) => {
     const idFilter = [{ orderId: req.params.id }];
     if (mongoose.Types.ObjectId.isValid(req.params.id)) idFilter.push({ _id: req.params.id });
-    const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
+    let order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
         .select('+vendorItems.sellerPickupOtpHash +vendorItems.sellerPickupOtpExpiry +vendorItems.sellerPickupOtpSentAt +vendorItems.sellerPickupCode +vendorItems.sellerPickupOtpAttempts');
     if (!order) throw new ApiError(404, 'Order not found.');
 
@@ -306,7 +307,7 @@ export const resendSellerPickupOtpForVendor = asyncHandler(async (req, res) => {
 export const resendManualDeliveryOtp = asyncHandler(async (req, res) => {
     const idFilter = [{ orderId: req.params.id }];
     if (mongoose.Types.ObjectId.isValid(req.params.id)) idFilter.push({ _id: req.params.id });
-    const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
+    let order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
         .select('+deliveryOtpHash +deliveryOtpSentAt +vendorItems.deliveryOtpHash +vendorItems.deliveryOtpSentAt');
     if (!order) throw new ApiError(404, 'Order not found.');
     const group = (order.vendorItems || []).find((vi) => String(vi.vendorId) === String(req.user.id));
@@ -335,7 +336,7 @@ export const completeManualDelivery = asyncHandler(async (req, res) => {
     const idFilter = [{ orderId: req.params.id }];
     if (mongoose.Types.ObjectId.isValid(req.params.id)) idFilter.push({ _id: req.params.id });
 
-    const order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
+    let order = await Order.findOne({ $or: idFilter, 'vendorItems.vendorId': req.user.id, isDeleted: { $ne: true } })
         .select(
             '+deliveryOtpHash +deliveryOtpExpiry +deliveryOtpSentAt +deliveryOtpAttempts +deliveryOtpDebug ' +
             '+vendorItems.deliveryOtpHash +vendorItems.deliveryOtpExpiry +vendorItems.deliveryOtpSentAt +vendorItems.deliveryOtpAttempts +vendorItems.deliveryOtpDebug'
@@ -369,15 +370,50 @@ export const completeManualDelivery = asyncHandler(async (req, res) => {
     if (otpExpiry < new Date()) {
         throw new ApiError(400, 'Delivery code expired. Click "Resend code".');
     }
-    if (attempts >= 5) {
+    const safeHashEqual = (a, b) => {
+        const ba = Buffer.from(String(a || ''), 'utf8');
+        const bb = Buffer.from(String(b || ''), 'utf8');
+        return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+    };
+
+    const bumped = useGroupOtp
+        ? await Order.findOneAndUpdate(
+            {
+                _id: order._id,
+                vendorItems: {
+                    $elemMatch: {
+                        vendorId: group.vendorId,
+                        $or: [{ deliveryOtpAttempts: { $lt: 5 } }, { deliveryOtpAttempts: { $exists: false } }],
+                    },
+                },
+            },
+            { $inc: { 'vendorItems.$[g].deliveryOtpAttempts': 1 } },
+            {
+                new: true,
+                arrayFilters: [{
+                    'g.vendorId': group.vendorId,
+                    $or: [{ 'g.deliveryOtpAttempts': { $lt: 5 } }, { 'g.deliveryOtpAttempts': { $exists: false } }],
+                }],
+            },
+        )
+        : await Order.findOneAndUpdate(
+            {
+                _id: order._id,
+                $or: [{ deliveryOtpAttempts: { $lt: 5 } }, { deliveryOtpAttempts: { $exists: false } }],
+            },
+            { $inc: { deliveryOtpAttempts: 1 } },
+            { new: true },
+        );
+
+    if (!bumped) {
         throw new ApiError(429, 'Too many wrong codes. Click "Resend code" to generate a new one.');
     }
-    if (otpHash !== hashDeliveryOtp(normalizedOtp)) {
-        if (useGroupOtp) group.deliveryOtpAttempts = attempts + 1;
-        else order.deliveryOtpAttempts = attempts + 1;
-        await order.save();
+    const bumpedGroup = (bumped.vendorItems || []).find((g) => String(g.vendorId) === String(req.user.id));
+    const freshHash = useGroupOtp ? bumpedGroup?.deliveryOtpHash : bumped.deliveryOtpHash;
+    if (!safeHashEqual(freshHash, hashDeliveryOtp(normalizedOtp))) {
         throw new ApiError(400, 'Invalid delivery code.');
     }
+    order = bumped;
 
     applyManualVendorDeliveryCompletion(order, req.user.id, { actorId: req.user.id, note });
     await order.save();

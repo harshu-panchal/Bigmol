@@ -160,7 +160,7 @@ export const updateSettings = async (patch = {}) => {
     const current = await getSettings();
     const ops = [];
     for (const [key, value] of Object.entries(patch)) {
-        if (!SETTINGS_DEFAULTS[key] || !isPlainObject(value)) continue;
+        if (!Object.hasOwn(SETTINGS_DEFAULTS, key) || !isPlainObject(value)) continue;
         const next = deepMerge(current[key], value);
         // An empty password field means "keep the saved one".
         if (key === 'email' && !value.smtpPassword) next.smtpPassword = current.email.smtpPassword;

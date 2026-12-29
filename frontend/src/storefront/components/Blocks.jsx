@@ -600,9 +600,9 @@ export const CourierTracking = ({ order, filterVendorId = null }) => {
               )}
             </div>
           </div>
-          {s.trackingUrl && (
+          {s.trackingUrl && /^https?:\/\//i.test(String(s.trackingUrl).trim()) && (
             <a
-              href={s.trackingUrl}
+              href={String(s.trackingUrl).trim()}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 h-8 px-3 rounded-xl bg-white border border-gray-200 text-xs text-primary-700 font-semibold hover:bg-primary-50 flex-shrink-0"

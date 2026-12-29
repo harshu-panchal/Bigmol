@@ -1,15 +1,20 @@
 const POST_LOGIN_REDIRECT_KEY = 'post-login-redirect';
 const POST_LOGIN_ACTION_KEY = 'post-login-action';
+const POST_LOGIN_ACTION_TTL_MS = 15 * 60 * 1000;
+
+const sanitizeInternalRedirect = (path) => {
+  const normalized = String(path || '/').trim();
+  return /^\/(?!\/)/.test(normalized) ? normalized : '/';
+};
 
 export const setPostLoginRedirect = (path) => {
   if (typeof window === 'undefined') return;
-  const normalized = String(path || '/').trim() || '/';
-  sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, normalized);
+  sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, sanitizeInternalRedirect(path));
 };
 
 export const getPostLoginRedirect = () => {
   if (typeof window === 'undefined') return '/';
-  return sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY) || '/';
+  return sanitizeInternalRedirect(sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY));
 };
 
 export const clearPostLoginRedirect = () => {
@@ -33,7 +38,9 @@ export const consumePostLoginAction = () => {
   sessionStorage.removeItem(POST_LOGIN_ACTION_KEY);
   try {
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.createdAt && Date.now() - Number(parsed.createdAt) > POST_LOGIN_ACTION_TTL_MS) return null;
+    return parsed;
   } catch {
     return null;
   }

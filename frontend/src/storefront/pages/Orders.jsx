@@ -1335,9 +1335,9 @@ export const OrderDetailPage = () => {
                             {ret.shipment.courierName || 'Reverse Courier'} ·{' '}
                             <span className="font-mono break-all">{ret.shipment.awb}</span>
                           </span>
-                          {ret.shipment.trackingUrl && (
+                          {ret.shipment.trackingUrl && /^https?:\/\//i.test(String(ret.shipment.trackingUrl).trim()) && (
                             <a
-                              href={ret.shipment.trackingUrl}
+                              href={String(ret.shipment.trackingUrl).trim()}
                               target="_blank"
                               rel="noreferrer"
                               className="text-primary-700 font-semibold hover:underline"

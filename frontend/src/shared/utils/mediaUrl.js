@@ -18,7 +18,7 @@ export const withMediaWidth = (rawUrl, width) => {
 
   if (!parsed.pathname.startsWith(LOCAL_MEDIA_PREFIX)) return value;
   parsed.searchParams.set('w', String(Math.round(width)));
-  return value.startsWith('http') ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  return /^https?:\/\//i.test(value) ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
 };
 
 export const buildMediaSrcSet = (rawUrl, { widths = [800, 1280, 1600], defaultWidth = 1280 } = {}) => {

@@ -401,7 +401,7 @@ export const respondOrder = asyncHandler(async (req, res) => {
         ],
     };
 
-    const order = await Order.findOne(query).select(
+    let order = await Order.findOne(query).select(
         '+vendorItems.sellerPickupOtpHash +vendorItems.sellerPickupOtpExpiry +vendorItems.sellerPickupOtpSentAt +vendorItems.sellerPickupCode +vendorItems.sellerPickupOtpAttempts'
     );
     if (!order) throw new ApiError(404, 'Order not found.');
@@ -486,7 +486,7 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
         ],
     };
 
-    const order = await Order.findOne(query).select(
+    let order = await Order.findOne(query).select(
         '+deliveryOtpHash +deliveryOtpExpiry +deliveryOtpSentAt +deliveryOtpAttempts +deliveryOtpDebug ' +
         '+vendorItems.deliveryOtpHash +vendorItems.deliveryOtpExpiry +vendorItems.deliveryOtpSentAt +vendorItems.deliveryOtpAttempts +vendorItems.deliveryOtpDebug ' +
         '+vendorItems.sellerPickupOtpHash +vendorItems.sellerPickupOtpExpiry +vendorItems.sellerPickupOtpSentAt +vendorItems.sellerPickupCode +vendorItems.sellerPickupOtpAttempts'
@@ -523,23 +523,60 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
         const useGroupOtp = groupOtpTargets.length > 0;
         const now = new Date();
 
+        const safeHashEqual = (a, b) => {
+            const ba = Buffer.from(String(a || ''), 'utf8');
+            const bb = Buffer.from(String(b || ''), 'utf8');
+            return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+        };
+
         if (useGroupOtp) {
             const validNonExpired = groupOtpTargets.filter((g) => g.deliveryOtpExpiry && new Date(g.deliveryOtpExpiry) >= now);
             if (validNonExpired.length === 0) {
                 throw new ApiError(400, 'Delivery code has expired. Use "Resend code".');
             }
-            if (validNonExpired.every((g) => Number(g.deliveryOtpAttempts || 0) >= DELIVERY_OTP_MAX_ATTEMPTS)) {
+            const eligibleIds = validNonExpired
+                .filter((g) => Number(g.deliveryOtpAttempts || 0) < DELIVERY_OTP_MAX_ATTEMPTS)
+                .map((g) => g.vendorId);
+            if (eligibleIds.length === 0) {
+                throw new ApiError(429, 'Too many wrong codes. Use "Resend code" to get a new one.');
+            }
+            const bumped = await Order.findOneAndUpdate(
+                {
+                    _id: order._id,
+                    vendorItems: {
+                        $elemMatch: {
+                            vendorId: { $in: eligibleIds },
+                            $or: [
+                                { deliveryOtpAttempts: { $lt: DELIVERY_OTP_MAX_ATTEMPTS } },
+                                { deliveryOtpAttempts: { $exists: false } },
+                            ],
+                        },
+                    },
+                },
+                { $inc: { 'vendorItems.$[g].deliveryOtpAttempts': 1 } },
+                {
+                    new: true,
+                    arrayFilters: [{
+                        'g.vendorId': { $in: eligibleIds },
+                        $or: [
+                            { 'g.deliveryOtpAttempts': { $lt: DELIVERY_OTP_MAX_ATTEMPTS } },
+                            { 'g.deliveryOtpAttempts': { $exists: false } },
+                        ],
+                    }],
+                },
+            );
+            if (!bumped) {
                 throw new ApiError(429, 'Too many wrong codes. Use "Resend code" to get a new one.');
             }
             const otpHash = hashDeliveryOtp(normalizedOtp);
-            const matched = validNonExpired.some((g) => g.deliveryOtpHash === otpHash && Number(g.deliveryOtpAttempts || 0) < DELIVERY_OTP_MAX_ATTEMPTS);
+            const eligibleSet = new Set(eligibleIds.map(String));
+            const matched = (bumped.vendorItems || []).some(
+                (g) => eligibleSet.has(String(g.vendorId)) && safeHashEqual(g.deliveryOtpHash, otpHash)
+            );
             if (!matched) {
-                validNonExpired.forEach((g) => {
-                    g.deliveryOtpAttempts = Number(g.deliveryOtpAttempts || 0) + 1;
-                });
-                await order.save();
                 throw new ApiError(400, 'Invalid delivery code.');
             }
+            order = bumped;
         } else {
             if (!order.deliveryOtpHash || !order.deliveryOtpExpiry) {
                 throw new ApiError(400, 'No delivery code exists for this order yet. Use "Resend code".');
@@ -547,15 +584,24 @@ export const updateDeliveryStatus = asyncHandler(async (req, res) => {
             if (order.deliveryOtpExpiry < now) {
                 throw new ApiError(400, 'Delivery code has expired. Use "Resend code".');
             }
-            const attempts = Number(order.deliveryOtpAttempts || 0);
-            if (attempts >= DELIVERY_OTP_MAX_ATTEMPTS) {
+            const bumped = await Order.findOneAndUpdate(
+                {
+                    _id: order._id,
+                    $or: [
+                        { deliveryOtpAttempts: { $lt: DELIVERY_OTP_MAX_ATTEMPTS } },
+                        { deliveryOtpAttempts: { $exists: false } },
+                    ],
+                },
+                { $inc: { deliveryOtpAttempts: 1 } },
+                { new: true },
+            );
+            if (!bumped) {
                 throw new ApiError(429, 'Too many wrong codes. Use "Resend code" to get a new one.');
             }
-            if (order.deliveryOtpHash !== hashDeliveryOtp(normalizedOtp)) {
-                order.deliveryOtpAttempts = attempts + 1;
-                await order.save();
+            if (!safeHashEqual(bumped.deliveryOtpHash, hashDeliveryOtp(normalizedOtp))) {
                 throw new ApiError(400, 'Invalid delivery code.');
             }
+            order = bumped;
         }
 
         const resProg = applyDeliveryProgress(order, req.user.id, 'delivered', {
@@ -637,7 +683,7 @@ export const resendSellerPickupOtp = asyncHandler(async (req, res) => {
         ],
     };
 
-    const order = await Order.findOne(query).select(
+    let order = await Order.findOne(query).select(
         '+vendorItems.sellerPickupOtpHash +vendorItems.sellerPickupOtpExpiry +vendorItems.sellerPickupOtpSentAt +vendorItems.sellerPickupCode +vendorItems.sellerPickupOtpAttempts'
     );
     if (!order) throw new ApiError(404, 'Order not found.');
@@ -697,7 +743,7 @@ export const resendDeliveryOtp = asyncHandler(async (req, res) => {
         ],
     };
 
-    const order = await Order.findOne(query).select(
+    let order = await Order.findOne(query).select(
         '+deliveryOtpSentAt +vendorItems.deliveryOtpHash +vendorItems.deliveryOtpSentAt'
     );
     if (!order) throw new ApiError(404, 'Order not found.');
@@ -752,7 +798,7 @@ export const getDeliveryOtpForDebug = asyncHandler(async (req, res) => {
         ],
     };
 
-    const order = await Order.findOne(query).select(
+    let order = await Order.findOne(query).select(
         '+deliveryOtpDebug +deliveryOtpExpiry +vendorItems.deliveryOtpDebug +vendorItems.deliveryOtpExpiry status orderId vendorItems deliveryBoyId'
     );
     if (!order) throw new ApiError(404, 'Order not found.');

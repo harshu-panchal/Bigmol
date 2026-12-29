@@ -920,7 +920,8 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
     let normalizedItems = [];
 
     if (requestedItems.length > 0) {
-        normalizedItems = requestedItems.map((inputItem) => {
+        const aggregatedByLine = new Map();
+        for (const inputItem of requestedItems) {
             const productId = String(inputItem?.productId || '');
             const orderItem = vendorScopedItems.find((it) => matchOrderLine(it, inputItem))
                 || vendorScopedItems.find((it) => String(it?.productId || '') === productId);
@@ -929,23 +930,32 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
             }
 
             const requestedQty = Number(inputItem?.quantity || 0);
+            if (!Number.isFinite(requestedQty) || requestedQty <= 0) {
+                throw new ApiError(400, `Invalid quantity for ${orderItem.name || productId}.`);
+            }
+
+            const lineKey = `${String(orderItem.productId || '')}::${String(orderItem.variantKey || '')}`;
+            const existing = aggregatedByLine.get(lineKey);
+            const nextQty = (existing ? existing.quantity : 0) + requestedQty;
             const remainingQty = Math.max(0, Number(orderItem?.quantity || 0) - alreadyReturnedFor(orderItem));
             if (remainingQty <= 0) {
                 throw new ApiError(409, `${orderItem.name || 'Item'} has already been returned.`);
             }
-            if (!Number.isFinite(requestedQty) || requestedQty <= 0 || requestedQty > remainingQty) {
+            if (nextQty > remainingQty) {
                 throw new ApiError(400, `Invalid quantity for ${orderItem.name || productId}. Max returnable: ${remainingQty}.`);
             }
 
-            return {
+            const reason = String(inputItem?.reason || req.body.reason || '').trim();
+            aggregatedByLine.set(lineKey, {
                 productId: orderItem.productId,
                 name: orderItem.name,
-                quantity: requestedQty,
-                reason: String(inputItem?.reason || req.body.reason || '').trim(),
+                quantity: nextQty,
+                reason: existing?.reason || reason,
                 ...(orderItem.variant !== undefined ? { variant: orderItem.variant } : {}),
                 ...(orderItem.variantKey ? { variantKey: orderItem.variantKey } : {}),
-            };
-        });
+            });
+        }
+        normalizedItems = [...aggregatedByLine.values()];
     } else {
         normalizedItems = vendorScopedItems
             .map((item) => {

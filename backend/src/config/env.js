@@ -31,8 +31,8 @@ export const validateEnv = () => {
     }
 
     if (process.env.BANK_ENCRYPTION_KEY) {
-        const keyBuf = Buffer.from(process.env.BANK_ENCRYPTION_KEY, 'hex');
-        if (keyBuf.length !== 32) {
+        const rawKey = String(process.env.BANK_ENCRYPTION_KEY);
+        if (!/^[0-9a-fA-F]{64}$/.test(rawKey)) {
             throw new Error('BANK_ENCRYPTION_KEY must be 64 hex characters (32 bytes).');
         }
     } else if (isProduction) {

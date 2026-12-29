@@ -256,7 +256,12 @@ const listProducts = asyncHandler(async (req, res) => {
         filter.brandId = brand;
     }
     if (vendor) {
-        if (!mongoose.isValidObjectId(String(vendor))) {
+        const vendorStr = String(vendor);
+        if (!mongoose.isValidObjectId(vendorStr)) {
+            return res.status(200).json(new ApiResponse(200, { products: [], total: 0, page: numericPage, pages: 0 }, 'Products fetched.'));
+        }
+        const approvedIds = await approvedVendorIds();
+        if (!approvedIds.some((id) => String(id) === vendorStr)) {
             return res.status(200).json(new ApiResponse(200, { products: [], total: 0, page: numericPage, pages: 0 }, 'Products fetched.'));
         }
         filter.vendorId = vendor;
@@ -847,7 +852,8 @@ router.get('/sitemap.xml', asyncHandler(async (req, res) => {
         return res.status(200).type('application/xml').send(sitemapCache.xml);
     }
 
-    const baseUrl = String(process.env.CLIENT_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const firstClientOrigin = String(process.env.CLIENT_URL || '').split(',')[0].trim();
+    const baseUrl = (firstClientOrigin || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
     const [categories, vendors, products] = await Promise.all([
         Category.find({ isActive: true }).select('_id updatedAt').lean(),
         Vendor.find({ status: 'approved' }).select('_id updatedAt').lean(),

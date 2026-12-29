@@ -87,5 +87,15 @@ export const useVendorNotificationStore = create((set, get) => ({
       toast.error("Failed to delete notification");
     }
   },
+
+  reset: () => {
+    set({
+      notifications: [],
+      unreadCount: 0,
+      isLoading: false,
+      page: 1,
+      hasMore: true,
+    });
+  },
 }));
 
